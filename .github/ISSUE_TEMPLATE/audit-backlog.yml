@@ -1,0 +1,24 @@
+name: Audit backlog item
+description: Track a decision, spike, chore, or feature from the UniChat audit.
+body:
+  - type: input
+    id: audit-reference
+    attributes:
+      label: Audit reference
+      description: Enter the milestone and source item number, or mark the item as an optional upstream proposal.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Describe the requested work or decision. Do not include real chat names, private data, or secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: completion
+    attributes:
+      label: Completion criteria
+      description: Describe the evidence that would close the item. For a decision, state what needs to be agreed.
+    validations:
+      required: true
