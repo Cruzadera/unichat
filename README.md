@@ -25,4 +25,8 @@ The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds th
 
 ## Privacy and licensing
 
-Use synthetic examples in public issues and tests. Do not include real chat names, room IDs, conversation content, or credentials. The project license is still to be decided.
+Use synthetic examples in public issues and tests. Do not include real chat names, room IDs, conversation content, or credentials.
+
+## License
+
+UniChat is licensed under the [MIT License](LICENSE). The choice, comparison with alternatives, and reuse boundaries are recorded in the [license decision](docs/license-decision.md).
