@@ -52,6 +52,7 @@ mod tests {
             unread_count: 1,
             muted: false,
             marked_unread: false,
+            avatar: None,
         }
     }
 

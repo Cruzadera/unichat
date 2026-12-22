@@ -78,6 +78,8 @@ pub struct Conversation {
     pub muted: bool,
     /// `unread_count` is only the owner's mark: nothing new is waiting.
     pub marked_unread: bool,
+    /// Its picture, fetched like any other media.
+    pub avatar: Option<AttachmentId>,
 }
 
 /// The latest message as the conversation list shows it.

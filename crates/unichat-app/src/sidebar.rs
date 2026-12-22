@@ -5,14 +5,20 @@ use std::sync::Arc;
 
 use eframe::egui::{
     Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Response, Role, ScrollArea,
-    Sense, Stroke, Ui, WidgetInfo, pos2,
+    Sense, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    epaint::RectShape,
+    pos2,
     text::{LayoutJob, TextWrapping},
     vec2,
 };
 use jiff::Zoned;
 use unichat_core::{Conversation, ConversationId, Network};
 
-use crate::{pins::Pins, theme, time, typing};
+use crate::{
+    images::{Images, Picture},
+    pins::Pins,
+    theme, time, typing,
+};
 
 const ROW_HEIGHT: f32 = 64.0;
 const AVATAR_RADIUS: f32 = 21.0;
@@ -35,6 +41,7 @@ pub(crate) fn conversations(
     now: &Zoned,
     typing: &HashMap<ConversationId, Vec<String>>,
     pins: &Pins,
+    images: &mut Images,
 ) -> Option<(ConversationId, RowAction)> {
     let mut chosen = None;
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -49,7 +56,17 @@ pub(crate) fn conversations(
                 let writing = writing.and_then(|names| typing::line(names, &conversation.name));
                 let pinned = pins.contains(&conversation.id);
                 let writing = writing.as_deref();
-                let response = row(ui, conversation, is_selected, pinned, now, writing);
+                // Asked for only here, where the row is on screen.
+                let avatar = conversation.avatar.as_ref();
+                let face = avatar.and_then(|id| {
+                    images.portrait(id, &conversation.id);
+                    match images.see(id) {
+                        Picture::Ready(texture) => Some(texture.clone()),
+                        Picture::Loading | Picture::Failed => None,
+                    }
+                });
+                let face = face.as_ref();
+                let response = row(ui, conversation, face, is_selected, pinned, now, writing);
                 let mut action = response.clicked().then_some(RowAction::Open);
                 response.context_menu(|ui| {
                     if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
@@ -76,6 +93,7 @@ pub(crate) fn conversations(
 fn row(
     ui: &mut Ui,
     conversation: &Conversation,
+    face: Option<&TextureHandle>,
     selected: bool,
     pinned: bool,
     now: &Zoned,
@@ -111,7 +129,7 @@ fn row(
     }
 
     let avatar = pos2(rect.left() + PADDING + AVATAR_RADIUS, rect.center().y);
-    paint_avatar(&painter, avatar, conversation, background);
+    paint_avatar(&painter, avatar, conversation, face, background);
 
     let left = avatar.x + AVATAR_RADIUS + 12.0;
     let right = rect.right() - PADDING;
@@ -187,15 +205,35 @@ fn accessible_name(conversation: &Conversation, pinned: bool, writing: Option<&s
     name
 }
 
-fn paint_avatar(painter: &Painter, center: Pos2, conversation: &Conversation, behind: Color32) {
-    painter.circle_filled(center, AVATAR_RADIUS, theme::AVATAR);
-    painter.text(
-        center,
-        Align2::CENTER_CENTER,
-        initials(&conversation.name),
-        theme::semibold(14.0),
-        theme::TEXT,
-    );
+fn paint_avatar(
+    painter: &Painter,
+    center: Pos2,
+    conversation: &Conversation,
+    face: Option<&TextureHandle>,
+    behind: Color32,
+) {
+    if let Some(face) = face {
+        // The middle square of the picture, cut to a circle.
+        let size = face.resolution_vec2();
+        let side = size.x.min(size.y).max(1.0);
+        let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(side / size.x, side / size.y));
+        let area = Rect::from_center_size(center, Vec2::splat(AVATAR_RADIUS * 2.0));
+        let shape = RectShape::filled(
+            area,
+            CornerRadius::same(AVATAR_RADIUS as u8),
+            Color32::WHITE,
+        );
+        painter.add(shape.with_texture(face.id(), uv));
+    } else {
+        painter.circle_filled(center, AVATAR_RADIUS, theme::AVATAR);
+        painter.text(
+            center,
+            Align2::CENTER_CENTER,
+            initials(&conversation.name),
+            theme::semibold(14.0),
+            theme::TEXT,
+        );
+    }
     if let Some((color, text)) = theme::network_badge(conversation.network) {
         let badge = Rect::from_center_size(center + vec2(14.0, 14.0), vec2(22.0, 14.0));
         // The ring separates the badge from the avatar.

@@ -16,6 +16,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - Starting at login, off until turned on.
 - A local RPM package for Fedora.
 - Importing the profiles of TuiMessenger.
+- When the backend cannot be reached, how to start it.
 - A script that shows the app icon when running from a checkout.
 
 ### Known limits
