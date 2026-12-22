@@ -1,6 +1,11 @@
 //! The tray item: the icon, with the number of unread conversations on it, and
 //! the way back to the window.
 
+use std::{
+    sync::mpsc::{Receiver, channel},
+    thread,
+};
+
 use eframe::egui::Context;
 use fastframe_tray::{Config, DrawIcon, Event, MenuItem};
 use image::{Rgba, RgbaImage, imageops};
@@ -19,38 +24,72 @@ pub(crate) trait Tray {
 }
 
 /// The desktop's StatusNotifierItem.
-pub(crate) struct Desktop(fastframe_tray::Tray);
+pub(crate) struct Desktop {
+    /// The tray, once the desktop has answered.
+    coming: Receiver<Option<fastframe_tray::Tray>>,
+    tray: Option<fastframe_tray::Tray>,
+    unread: usize,
+}
 
 impl Desktop {
-    /// `None` without a session bus: there is then no tray to use.
-    pub(crate) fn spawn(ctx: &Context) -> Option<Self> {
+    /// Asks for the tray away from the interface: a panel that does not answer
+    /// must not keep the window from opening.
+    pub(crate) fn spawn(ctx: &Context) -> Self {
+        let (made, coming) = channel();
         let ctx = ctx.clone();
-        let config = Config {
-            id: crate::instance::APP_ID,
-            title: "UniChat".into(),
-            icon: |size| drawn(size, 0),
-            template_icon: None,
-            // The panel would draw the installed icon instead of the count.
-            themed_icon: false,
-            menu: vec![
-                MenuItem::action("show", "Show UniChat"),
-                MenuItem::Separator,
-                MenuItem::action("quit", "Quit"),
-            ],
-        };
-        fastframe_tray::Tray::spawn(config, move || ctx.request_repaint()).map(Self)
+        thread::spawn(move || {
+            let waker = ctx.clone();
+            let config = Config {
+                id: crate::instance::APP_ID,
+                title: "UniChat".into(),
+                icon: |size| drawn(size, 0),
+                template_icon: None,
+                // The panel would draw the installed icon instead of the count.
+                themed_icon: false,
+                menu: vec![
+                    MenuItem::action("show", "Show UniChat"),
+                    MenuItem::Separator,
+                    MenuItem::action("quit", "Quit"),
+                ],
+            };
+            let tray = fastframe_tray::Tray::spawn(config, move || waker.request_repaint());
+            // Fails only once the window is gone.
+            if made.send(tray).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+        Self {
+            coming,
+            tray: None,
+            unread: 0,
+        }
+    }
+
+    fn put_count(&mut self) {
+        if let Some(tray) = &mut self.tray {
+            tray.set_icon(icon(self.unread), None);
+            tray.set_tooltip(tooltip(self.unread));
+        }
     }
 }
 
 impl Tray for Desktop {
     fn show_unread(&mut self, unread: usize) {
-        self.0.set_icon(icon(unread), None);
-        self.0.set_tooltip(tooltip(unread));
+        self.unread = unread;
+        self.put_count();
     }
 
     fn asked(&mut self) -> Vec<Asked> {
-        let events = self.0.events().into_iter();
-        events
+        if let Ok(tray) = self.coming.try_recv() {
+            self.tray = tray;
+            // It may have changed while the desktop was answering.
+            self.put_count();
+        }
+        let Some(tray) = &self.tray else {
+            return Vec::new();
+        };
+        tray.events()
+            .into_iter()
             .filter_map(|event| match event {
                 Event::Toggle | Event::Show | Event::Menu("show") => Some(Asked::Show),
                 Event::Menu("quit") => Some(Asked::Quit),

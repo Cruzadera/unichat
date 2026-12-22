@@ -117,7 +117,7 @@ fn run(
             Ok(Box::new(
                 shell
                     .notifying(Arc::new(notify::Desktop::default()))
-                    .with_tray(tray::Desktop::spawn(&cc.egui_ctx))
+                    .with_tray(Some(tray::Desktop::spawn(&cc.egui_ctx)))
                     .caching_in(cache),
             ))
         }),
