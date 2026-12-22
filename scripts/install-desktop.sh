@@ -5,7 +5,18 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-data="${XDG_DATA_HOME:-$HOME/.local/share}"
+case "${1:-}" in
+"" | --remove) ;;
+*)
+    echo "usage: scripts/install-desktop.sh [--remove]" >&2
+    exit 2
+    ;;
+esac
+# A relative XDG_DATA_HOME is to be ignored.
+case "${XDG_DATA_HOME:-}" in
+/*) data="$XDG_DATA_HOME" ;;
+*) data="$HOME/.local/share" ;;
+esac
 entry="$data/applications/unichat.desktop"
 icon="$data/icons/hicolor/scalable/apps/unichat.svg"
 
