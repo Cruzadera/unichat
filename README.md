@@ -108,7 +108,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - [x] Connect to a real TuiMessenger backend.
 - [x] Show message history in the window.
 - [x] Send messages from the window.
-- [ ] Add profiles, notifications, media, and KDE integration.
+- [x] Add profiles, notifications, media, and KDE integration.
 
 The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds the audit backlog. A backlog item is not approval to change an existing backend installation.
 
