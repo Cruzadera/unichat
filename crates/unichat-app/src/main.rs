@@ -9,6 +9,7 @@ mod composer;
 mod emoji;
 mod files;
 mod images;
+mod import;
 mod instance;
 mod login;
 mod notify;
@@ -66,7 +67,9 @@ fn main() -> ExitCode {
         instance::Launch::Leave => return ExitCode::SUCCESS,
     };
     let start = real.then(|| Arc::new(startup::Desktop::new()) as Arc<dyn startup::LoginEntry>);
-    match run(title, accounts, cache, window, (start, at_login)) {
+    // Invented conversations never read the owner's files.
+    let import = real.then(import::source).flatten();
+    match run(title, accounts, cache, window, (start, at_login), import) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("UniChat could not open its window: {error}");
@@ -91,6 +94,7 @@ fn run(
     cache: Option<PathBuf>,
     window: instance::Window,
     startup: (Option<Arc<dyn startup::LoginEntry>>, bool),
+    import: Option<PathBuf>,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -117,7 +121,8 @@ fn run(
                     .notifying(Arc::new(notify::Desktop::default()))
                     .with_tray(Some(tray::Desktop::spawn(&cc.egui_ctx)))
                     .caching_in(cache)
-                    .starting_with(startup.0, startup.1),
+                    .starting_with(startup.0, startup.1)
+                    .importing_from(import),
             ))
         }),
     )

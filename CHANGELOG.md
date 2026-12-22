@@ -14,6 +14,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - Choosing whether to send read receipts and typing notices.
 - Starting at login, off until turned on.
 - A local RPM package for Fedora.
+- Importing the profiles of TuiMessenger.
 - A script that shows the app icon when running from a checkout.
 
 ### Known limits

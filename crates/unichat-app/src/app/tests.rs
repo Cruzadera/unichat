@@ -2230,3 +2230,30 @@ fn the_composer_controls_share_a_line() {
         assert!((rect.bottom() - two[1].bottom()).abs() < 1.0, "{two:?}");
     }
 }
+
+#[test]
+fn profiles_are_imported_once_and_never_replace_one() {
+    let (mut window, _) = scripted();
+    let directory = scratch("import");
+    std::fs::create_dir_all(&directory).unwrap();
+    let source = directory.join("tuimessenger.yaml");
+    let yaml = "profiles:\n  Work:\n    networks: [telegram]\n  Home:\n    networks: [whatsapp]\n";
+    std::fs::write(&source, yaml).unwrap();
+    let state = window.state_mut();
+    state.profiles.profiles.list = vec![Profile {
+        name: "Home".into(),
+        ..Profile::default()
+    }];
+    state.offer_import(source.clone());
+    press(&mut window, "Settings");
+    press(&mut window, "Import from TuiMessenger");
+    window.get_by_label("1 of 2 profiles added.");
+    press(&mut window, "Import from TuiMessenger");
+    window.get_by_label("0 of 2 profiles added.");
+    let profiles = &window.state().profiles.profiles;
+    assert_eq!(profiles.list.len(), 2);
+    assert!(profiles.list[0].networks.is_empty(), "Home was replaced");
+    assert_eq!(profiles.active, None);
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), yaml);
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -5,6 +5,7 @@ mod downloads;
 mod pins;
 mod profiles;
 mod thumbnails;
+mod tuimessenger;
 
 use std::collections::HashMap;
 
@@ -18,6 +19,7 @@ pub use downloads::{Downloads, safe_name};
 pub use pins::{load_pins, save_pins};
 pub use profiles::{load_profiles, save_profiles};
 pub use thumbnails::{Thumbnail, Thumbnails};
+pub use tuimessenger::{Imported, read_profiles};
 
 const LABEL: &str = "UniChat session";
 
