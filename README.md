@@ -42,7 +42,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 | --- | --- |
 | `unichat-core` | Domain model and the `MessagingBackend` port. No I/O or UI types. |
 | `unichat-matrix` | Matrix client adapter for the port. Accepts only a backend on this computer. |
-| `unichat-store` | The backend session, in the system's secret storage. Later, configuration, profiles, and cache. |
+| `unichat-store` | The backend session, in the system's secret storage, and the profile file. Later, configuration and cache. |
 | `unichat-app` | Desktop interface. |
 | `fake-homeserver` | A fake backend with invented data, for tests and for trying the login. |
 

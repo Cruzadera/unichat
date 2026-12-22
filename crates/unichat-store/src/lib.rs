@@ -1,5 +1,7 @@
-//! UniChat-owned storage. For now, only the backend session, which lives in
+//! UniChat-owned storage: the profiles, in a file, and the backend session, in
 //! the desktop's Secret Service (KWallet or GNOME Keyring).
+
+mod profiles;
 
 use std::collections::HashMap;
 
@@ -8,6 +10,8 @@ use secret_service::{
     blocking::{Collection, Item, SecretService},
 };
 use unichat_core::{Secret, SecretStore, SecretStoreError};
+
+pub use profiles::{load_profiles, save_profiles};
 
 const LABEL: &str = "UniChat session";
 

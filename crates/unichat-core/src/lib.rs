@@ -5,6 +5,7 @@
 mod conversation_list;
 mod model;
 mod port;
+mod profile;
 mod secret;
 mod timeline;
 
@@ -15,5 +16,6 @@ pub use model::{
     PageToken, Quote, Reaction, Reply, Span, SpanStyle, Timestamp,
 };
 pub use port::{BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend};
+pub use profile::{Profile, Profiles};
 pub use secret::{Secret, SecretStore, SecretStoreError};
 pub use timeline::{Load, MAX_MESSAGES, Timeline};
