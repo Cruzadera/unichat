@@ -4,9 +4,32 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 
 ## Status
 
-The initial audit and backlog are ready for review. The architecture is proposed, not approved. There is no runnable application yet.
+The architecture is approved. The application opens a window with invented WhatsApp and Telegram conversations in one list, which can be searched by name. It does not connect to any account yet.
 
-## Proposed approach
+## Development
+
+Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
+
+```sh
+cargo run -p unichat-app
+```
+
+CI runs these checks:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+| Crate | Responsibility |
+| --- | --- |
+| `unichat-core` | Domain model and the `MessagingBackend` port. No I/O or UI types. |
+| `unichat-matrix` | Matrix client adapter for the port. Not implemented yet. |
+| `unichat-store` | Configuration, profiles, and cache. Not implemented yet. |
+| `unichat-app` | Desktop interface. |
+
+## Approach
 
 - Build the desktop interface in Rust and keep UI, messaging logic, and local storage separate.
 - Connect to a separate messaging backend through a Matrix-compatible client adapter. Keep backend-specific extensions outside the core and do not read bridge databases directly.
@@ -21,7 +44,7 @@ The initial audit and backlog are ready for review. The architecture is proposed
 3. Build the unified conversation list and the basic messaging flow.
 4. Evaluate profiles, notifications, media, and KDE integration.
 
-The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds the audit backlog. A backlog item is not approval to implement an architecture or change an existing backend installation.
+The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds the audit backlog. A backlog item is not approval to change an existing backend installation.
 
 ## Privacy and licensing
 

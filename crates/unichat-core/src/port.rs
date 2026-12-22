@@ -1,0 +1,68 @@
+use std::{fmt, sync::Arc};
+
+use crate::{Conversation, ConversationId, Message};
+
+/// What the application needs from a messaging backend.
+///
+/// Implementations must not block the caller: slow work runs elsewhere and its
+/// outcome arrives through the [`EventSink`].
+pub trait MessagingBackend: Send + Sync {
+    /// Starts delivering events. A backend emits
+    /// [`DomainEvent::ConversationsReplaced`] before any incremental event.
+    fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError>;
+
+    /// Queues a text message. The sent message comes back as
+    /// [`DomainEvent::MessageReceived`].
+    fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError>;
+
+    /// Stops delivering events. Stopping a stopped backend does nothing.
+    fn stop(&self);
+}
+
+/// Receives backend events, possibly on a backend thread.
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: DomainEvent);
+}
+
+impl<F: Fn(DomainEvent) + Send + Sync> EventSink for F {
+    fn emit(&self, event: DomainEvent) {
+        self(event);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DomainEvent {
+    ConnectionChanged(ConnectionState),
+    /// A full snapshot; anything known before is stale.
+    ConversationsReplaced(Vec<Conversation>),
+    /// A new conversation, or the new state of a known one.
+    ConversationUpdated(Conversation),
+    ConversationRemoved(ConversationId),
+    /// A new message. Unread counts arrive in `ConversationUpdated`.
+    MessageReceived(Message),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackendError {
+    /// Not started, or not reachable.
+    Unavailable(String),
+    UnknownConversation(ConversationId),
+}
+
+impl fmt::Display for BackendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(reason) => write!(f, "messaging backend unavailable: {reason}"),
+            Self::UnknownConversation(id) => write!(f, "unknown conversation: {id}"),
+        }
+    }
+}
+
+impl std::error::Error for BackendError {}
