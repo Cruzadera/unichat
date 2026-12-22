@@ -511,14 +511,22 @@ fn grouped(reactions: &[Reaction]) -> Vec<(&str, Vec<&str>)> {
     groups
 }
 
-/// Up to three emoji and how many reactions there are.
-fn pill_text(reactions: &[Reaction]) -> String {
-    let emoji: String = grouped(reactions)
-        .iter()
-        .take(3)
-        .map(|(emoji, _)| *emoji)
-        .collect();
-    format!("{emoji} {}", reactions.len())
+/// The side of the square each emoji of the pill is drawn in.
+const PILL_EMOJI: f32 = 16.0;
+
+/// Up to three emoji, and how many reactions there are when more than one.
+fn pill_content(reactions: &[Reaction]) -> (Vec<&str>, Option<usize>) {
+    let groups = grouped(reactions);
+    let emoji = groups.iter().take(3).map(|(emoji, _)| *emoji).collect();
+    (emoji, Some(reactions.len()).filter(|&count| count > 1))
+}
+
+fn pill_count(ui: &Ui, count: Option<usize>) -> Option<Arc<Galley>> {
+    count.map(|count| {
+        let text = format!(" {count}");
+        ui.painter()
+            .layout_no_wrap(text, theme::regular(12.0), theme::TEXT)
+    })
 }
 
 /// How far the pill of reactions overlaps its bubble.
@@ -529,12 +537,12 @@ fn reactions(ui: &mut Ui, message: &Message, bubble: Rect) -> Option<Rect> {
     if message.reactions.is_empty() {
         return None;
     }
-    let text = ui.painter().layout_no_wrap(
-        pill_text(&message.reactions),
-        theme::regular(12.0),
-        theme::TEXT,
+    let (emoji, count) = pill_content(&message.reactions);
+    let count = pill_count(ui, count).map_or(0.0, |count| count.size().x);
+    let size = vec2(
+        emoji.len() as f32 * PILL_EMOJI + count + 14.0,
+        PILL_EMOJI + 6.0,
     );
-    let size = text.size() + vec2(14.0, 6.0);
     let left = if message.outgoing {
         bubble.right() - size.x - 8.0
     } else {
@@ -568,13 +576,18 @@ fn paint_reactions(ui: &Ui, message: &Message, pill: Rect) {
         Stroke::new(1.5, border),
         StrokeKind::Inside,
     );
-    let text = ui.painter().layout_no_wrap(
-        pill_text(&message.reactions),
-        theme::regular(12.0),
-        theme::TEXT,
-    );
-    let at = pill.center() - text.size() / 2.0;
-    ui.painter().galley(at, text, theme::TEXT);
+    let (emoji, count) = pill_content(&message.reactions);
+    let mut left = pill.left() + 7.0;
+    for emoji in emoji {
+        let at = pos2(left, pill.center().y - PILL_EMOJI / 2.0);
+        let square = Rect::from_min_size(at, Vec2::splat(PILL_EMOJI));
+        fastframe_emoji::paint_cluster(ui, emoji, square);
+        left += PILL_EMOJI;
+    }
+    if let Some(count) = pill_count(ui, count) {
+        let at = pos2(left, pill.center().y - count.size().y / 2.0);
+        ui.painter().galley(at, count, theme::TEXT);
+    }
 }
 
 /// Shows the address of the link under the pointer and opens it on a click.
@@ -822,5 +835,27 @@ mod tests {
             output.textures_delta.clear();
             assert_eq!(hit, ["http://a.test", "http://b.test"], "{before}");
         }
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+
+    fn by(sender: &str, emoji: &str) -> Reaction {
+        Reaction {
+            ids: Vec::new(),
+            sender: unichat_core::ContactId::new(sender),
+            sender_name: sender.into(),
+            outgoing: false,
+            emoji: emoji.into(),
+        }
+    }
+
+    #[test]
+    fn the_count_shows_only_from_two_reactions() {
+        assert_eq!(pill_content(&[by("Ada", "🎉")]), (vec!["🎉"], None));
+        let two = [by("Ada", "🎉"), by("Bo", "🎉")];
+        assert_eq!(pill_content(&two), (vec!["🎉"], Some(2)));
     }
 }
