@@ -119,6 +119,14 @@ impl Startup {
             .map(|error| format!("The profile could not be saved: {error}"));
     }
 
+    /// Follows the chosen profile when it is renamed, and lets go of it when
+    /// it is deleted.
+    pub(crate) fn renamed(&mut self, old: &str, new: Option<String>) {
+        if matches!(&self.profile, AtLogin::Profile(name) if name == old) {
+            self.choose(new.map_or(AtLogin::LastUsed, AtLogin::Profile));
+        }
+    }
+
     pub(crate) fn show<'a>(&mut self, ui: &mut Ui, profiles: impl Iterator<Item = &'a str>) {
         ui.add_space(12.0);
         ui.label(

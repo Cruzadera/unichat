@@ -2155,3 +2155,54 @@ fn starting_at_login_is_off_until_asked_and_shows_the_chosen_profile() {
     assert_eq!(choose(state, AtLogin::Profile("Gone".into())), focus);
     assert_eq!(choose(state, AtLogin::All), None);
 }
+
+#[test]
+fn the_login_profile_leaves_the_last_used_one_and_follows_a_rename() {
+    use crate::startup::AtLogin;
+    let (mut window, _) = scripted();
+    let directory = scratch("login-profile");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("profiles.conf");
+    let profile = |name: &str| Profile {
+        name: name.into(),
+        ..Profile::default()
+    };
+    let saved = unichat_core::Profiles {
+        list: vec![profile("Home"), profile("Work")],
+        active: Some("Home".into()),
+    };
+    unichat_store::save_profiles(&path, &saved).unwrap();
+    let state = window.state_mut();
+    state.profiles = crate::profiles::ProfileBar::load(Some(path.clone()));
+    state.offer_startup(Arc::new(Entry::default()));
+    state.settings.startup.as_mut().unwrap().profile = AtLogin::Profile("Work".into());
+    state.show_login_profile();
+    window.run();
+
+    let edit = |window: &mut Window, chip: &str| {
+        window.get_by_label_contains(chip).click_secondary();
+        window.run();
+        press(window, "Edit profile");
+    };
+    let active = || unichat_store::load_profiles(&path).unwrap().active;
+    // Saving something else does not make the login profile the last used.
+    edit(&mut window, "Profile Home");
+    press(&mut window, "Save");
+    assert_eq!(active().as_deref(), Some("Home"));
+
+    edit(&mut window, "Profile Work");
+    write_into(&mut window, "Profile name", " time");
+    press(&mut window, "Save");
+    let chosen = |window: &Window| {
+        let startup = window.state().settings.startup.as_ref().unwrap();
+        startup.profile.clone()
+    };
+    assert_eq!(chosen(&window), AtLogin::Profile("Work time".into()));
+    assert_eq!(active().as_deref(), Some("Home"));
+
+    edit(&mut window, "Profile Work time");
+    press(&mut window, "Delete profile");
+    press(&mut window, "Confirm delete");
+    assert_eq!(chosen(&window), AtLogin::LastUsed);
+    std::fs::remove_dir_all(directory).unwrap();
+}

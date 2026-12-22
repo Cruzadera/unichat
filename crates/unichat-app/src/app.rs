@@ -415,6 +415,11 @@ impl UniChatApp {
         }
         self.profiles
             .show_editor(ui.ctx(), self.conversations.conversations());
+        if let Some((old, new)) = self.profiles.take_renamed()
+            && let Some(startup) = &mut self.settings.startup
+        {
+            startup.renamed(&old, new);
+        }
         self.close_what_is_hidden(ui.ctx());
         self.tell_writing(ui.ctx());
         self.read_what_is_seen(ui.ctx());

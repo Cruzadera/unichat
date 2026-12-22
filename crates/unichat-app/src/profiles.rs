@@ -20,6 +20,11 @@ pub(crate) struct ProfileBar {
     path: Option<PathBuf>,
     pub(crate) profiles: Profiles,
     editor: Option<Editor>,
+    /// The last used one, while another stands in for it since login: that is
+    /// what gets saved until the owner chooses.
+    kept: Option<Option<String>>,
+    /// A profile that was renamed, or deleted, and not yet told.
+    renamed: Option<(String, Option<String>)>,
     error: Option<String>,
     /// The file could not be read: nothing is saved over it.
     damaged: bool,
@@ -45,6 +50,8 @@ impl ProfileBar {
             path,
             profiles,
             editor: None,
+            kept: None,
+            renamed: None,
             damaged: error.is_some(),
             error: error.map(|error| format!("The profiles could not be read: {error}")),
         }
@@ -60,6 +67,7 @@ impl ProfileBar {
     /// Changes what is shown, without remembering it as the owner's choice. A
     /// profile that is gone leaves the last used one.
     pub(crate) fn open_at_login(&mut self, choice: &AtLogin) {
+        let last_used = self.profiles.active.clone();
         match choice {
             AtLogin::LastUsed => {}
             AtLogin::All => self.profiles.active = None,
@@ -68,6 +76,9 @@ impl ProfileBar {
                     self.profiles.active = Some(name.clone());
                 }
             }
+        }
+        if self.profiles.active != last_used {
+            self.kept = Some(last_used);
         }
     }
 
@@ -128,6 +139,7 @@ impl ProfileBar {
         if let Some(active) = switch {
             let mut profiles = self.profiles.clone();
             profiles.active = active;
+            self.kept = None;
             // The view changes even when it cannot be remembered.
             self.save(&profiles);
             self.profiles = profiles;
@@ -150,12 +162,24 @@ impl ProfileBar {
         let saved: io::Result<()> = self
             .path
             .as_deref()
-            .map_or(Ok(()), |path| save_profiles(path, profiles));
+            .map_or(Ok(()), |path| match &self.kept {
+                None => save_profiles(path, profiles),
+                Some(active) => {
+                    let mut kept = profiles.clone();
+                    kept.active.clone_from(active);
+                    save_profiles(path, &kept)
+                }
+            });
         self.error = saved
             .as_ref()
             .err()
             .map(|error| format!("The profiles could not be saved: {error}"));
         saved.is_ok()
+    }
+
+    /// A rename or a deletion since the last call.
+    pub(crate) fn take_renamed(&mut self) -> Option<(String, Option<String>)> {
+        self.renamed.take()
     }
 
     /// The dialog, while a profile is being edited.
@@ -231,6 +255,18 @@ impl ProfileBar {
             let was_active = editor
                 .at
                 .is_some_and(|at| profiles.active.as_ref() == Some(&profiles.list[at].name));
+            // The name it had, and the one it has now.
+            let old = editor.at.map(|at| profiles.list[at].name.clone());
+            let new = (!delete).then(|| draft.name.clone());
+            let kept = self.kept.clone();
+            match &old {
+                Some(old) if self.kept == Some(Some(old.clone())) => {
+                    self.kept = Some(new.clone());
+                }
+                // A new profile is the owner's choice.
+                None => self.kept = None,
+                _ => {}
+            }
             match editor.at {
                 Some(at) if delete => {
                     profiles.list.remove(at);
@@ -253,6 +289,11 @@ impl ProfileBar {
             if self.save(&profiles) {
                 self.profiles = profiles;
                 self.editor = None;
+                self.renamed = old
+                    .filter(|old| Some(old) != new.as_ref())
+                    .map(|old| (old, new));
+            } else {
+                self.kept = kept;
             }
         } else if cancel || modal.should_close() {
             self.editor = None;
