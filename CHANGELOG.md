@@ -18,4 +18,5 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 ### Known limits
 
 - Not yet validated against a real backend.
-- Videos are not played in the window, and files cannot be dragged onto it under Wayland.
+- Messages cannot be edited or deleted from UniChat.
+- Video and audio are not played in the window, and files cannot be dragged onto it under Wayland.
