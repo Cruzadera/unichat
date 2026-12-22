@@ -17,8 +17,9 @@ UniChat branch `feat/pinned-messages`; backend branch of the same name in the Tu
 
 - T1 backend, S2-S6 (delegated) — done: fork 7ca3483, fdb5c79, 47b4c9a; independent verifier passed
 - T2 window, S2, S7 (inline) — done: 4dd0bc1, dd15b5f (verifier found the bar showing only its title; fixed and rechecked)
-- T3 install and check, S8 (inline) — installed, old binary kept; check with real pins pending
+- T3 install and check, S8 (inline) — installed, old binary kept; the owner sees real pins on both networks (fork 649609b)
 
 ## Log
 
 - L1 (2026-12-22): "Escribe otra issue y es que falta por recuperar los mensajes fijados en un chat grupal, ya sea de whatsapp o telegram"; then authorization to change the TuiMessenger fork: "si, te autorizo".
+- L2 (2026-12-22): "vale, en Telegram si lo veo es Whatsapp donde no los veia". Cause: the refresh ran only on opening a chat, before the pin notice arrived; fixed to refresh on the notice. Then "si ya aparece".
