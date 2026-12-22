@@ -38,6 +38,8 @@ pub(crate) struct Shell {
     login_entry: Option<Arc<dyn LoginEntry>>,
     /// Started at login, and the profile for that not yet shown.
     at_login: bool,
+    /// Where profiles can be imported from.
+    import: Option<PathBuf>,
     /// UniChat's cache: thumbnails and the files opened.
     cache: Option<PathBuf>,
     form: LoginForm,
@@ -76,6 +78,7 @@ impl Shell {
             badge: 0,
             login_entry: None,
             at_login: false,
+            import: None,
             cache: None,
             form: LoginForm::default(),
             outcomes,
@@ -113,6 +116,12 @@ impl Shell {
         self
     }
 
+    /// Offers copying the profiles of `source`.
+    pub(crate) fn importing_from(mut self, source: Option<PathBuf>) -> Self {
+        self.import = source;
+        self
+    }
+
     pub(crate) fn caching_in(mut self, directory: Option<PathBuf>) -> Self {
         self.cache = directory;
         self
@@ -143,6 +152,9 @@ impl Shell {
                             app.notifier = self.notifier.clone();
                             if let Some(entry) = &self.login_entry {
                                 app.offer_startup(entry.clone());
+                            }
+                            if let Some(source) = &self.import {
+                                app.offer_import(source.clone());
                             }
                             if std::mem::take(&mut self.at_login) {
                                 app.show_login_profile();

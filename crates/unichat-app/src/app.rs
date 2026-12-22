@@ -1,6 +1,8 @@
 //! The conversations of an open account. It talks to messaging networks only
 //! through [`MessagingBackend`].
 
+use std::path::PathBuf;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -26,6 +28,7 @@ use crate::{
     composer::{Composer, Outgoing},
     files::Files,
     images::Images,
+    import::Import,
     notify::{Notifier, Silent},
     pins::Pins,
     profiles::ProfileBar,
@@ -65,6 +68,8 @@ pub(crate) struct UniChatApp {
     selected: Option<ConversationId>,
     log_out_requested: bool,
     settings: Settings,
+    /// The offer to import profiles; `None` where there is nothing to read.
+    import: Option<Import>,
     /// The settings page is shown instead of a conversation.
     in_settings: bool,
     /// Who else is writing, by conversation.
@@ -95,6 +100,7 @@ impl UniChatApp {
             }
         }))?;
         Ok(Self {
+            import: None,
             user,
             has_session,
             notice,
@@ -176,6 +182,10 @@ impl UniChatApp {
             .filter(|c| (c.unread_count > 0 || c.marked_unread) && !c.muted)
             .filter(|c| self.profiles.shows(c))
             .count()
+    }
+
+    pub(crate) fn offer_import(&mut self, source: PathBuf) {
+        self.import = Some(Import::new(source));
     }
 
     pub(crate) fn offer_startup(&mut self, entry: Arc<dyn LoginEntry>) {
@@ -389,6 +399,11 @@ impl UniChatApp {
             .show(ui, |ui| {
                 if self.in_settings {
                     self.settings.show(ui, self.profiles.names());
+                    if let Some(import) = &mut self.import {
+                        import.show(ui, |imported| {
+                            (self.profiles.add(imported.profiles), imported.left_out)
+                        });
+                    }
                 } else {
                     self.show_conversation(ui);
                 }

@@ -3,8 +3,8 @@
 
 use crate::{Conversation, ConversationId, Network};
 
-/// Which conversations a view shows. A restriction left empty does not apply;
-/// with both, a conversation has to meet the two.
+/// Which conversations a view shows: every one of its networks, and the ones
+/// listed, whatever their network. With neither, every conversation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Profile {
     pub name: String,
@@ -14,8 +14,9 @@ pub struct Profile {
 
 impl Profile {
     pub fn shows(&self, conversation: &Conversation) -> bool {
-        (self.networks.is_empty() || self.networks.contains(&conversation.network))
-            && (self.conversations.is_empty() || self.conversations.contains(&conversation.id))
+        (self.networks.is_empty() && self.conversations.is_empty())
+            || self.networks.contains(&conversation.network)
+            || self.conversations.contains(&conversation.id)
     }
 }
 
@@ -90,9 +91,14 @@ mod tests {
     }
 
     #[test]
-    fn with_both_restrictions_a_conversation_meets_the_two() {
-        let profiles = only(&[Network::Telegram], &["!wa", "!work"]);
-        assert_eq!(shown(&profiles), ["!work"]);
+    fn listed_chats_are_added_to_the_networks() {
+        let profiles = only(&[Network::Telegram], &["!wa"]);
+        assert_eq!(shown(&profiles), ["!wa", "!tg", "!work"]);
+    }
+
+    #[test]
+    fn an_empty_profile_hides_nothing() {
+        assert_eq!(shown(&only(&[], &[])).len(), 4);
     }
 
     #[test]

@@ -18,6 +18,8 @@ Starting at login is off until turned on in Settings, which also chooses the pro
 
 Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
+A profile shows every chat of its networks plus the chats listed in it. Settings can import the profiles of TuiMessenger's `tuimessenger.yaml`: the file is only read, profiles with a name already taken are left alone, and networks UniChat does not have are reported.
+
 ## Running from a checkout
 
 Plasma takes the window and task bar icon from an installed desktop entry. After `cargo build --release -p unichat-app`, `scripts/install-desktop.sh` adds one for your user that runs this build; `--remove` takes it away. The RPM installs its own, which this entry hides until it is removed.
