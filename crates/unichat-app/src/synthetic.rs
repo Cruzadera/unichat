@@ -321,6 +321,14 @@ impl MessagingBackend for SyntheticBackend {
         Ok(())
     }
 
+    fn mark_read(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn mark_unread(&self, _: &ConversationId) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     fn load_messages(
         &self,
         id: &ConversationId,

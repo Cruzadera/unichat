@@ -1,6 +1,7 @@
 //! The whole window: opening the account, logging in, and the conversations.
 
 use std::{
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -14,12 +15,15 @@ use crate::{
     accounts::{Account, Accounts},
     app::UniChatApp,
     login::LoginForm,
+    settings::Settings,
     theme,
 };
 
 pub(crate) struct Shell {
     ctx: Context,
     accounts: Arc<dyn Accounts>,
+    /// Where the settings are kept.
+    settings: Option<PathBuf>,
     screen: Screen,
     form: LoginForm,
     /// Results of the account calls, which block and so run on other threads.
@@ -41,11 +45,16 @@ enum Outcome {
 }
 
 impl Shell {
-    pub(crate) fn new(ctx: &Context, accounts: Arc<dyn Accounts>) -> Self {
+    pub(crate) fn new(
+        ctx: &Context,
+        accounts: Arc<dyn Accounts>,
+        settings: Option<PathBuf>,
+    ) -> Self {
         let (outcome_sender, outcomes) = mpsc::channel();
         let shell = Self {
             ctx: ctx.clone(),
             accounts,
+            settings,
             screen: Screen::Waiting("Opening your session…"),
             form: LoginForm::default(),
             outcomes,
@@ -77,10 +86,13 @@ impl Shell {
             self.form.busy = false;
             self.form.notice = None;
             self.screen = match outcome {
-                Outcome::Opened(account) => match UniChatApp::new(&self.ctx, account) {
-                    Ok(app) => Screen::Conversations(Box::new(app)),
-                    Err(error) => self.log_in_because(Some(error.to_string())),
-                },
+                Outcome::Opened(account) => {
+                    match UniChatApp::new(&self.ctx, account, Settings::load(self.settings.clone()))
+                    {
+                        Ok(app) => Screen::Conversations(Box::new(app)),
+                        Err(error) => self.log_in_because(Some(error.to_string())),
+                    }
+                }
                 Outcome::LoggedOut(reason) => self.log_in_because(reason),
             };
         }

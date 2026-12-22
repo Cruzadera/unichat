@@ -18,13 +18,21 @@ const AVATAR_RADIUS: f32 = 21.0;
 const PADDING: f32 = 10.0;
 
 /// Draws the visible rows and returns the conversation clicked, if any.
+/// What the owner chose to do with a conversation.
+#[derive(Clone, Copy)]
+pub(crate) enum RowAction {
+    Open,
+    MarkRead,
+    MarkUnread,
+}
+
 pub(crate) fn conversations(
     ui: &mut Ui,
     conversations: &[&Conversation],
     selected: Option<&ConversationId>,
     now: &Zoned,
-) -> Option<ConversationId> {
-    let mut clicked = None;
+) -> Option<(ConversationId, RowAction)> {
+    let mut chosen = None;
     ui.spacing_mut().item_spacing.y = 2.0;
     ScrollArea::vertical().auto_shrink(false).show_rows(
         ui,
@@ -33,13 +41,24 @@ pub(crate) fn conversations(
         |ui, visible| {
             for conversation in &conversations[visible] {
                 let is_selected = selected == Some(&conversation.id);
-                if row(ui, conversation, is_selected, now).clicked() {
-                    clicked = Some(conversation.id.clone());
+                let response = row(ui, conversation, is_selected, now);
+                let mut action = response.clicked().then_some(RowAction::Open);
+                response.context_menu(|ui| {
+                    if conversation.unread_count > 0 {
+                        if ui.button("Mark as read").clicked() {
+                            action = Some(RowAction::MarkRead);
+                        }
+                    } else if ui.button("Mark as unread").clicked() {
+                        action = Some(RowAction::MarkUnread);
+                    }
+                });
+                if let Some(action) = action {
+                    chosen = Some((conversation.id.clone(), action));
                 }
             }
         },
     );
-    clicked
+    chosen
 }
 
 fn row(ui: &mut Ui, conversation: &Conversation, selected: bool, now: &Zoned) -> Response {

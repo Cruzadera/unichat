@@ -214,6 +214,43 @@ impl Client {
         call::<Value>(request).await.map(drop)
     }
 
+    /// Moves the fully-read marker and the read receipt to `event`. Only a
+    /// public receipt reaches the others.
+    pub(crate) async fn read_markers(
+        &self,
+        room: &str,
+        event: &str,
+        public: bool,
+    ) -> Result<(), ApiError> {
+        let receipt = if public { "m.read" } else { "m.read.private" };
+        let url = self.homeserver.endpoint(&["rooms", room, "read_markers"]);
+        let request = self
+            .authorized(self.http.post(url))
+            .json(&json!({"m.fully_read": event, receipt: event}));
+        call::<Value>(request).await.map(drop)
+    }
+
+    pub(crate) async fn set_marked_unread(
+        &self,
+        owner: &str,
+        room: &str,
+        unread: bool,
+    ) -> Result<(), ApiError> {
+        let path = [
+            "user",
+            owner,
+            "rooms",
+            room,
+            "account_data",
+            "m.marked_unread",
+        ];
+        let url = self.homeserver.endpoint(&path);
+        let request = self
+            .authorized(self.http.put(url))
+            .json(&json!({"unread": unread}));
+        call::<Value>(request).await.map(drop)
+    }
+
     fn authorized(&self, request: RequestBuilder) -> RequestBuilder {
         request.bearer_auth(self.access_token.expose())
     }

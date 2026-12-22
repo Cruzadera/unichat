@@ -17,7 +17,14 @@ use unichat_core::{
     BackendError, ConnectionState, ConversationId, ConversationList, DomainEvent, MessagingBackend,
 };
 
-use crate::{accounts::Account, composer::Composer, sidebar, theme, timeline_view::TimelineView};
+use crate::{
+    accounts::Account,
+    composer::Composer,
+    settings::Settings,
+    sidebar::{self, RowAction},
+    theme,
+    timeline_view::TimelineView,
+};
 
 /// The least width the conversation is given.
 const CONTENT_WIDTH: f32 = 280.0;
@@ -40,11 +47,20 @@ pub(crate) struct UniChatApp {
     awaiting_latest: HashSet<ConversationId>,
     selected: Option<ConversationId>,
     log_out_requested: bool,
+    settings: Settings,
+    /// The settings page is shown instead of a conversation.
+    in_settings: bool,
+    /// The owner marked it unread, so looking at it does not read it.
+    kept_unread: Option<ConversationId>,
 }
 
 impl UniChatApp {
     /// Starts the account's backend.
-    pub(crate) fn new(ctx: &Context, account: Account) -> Result<Self, BackendError> {
+    pub(crate) fn new(
+        ctx: &Context,
+        account: Account,
+        settings: Settings,
+    ) -> Result<Self, BackendError> {
         let Account {
             user,
             backend,
@@ -74,6 +90,9 @@ impl UniChatApp {
             awaiting_latest: HashSet::new(),
             selected: None,
             log_out_requested: false,
+            settings,
+            in_settings: false,
+            kept_unread: None,
         })
     }
 
@@ -97,6 +116,12 @@ impl UniChatApp {
                 } => {
                     self.composer
                         .failed(conversation_id.clone(), body.clone(), error.clone());
+                }
+                DomainEvent::MessageReceived(message)
+                    if !message.outgoing
+                        && self.kept_unread.as_ref() == Some(&message.conversation_id) =>
+                {
+                    self.kept_unread = None;
                 }
                 DomainEvent::ConversationRemoved(id) if self.selected.as_ref() == Some(id) => {
                     self.selected = None;
@@ -169,8 +194,53 @@ impl UniChatApp {
                     .fill(theme::CONTENT)
                     .inner_margin(Margin::same(16)),
             )
-            .show(ui, |ui| self.show_conversation(ui));
+            .show(ui, |ui| {
+                if self.in_settings {
+                    self.settings.show(ui);
+                } else {
+                    self.show_conversation(ui);
+                }
+            });
+        self.read_what_is_seen(ui.ctx());
         self.request_history(ui.ctx());
+    }
+
+    /// Marks the open conversation as read while the owner is looking at it.
+    fn read_what_is_seen(&mut self, ctx: &Context) {
+        let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true));
+        if focused
+            && !self.in_settings
+            && self.selected != self.kept_unread
+            && let Some(id) = self.selected.clone()
+            && self.unread_of(&id) > 0
+        {
+            self.mark_read(ctx, &id);
+        }
+    }
+
+    fn unread_of(&self, id: &ConversationId) -> u32 {
+        let mut conversations = self.conversations.conversations().iter();
+        conversations
+            .find(|conversation| conversation.id == *id)
+            .map_or(0, |conversation| conversation.unread_count)
+    }
+
+    fn mark_read(&mut self, ctx: &Context, id: &ConversationId) {
+        let receipt = self.settings.send_read_receipts;
+        if self.backend.mark_read(id, receipt).is_ok() {
+            self.show_unread(ctx, id, 0);
+        }
+    }
+
+    /// Shows the count at once; the backend confirms it later.
+    fn show_unread(&mut self, ctx: &Context, id: &ConversationId, unread_count: u32) {
+        let known = self.conversations.conversations().iter();
+        if let Some(mut conversation) = { known }.find(|c| c.id == *id).cloned() {
+            conversation.unread_count = unread_count;
+            self.conversations
+                .apply(&DomainEvent::ConversationUpdated(conversation));
+            ctx.request_repaint();
+        }
     }
 
     fn show_account(&mut self, ui: &mut Ui) {
@@ -195,6 +265,9 @@ impl UniChatApp {
                     .color(theme::TEXT),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("Settings").clicked() {
+                    self.in_settings = !self.in_settings;
+                }
                 let status = match self.connection {
                     ConnectionState::Connecting => "Connecting…",
                     ConnectionState::Connected => "Connected",
@@ -230,13 +303,23 @@ impl UniChatApp {
             ui.vertical_centered(|ui| ui.label(RichText::new(text).color(theme::MUTED_TEXT)));
             return;
         }
-        if let Some(clicked) =
-            sidebar::conversations(ui, &shown, self.selected.as_ref(), &Zoned::now())
-            && self.selected.as_ref() != Some(&clicked)
-        {
-            self.openings += 1;
-            self.open = Some(TimelineView::new(clicked.clone(), self.openings));
-            self.selected = Some(clicked);
+        let chosen = sidebar::conversations(ui, &shown, self.selected.as_ref(), &Zoned::now());
+        match chosen {
+            Some((id, RowAction::Open)) => {
+                self.in_settings = false;
+                self.kept_unread = None;
+                if self.selected.as_ref() != Some(&id) {
+                    self.openings += 1;
+                    self.open = Some(TimelineView::new(id.clone(), self.openings));
+                    self.selected = Some(id);
+                }
+            }
+            Some((id, RowAction::MarkRead)) => self.mark_read(ui.ctx(), &id),
+            Some((id, RowAction::MarkUnread)) if self.backend.mark_unread(&id).is_ok() => {
+                self.show_unread(ui.ctx(), &id, 1);
+                self.kept_unread = Some(id);
+            }
+            _ => {}
         }
     }
 

@@ -1,0 +1,95 @@
+//! What the owner chose, kept between runs, and the page that shows it.
+
+use std::{env, fs, io, path::PathBuf};
+
+use eframe::egui::{RichText, Ui};
+
+use crate::theme;
+
+const RECEIPTS: &str = "send_read_receipts";
+
+pub(crate) struct Settings {
+    /// `None` keeps them for this run only.
+    path: Option<PathBuf>,
+    pub(crate) send_read_receipts: bool,
+    /// Why the last change could not be saved.
+    error: Option<String>,
+}
+
+impl Settings {
+    /// Where the settings of the current user are kept.
+    pub(crate) fn path() -> Option<PathBuf> {
+        let config = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| Some(PathBuf::from(env::var_os("HOME")?).join(".config")))?;
+        Some(config.join("unichat").join("settings.conf"))
+    }
+
+    pub(crate) fn load(path: Option<PathBuf>) -> Self {
+        let saved = path.as_ref().map(fs::read_to_string);
+        let send_read_receipts = match saved {
+            Some(Ok(text)) => !text.lines().any(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, value)| key.trim() == RECEIPTS && value.trim() == "false")
+            }),
+            // When what was chosen cannot be read, nobody is told anything.
+            Some(Err(error)) => error.kind() == io::ErrorKind::NotFound,
+            None => true,
+        };
+        Self {
+            path,
+            send_read_receipts,
+            error: None,
+        }
+    }
+
+    fn save(&mut self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let text = format!("{RECEIPTS}={}\n", self.send_read_receipts);
+        let saved = path
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| fs::write(path, text));
+        self.error = saved
+            .err()
+            .map(|error| format!("The settings could not be saved: {error}"));
+    }
+
+    pub(crate) fn show(&mut self, ui: &mut Ui) {
+        ui.heading(
+            RichText::new("Settings")
+                .font(theme::semibold(18.0))
+                .color(theme::TEXT),
+        );
+        ui.separator();
+        ui.add_space(8.0);
+        ui.label(
+            RichText::new("Privacy")
+                .font(theme::semibold(14.0))
+                .color(theme::ACCENT),
+        );
+        let receipts = ui.checkbox(&mut self.send_read_receipts, "Send read receipts");
+        ui.label(
+            RichText::new("Let people see when you read their messages.")
+                .font(theme::regular(12.0))
+                .color(theme::MUTED_TEXT),
+        );
+        if !self.send_read_receipts {
+            // The backend tells no one, not even the owner's phone.
+            ui.label(
+                RichText::new("While off, chats read here stay unread on your phone.")
+                    .font(theme::regular(12.0))
+                    .color(theme::MUTED_TEXT),
+            );
+        }
+        if receipts.changed() {
+            self.save();
+        }
+        if let Some(error) = &self.error {
+            ui.label(RichText::new(error).color(theme::WARNING));
+        }
+    }
+}

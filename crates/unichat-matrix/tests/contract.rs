@@ -997,3 +997,89 @@ fn marking_as_unread_shows_one_until_it_is_taken_back() {
     update(&server, "s3", mark(false));
     assert_eq!(client.next_unread(), 0);
 }
+
+// Read markers
+
+/// Waits until the server has `count` marks.
+fn marks(server: &Homeserver, count: usize) -> Vec<(String, String, Value)> {
+    let started = Instant::now();
+    while server.marks().len() < count {
+        assert!(started.elapsed() < PATIENCE, "{:?}", server.marks());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server.marks()
+}
+
+fn mark(kind: &str, content: Value) -> (String, String, Value) {
+    (WA.into(), kind.into(), content)
+}
+
+#[test]
+fn marking_as_read_tells_the_others_only_with_a_receipt() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    update(
+        &server,
+        "s2",
+        json!({"timeline": {"events": [incoming("$a", 300)]}}),
+    );
+    assert_eq!(client.next_unread(), 1);
+
+    client.backend.mark_read(&room(WA), true).unwrap();
+    client.backend.mark_read(&room(WA), false).unwrap();
+    assert_eq!(
+        marks(&server, 2),
+        [
+            mark(
+                "read_markers",
+                json!({"m.fully_read": "$a", "m.read": "$a"})
+            ),
+            mark(
+                "read_markers",
+                json!({"m.fully_read": "$a", "m.read.private": "$a"})
+            ),
+        ]
+    );
+}
+
+#[test]
+fn marking_as_unread_is_taken_back_by_reading() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    client.backend.mark_unread(&room(WA)).unwrap();
+    assert_eq!(
+        marks(&server, 1),
+        [mark("m.marked_unread", json!({"unread": true}))]
+    );
+    update(
+        &server,
+        "s2",
+        account_data("m.marked_unread", json!({"unread": true})),
+    );
+    assert_eq!(client.next_unread(), 1);
+
+    client.backend.mark_read(&room(WA), true).unwrap();
+    assert_eq!(
+        marks(&server, 3)[1..],
+        [
+            mark(
+                "read_markers",
+                json!({"m.fully_read": "$1", "m.read": "$1"})
+            ),
+            mark("m.marked_unread", json!({"unread": false})),
+        ]
+    );
+}
+
+#[test]
+fn marking_needs_a_running_backend_and_a_known_conversation() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let unknown = room("!nope:synthetic.test");
+    assert_eq!(
+        client.backend.mark_read(&unknown, true),
+        Err(BackendError::UnknownConversation(unknown.clone()))
+    );
+    client.backend.stop();
+    assert!(client.backend.mark_unread(&room(WA)).is_err());
+}

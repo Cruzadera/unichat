@@ -83,6 +83,15 @@ impl Unread {
         }
     }
 
+    /// The event that reading the whole room points to.
+    pub(crate) fn latest(&self) -> Option<&str> {
+        self.events.back().map(|seen| seen.id.as_str())
+    }
+
+    pub(crate) fn is_marked_unread(&self) -> bool {
+        self.marked_unread
+    }
+
     pub(crate) fn count(&self) -> u32 {
         let receipt = self.receipt.as_ref();
         let by_receipt = receipt.and_then(|(id, _)| self.position(Some(id)));
