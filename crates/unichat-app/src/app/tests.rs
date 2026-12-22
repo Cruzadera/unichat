@@ -1718,6 +1718,12 @@ fn listening() -> (Window, Scripted, Heard) {
 
 /// A new message in the conversation `id`.
 fn arrives(window: &mut Window, backend: &Scripted, id: &str, outgoing: bool) {
+    // The backend counts it before reporting it.
+    let id_of = ConversationId::new(id);
+    let listed = window.state().conversations.conversations();
+    let mut conversation = listed.iter().find(|c| c.id == id_of).unwrap().clone();
+    conversation.unread_count += 1;
+    backend.emit(window, DomainEvent::ConversationUpdated(conversation));
     let mut message = messages(id, 1..2).remove(0);
     message.outgoing = outgoing;
     message.body = "Hello".into();
@@ -1771,4 +1777,38 @@ fn notifications_can_be_turned_off_or_keep_the_text_to_themselves() {
     press(&mut window, "Desktop notifications");
     arrives(&mut window, &backend, "1", false);
     assert_eq!(count(&heard), 1);
+}
+
+#[test]
+fn what_was_read_elsewhere_or_deleted_at_once_is_not_announced() {
+    let (mut window, backend, heard) = listening();
+    // Caught up after a gap: read on the phone meanwhile, or only marked.
+    for marked_unread in [false, true] {
+        let mut read = both_networks().remove(1);
+        read.unread_count = u32::from(marked_unread);
+        read.marked_unread = marked_unread;
+        backend.emit(&mut window, DomainEvent::ConversationUpdated(read));
+        let message = messages("2", 1..2).remove(0);
+        backend.emit(&mut window, DomainEvent::MessageReceived(message));
+    }
+    assert_eq!(count(&heard), 0);
+
+    // A message and what takes it back, or changes it, arrive together.
+    let edit = ChangeKind::Edit {
+        body: "Corrected".into(),
+        spans: Vec::new(),
+    };
+    for kind in [ChangeKind::Removal, edit] {
+        let sink = backend.sink.lock().unwrap().clone().unwrap();
+        let mut unread = both_networks().remove(0);
+        unread.unread_count = 3;
+        sink.emit(DomainEvent::ConversationUpdated(unread));
+        let message = messages("1", 1..2).remove(0);
+        sink.emit(DomainEvent::MessageReceived(message));
+        sink.emit(changed(1, "c", kind));
+        window.run();
+    }
+    let announced = heard.0.lock().unwrap();
+    assert_eq!(announced.len(), 1, "{announced:?}");
+    assert_eq!(announced[0].1, "Corrected");
 }

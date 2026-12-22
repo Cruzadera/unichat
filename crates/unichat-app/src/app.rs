@@ -15,8 +15,8 @@ use eframe::egui::{
 };
 use jiff::Zoned;
 use unichat_core::{
-    BackendError, ConnectionState, Conversation, ConversationId, ConversationList, DomainEvent,
-    Message, MessagingBackend, Notification,
+    BackendError, Change, ChangeKind, ConnectionState, Conversation, ConversationId,
+    ConversationList, DomainEvent, Message, MessagingBackend, Notification,
 };
 
 use crate::{
@@ -123,9 +123,19 @@ impl UniChatApp {
     }
 
     pub(crate) fn receive_events(&mut self) {
+        // Announced once the whole batch is in: what it also takes back or
+        // corrects is not repeated to the desktop.
+        let mut arrived: Vec<Message> = Vec::new();
         while let Ok(event) = self.events.try_recv() {
             if let DomainEvent::MessageReceived(message) = &event {
-                self.announce(message);
+                arrived.push(message.clone());
+            }
+            if let DomainEvent::MessageChanged {
+                conversation_id,
+                change,
+            } = &event
+            {
+                amend(&mut arrived, conversation_id, change);
             }
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
@@ -201,6 +211,9 @@ impl UniChatApp {
                 view.timeline.apply(&event);
             }
         }
+        for message in &arrived {
+            self.announce(message);
+        }
     }
 
     /// Notifies of a new message, unless it is the owner's, muted, hidden by
@@ -216,7 +229,9 @@ impl UniChatApp {
         let watched = focused && !self.in_settings && self.selected.as_ref() == Some(id);
         let notification = self
             .conversation(id)
-            .filter(|conversation| !watched && self.profiles.shows(conversation))
+            // Nothing waiting: it was read elsewhere while this was away.
+            .filter(|c| c.unread_count > 0 && !c.marked_unread)
+            .filter(|c| !watched && self.profiles.shows(c))
             .and_then(|conversation| Notification::for_message(conversation, message));
         if let Some(mut notification) = notification {
             if !self.settings.notification_preview {
@@ -558,6 +573,24 @@ fn react(
         Ok(())
     } else {
         backend.react(id, &message.id, emoji)
+    }
+}
+
+/// Applies `change` to what is about to be announced.
+fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Change) {
+    let target = |m: &Message| m.conversation_id == *conversation && m.id == change.target;
+    match &change.kind {
+        ChangeKind::Removal => arrived.retain(|m| !target(m)),
+        ChangeKind::Edit { body, spans } => {
+            let own = arrived
+                .iter_mut()
+                .find(|m| target(m) && m.sender == change.sender);
+            if let Some(message) = own {
+                message.body.clone_from(body);
+                message.spans.clone_from(spans);
+            }
+        }
+        ChangeKind::Reaction { .. } => {}
     }
 }
 
