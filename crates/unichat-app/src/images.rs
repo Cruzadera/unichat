@@ -2,7 +2,7 @@
 //! within limits away from the interface, and forgotten once off screen.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::Cursor,
     sync::{
         Arc,
@@ -49,6 +49,8 @@ pub(crate) struct Images {
     entries: HashMap<AttachmentId, Entry>,
     frame: u64,
     wanted: Vec<AttachmentId>,
+    /// Asked for and not answered: not asked for again.
+    coming: HashSet<AttachmentId>,
     /// Downloaded, to be decoded in turn.
     waiting: VecDeque<(AttachmentId, Arc<[u8]>)>,
     decoding: bool,
@@ -64,6 +66,7 @@ impl Default for Images {
             entries: HashMap::new(),
             frame: 0,
             wanted: Vec::new(),
+            coming: HashSet::new(),
             waiting: VecDeque::new(),
             decoding: false,
             budget: BUDGET,
@@ -77,9 +80,11 @@ impl Images {
     /// The picture of an attachment that is on screen now.
     pub(crate) fn see(&mut self, id: &AttachmentId) -> Picture<'_> {
         let frame = self.frame;
-        let wanted = &mut self.wanted;
+        let (wanted, coming) = (&mut self.wanted, &mut self.coming);
         let entry = self.entries.entry(id.clone()).or_insert_with(|| {
-            wanted.push(id.clone());
+            if coming.insert(id.clone()) {
+                wanted.push(id.clone());
+            }
             Entry {
                 state: State::Loading,
                 seen: frame,
@@ -103,11 +108,13 @@ impl Images {
     pub(crate) fn discard_wanted(&mut self) {
         for id in self.wanted.drain(..) {
             self.entries.remove(&id);
+            self.coming.remove(&id);
         }
     }
 
     /// Decodes the bytes of a picture that is still wanted.
     pub(crate) fn loaded(&mut self, ctx: &Context, id: &AttachmentId, bytes: Arc<[u8]>) {
+        self.coming.remove(id);
         if self.entries.contains_key(id) {
             self.waiting.push_back((id.clone(), bytes));
             self.decode_next(ctx);
@@ -132,6 +139,7 @@ impl Images {
     }
 
     pub(crate) fn failed(&mut self, id: &AttachmentId) {
+        self.coming.remove(id);
         if let Some(entry) = self.entries.get_mut(id) {
             entry.state = State::Failed;
         }
@@ -313,6 +321,24 @@ mod tests {
         frame(&mut images, &ctx, &[1]);
         assert!(images.waiting.is_empty());
         assert_eq!(images.entries.len(), 1);
+    }
+
+    #[test]
+    fn a_picture_on_its_way_is_not_asked_for_again() {
+        let ctx = Context::default();
+        let mut images = Images::default();
+        frame(&mut images, &ctx, &[1]);
+        assert_eq!(images.take_wanted(), [id(1)]);
+        for _ in 0..3 {
+            frame(&mut images, &ctx, &[]);
+            frame(&mut images, &ctx, &[1]);
+        }
+        assert!(images.take_wanted().is_empty());
+        // It arrives while off screen: asked for again when seen.
+        frame(&mut images, &ctx, &[]);
+        images.loaded(&ctx, &id(1), png(10, 10).into());
+        frame(&mut images, &ctx, &[1]);
+        assert_eq!(images.take_wanted(), [id(1)]);
     }
 
     #[test]
