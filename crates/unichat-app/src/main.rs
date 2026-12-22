@@ -2,12 +2,14 @@
 
 mod accounts;
 mod app;
+mod bubble;
 mod login;
 mod shell;
 mod sidebar;
 mod synthetic;
 mod theme;
 mod time;
+mod timeline_view;
 
 use std::{process::ExitCode, sync::Arc};
 

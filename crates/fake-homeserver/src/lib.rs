@@ -2,7 +2,7 @@
 //! client API that the adapter uses, with invented credentials and events.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, mpsc},
 };
 
@@ -21,6 +21,9 @@ pub const USER: &str = "@owner:synthetic.test";
 pub const PASSWORD: &str = "synthetic-password";
 pub const TOKEN: &str = "synthetic-token";
 
+/// The member events and the message events of a room, oldest first.
+type History = (Vec<Value>, Vec<Value>);
+
 #[derive(Default)]
 struct Shared {
     first_sync: Mutex<Option<Value>>,
@@ -34,6 +37,12 @@ struct Shared {
     hold_sends: Mutex<bool>,
     hold_logouts: Mutex<bool>,
     abandoned_polls: Mutex<Option<mpsc::Sender<()>>>,
+    histories: Mutex<HashMap<String, History>>,
+    message_answers: Mutex<HashMap<String, VecDeque<(u16, Value)>>>,
+    message_queries: Mutex<Vec<(String, HashMap<String, String>)>>,
+    held_messages: Mutex<HashSet<String>>,
+    messages_released: Notify,
+    abandoned_messages: Mutex<Option<mpsc::Sender<()>>>,
 }
 
 pub struct Homeserver {
@@ -54,6 +63,7 @@ impl Homeserver {
             .route("/_matrix/client/v3/login", post(login))
             .route("/_matrix/client/v3/logout", post(logout))
             .route("/_matrix/client/v3/sync", get(sync))
+            .route("/_matrix/client/v3/rooms/{room}/messages", get(messages))
             .route(
                 "/_matrix/client/v3/rooms/{room}/send/{kind}/{txn}",
                 put(send),
@@ -92,6 +102,61 @@ impl Homeserver {
             .unwrap()
             .push_back((status, response));
         self.shared.sync_queued.notify_one();
+    }
+
+    /// What `/messages` of `room` pages through: `events` oldest first, with
+    /// `members` as the state of every answer.
+    pub fn set_history(&self, room: &str, members: Vec<Value>, events: Vec<Value>) {
+        self.shared
+            .histories
+            .lock()
+            .unwrap()
+            .insert(room.into(), (members, events));
+    }
+
+    /// Answers the next `/messages` of `room` with exactly this.
+    pub fn queue_messages(&self, room: &str, status: u16, response: Value) {
+        self.shared
+            .message_answers
+            .lock()
+            .unwrap()
+            .entry(room.into())
+            .or_default()
+            .push_back((status, response));
+    }
+
+    /// Leaves every `/messages` of `room` open until released.
+    pub fn hold_messages(&self, room: &str) {
+        self.shared
+            .held_messages
+            .lock()
+            .unwrap()
+            .insert(room.into());
+    }
+
+    pub fn release_messages(&self, room: &str) {
+        self.shared.held_messages.lock().unwrap().remove(room);
+        self.shared.messages_released.notify_waiters();
+    }
+
+    /// The room and query of every `/messages` request.
+    pub fn message_queries(&self) -> Vec<(String, HashMap<String, String>)> {
+        self.shared.message_queries.lock().unwrap().clone()
+    }
+
+    /// Signals when a client gives up on a held `/messages`.
+    pub fn abandoned_messages(&self) -> mpsc::Receiver<()> {
+        let (sender, receiver) = mpsc::channel();
+        *self.shared.abandoned_messages.lock().unwrap() = Some(sender);
+        receiver
+    }
+
+    /// Serves [`sample_sync`] and a history for each of its rooms.
+    pub fn load_sample(&self, now: i64) {
+        self.set_first_sync(sample_sync(now));
+        for (room, members, events) in sample_history(now) {
+            self.set_history(&room, members, events);
+        }
     }
 
     pub fn sync_queries(&self) -> Vec<HashMap<String, String>> {
@@ -167,13 +232,14 @@ async fn logout(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Respon
     Json(json!({})).into_response()
 }
 
-/// Dropped with the request, so it fires when the client disconnects.
-struct OpenPoll(Arc<Shared>, bool);
+/// Dropped with the request, so it fires when the client disconnects before
+/// the answer.
+struct Unanswered<'a>(Option<&'a Mutex<Option<mpsc::Sender<()>>>>);
 
-impl Drop for OpenPoll {
+impl Drop for Unanswered<'_> {
     fn drop(&mut self) {
-        if !self.1
-            && let Some(sender) = &*self.0.abandoned_polls.lock().unwrap()
+        if let Some(signal) = self.0
+            && let Some(sender) = &*signal.lock().unwrap()
         {
             let _ = sender.send(());
         }
@@ -196,15 +262,69 @@ async fn sync(
     if let Some(first) = first {
         return Json(first).into_response();
     }
-    let mut poll = OpenPoll(shared.clone(), false);
+    let mut poll = Unanswered(Some(&shared.abandoned_polls));
     loop {
         let queued = shared.syncs.lock().unwrap().pop_front();
         if let Some((status, body)) = queued {
-            poll.1 = true;
+            poll.0 = None;
             return (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
         }
         shared.sync_queued.notified().await;
     }
+}
+
+async fn messages(
+    State(shared): State<Arc<Shared>>,
+    Path(room): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    shared
+        .message_queries
+        .lock()
+        .unwrap()
+        .push((room.clone(), query.clone()));
+    let mut held = Unanswered(Some(&shared.abandoned_messages));
+    loop {
+        let released = shared.messages_released.notified();
+        tokio::pin!(released);
+        // Registered before looking, so that no release is missed.
+        released.as_mut().enable();
+        if !shared.held_messages.lock().unwrap().contains(&room) {
+            break;
+        }
+        released.await;
+    }
+    held.0 = None;
+    let queued = shared
+        .message_answers
+        .lock()
+        .unwrap()
+        .get_mut(&room)
+        .and_then(VecDeque::pop_front);
+    if let Some((status, body)) = queued {
+        return (StatusCode::from_u16(status).unwrap(), Json(body)).into_response();
+    }
+    Json(page(&shared, &room, &query)).into_response()
+}
+
+/// The `limit` events before the `from` token, newest first. A token is the
+/// number of events before the page it asks for.
+fn page(shared: &Shared, room: &str, query: &HashMap<String, String>) -> Value {
+    let histories = shared.histories.lock().unwrap();
+    let (members, events) = histories.get(room).cloned().unwrap_or_default();
+    let number = |name: &str| query.get(name).and_then(|value| value.parse().ok());
+    let end = number("from").unwrap_or(events.len()).min(events.len());
+    let start = end.saturating_sub(number("limit").unwrap_or(10));
+    let chunk: Vec<_> = events[start..end].iter().rev().collect();
+    let mut answer = json!({"chunk": chunk, "state": members, "start": end.to_string()});
+    if start > 0 {
+        answer["end"] = json!(start.to_string());
+    }
+    answer
 }
 
 async fn send(
@@ -227,65 +347,121 @@ async fn send(
     Json(json!({"event_id": "$sent"})).into_response()
 }
 
+/// Room, name, network, latest message, and how many minutes ago it came.
+const SAMPLE: [(&str, &str, &str, &str, i64); 5] = [
+    (
+        "rust",
+        "Rust Study Group",
+        "telegram",
+        "The borrow checker chapter is next",
+        2,
+    ),
+    (
+        "maria",
+        "María Sample",
+        "whatsapp",
+        "See you at the station!",
+        9,
+    ),
+    (
+        "family",
+        "Example Family",
+        "whatsapp",
+        "Who brings dessert on Sunday?",
+        31,
+    ),
+    (
+        "alex",
+        "Alex Placeholder",
+        "telegram",
+        "I sent you the draft",
+        64,
+    ),
+    (
+        "other",
+        "Unlabelled Room",
+        "synthetic",
+        "From an unidentified network",
+        1_500,
+    ),
+];
+
+fn sample_message(id: &str, sender: &str, at: i64, content: Value) -> Value {
+    json!({"type": "m.room.message", "event_id": id, "sender": sender,
+           "origin_server_ts": at, "content": content})
+}
+
 /// A first sync with invented conversations on both networks. `now` is in
 /// milliseconds since the Unix epoch.
 pub fn sample_sync(now: i64) -> Value {
-    let rooms = [
-        (
-            "rust",
-            "Rust Study Group",
-            "telegram",
-            "The borrow checker chapter is next",
-            2,
-        ),
-        (
-            "maria",
-            "María Sample",
-            "whatsapp",
-            "See you at the station!",
-            9,
-        ),
-        (
-            "family",
-            "Example Family",
-            "whatsapp",
-            "Who brings dessert on Sunday?",
-            31,
-        ),
-        (
-            "alex",
-            "Alex Placeholder",
-            "telegram",
-            "I sent you the draft",
-            64,
-        ),
-        (
-            "other",
-            "Unlabelled Room",
-            "synthetic",
-            "From an unidentified network",
-            1_500,
-        ),
-    ];
-    let joined: serde_json::Map<String, Value> = rooms
+    let joined: serde_json::Map<String, Value> = SAMPLE
         .into_iter()
         .map(|(id, name, protocol, body, minutes_ago)| {
             let state = |kind: &str, content: Value| json!({"type": kind, "state_key": "", "content": content});
+            let last = sample_message(
+                &format!("${id}"),
+                &format!("@{id}:synthetic.test"),
+                now - minutes_ago * 60_000,
+                json!({"msgtype": "m.text", "body": body}),
+            );
             let room = json!({
                 "state": {"events": [
                     state("m.room.create", json!({})),
                     state("m.room.name", json!({"name": name})),
                     state("m.bridge", json!({"protocol": {"id": protocol}})),
                 ]},
-                "timeline": {"events": [{
-                    "type": "m.room.message", "event_id": format!("${id}"),
-                    "sender": format!("@{id}:synthetic.test"),
-                    "origin_server_ts": now - minutes_ago * 60_000,
-                    "content": {"msgtype": "m.text", "body": body},
-                }]},
+                "timeline": {"events": [last]},
             });
             (format!("!{id}:synthetic.test"), room)
         })
         .collect();
     json!({"next_batch": "sample", "rooms": {"join": joined}})
+}
+
+/// Each sample room with its members and 120 messages, ending with the one
+/// [`sample_sync`] announces.
+fn sample_history(now: i64) -> Vec<(String, Vec<Value>, Vec<Value>)> {
+    const LINES: [&str; 5] = [
+        "Are we still on for tomorrow?",
+        "Yes, same place as usual.",
+        "I will bring the notes.",
+        "The page is at https://example.test/notes",
+        "Sounds good.",
+    ];
+    SAMPLE
+        .into_iter()
+        .map(|(id, name, _, last, minutes_ago)| {
+            let other = format!("@{id}:synthetic.test");
+            let member = |user: &str, name: &str| {
+                json!({"type": "m.room.member", "state_key": user,
+                       "content": {"membership": "join", "displayname": name}})
+            };
+            let members = vec![member(&other, name), member(USER, "Synthetic owner")];
+            let events = (0..120)
+                .rev()
+                .map(|age| {
+                    let at = now - (minutes_ago + age * 47) * 60_000;
+                    let sender = if age % 3 == 1 { USER } else { &other };
+                    let (event_id, content) = match age {
+                        0 => (format!("${id}"), json!({"msgtype": "m.text", "body": last})),
+                        4 => (format!("${id}-4"), json!({
+                            "msgtype": "m.text", "body": "Do not forget the tickets",
+                            "format": "org.matrix.custom.html",
+                            "formatted_body": "Do <b>not</b> forget the <a href=\"https://example.test/tickets\">tickets</a>",
+                        })),
+                        8 => (format!("${id}-8"), json!({
+                            "msgtype": "m.image", "body": "photo.jpg",
+                            "url": "mxc://synthetic.test/photo", "info": {"size": 2048},
+                        })),
+                        _ => (
+                            format!("${id}-{age}"),
+                            json!({"msgtype": "m.text", "body": LINES[age as usize % LINES.len()]}),
+                        ),
+                    };
+                    sample_message(&event_id, sender, at, content)
+                })
+                .collect();
+            (format!("!{id}:synthetic.test"), members, events)
+        })
+        .collect()
 }

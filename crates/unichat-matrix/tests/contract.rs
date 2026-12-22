@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use unichat_core::{
     AttachmentKind, BackendError,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
-    Conversation, ConversationId, DomainEvent, Message, MessagingBackend, Network, Secret,
+    Conversation, ConversationId, DomainEvent, Message, MessagingBackend, Network, PageToken,
+    Secret,
 };
 use unichat_matrix::{LoginError, MatrixBackend, RetryDelay, Session, login, logout};
 
@@ -528,6 +529,327 @@ fn sending_needs_a_running_backend_and_a_known_conversation() {
     let known = ConversationId::new("!tg:synthetic.test");
     assert!(matches!(
         client.backend.send_text(&known, "Hi"),
+        Err(BackendError::Unavailable(_))
+    ));
+}
+
+// History
+
+const TG: &str = "!tg:synthetic.test";
+const WA: &str = "!wa:synthetic.test";
+
+fn room(id: &str) -> ConversationId {
+    ConversationId::new(id)
+}
+
+fn member(user: &str, name: &str) -> Value {
+    json!({"type": "m.room.member", "state_key": user,
+           "content": {"membership": "join", "displayname": name}})
+}
+
+/// Messages `$1` to `$n`, message `i` sent at time `i`.
+fn history(count: i64) -> Vec<Value> {
+    (1..=count)
+        .map(|i| {
+            text(
+                &format!("${i}"),
+                "@sam:synthetic.test",
+                i,
+                &format!("Message {i}"),
+            )
+        })
+        .collect()
+}
+
+struct Page {
+    conversation: ConversationId,
+    before: Option<PageToken>,
+    messages: Vec<Message>,
+    older: Option<PageToken>,
+}
+
+impl Page {
+    fn ids(&self) -> Vec<&str> {
+        self.messages.iter().map(|m| m.id.as_str()).collect()
+    }
+}
+
+impl Client {
+    fn next_page(&self) -> Page {
+        match self.next() {
+            DomainEvent::HistoryLoaded {
+                conversation_id,
+                before,
+                messages,
+                older,
+            } => Page {
+                conversation: conversation_id,
+                before,
+                messages,
+                older,
+            },
+            other => panic!("expected a page of history, got {other:?}"),
+        }
+    }
+
+    fn load(&self, id: &str, before: Option<&PageToken>) {
+        self.backend.load_messages(&room(id), before).unwrap();
+    }
+}
+
+#[test]
+fn history_is_paged_oldest_first_back_to_the_beginning() {
+    let server = Homeserver::start();
+    server.set_history(TG, vec![], history(120));
+    let client = Client::connected(&server);
+
+    let mut before = None;
+    let mut seen = Vec::new();
+    for expected in [71..=120, 21..=70, 1..=20] {
+        client.load(TG, before.as_ref());
+        let page = client.next_page();
+        assert_eq!(page.conversation, room(TG));
+        assert_eq!(page.before, before);
+        let times: Vec<_> = page
+            .messages
+            .iter()
+            .map(|m| m.sent_at.as_millis())
+            .collect();
+        assert_eq!(times, expected.collect::<Vec<i64>>());
+        before = page.older;
+        seen.push(before.is_some());
+    }
+    assert_eq!(seen, [true, true, false]);
+
+    let queries = server.message_queries();
+    assert_eq!(queries[0].0, TG);
+    let first = &queries[0].1;
+    assert_eq!(first["dir"], "b");
+    assert_eq!(first["limit"], "50");
+    assert_eq!(first["filter"], r#"{"lazy_load_members":true}"#);
+    assert!(!first.contains_key("from"));
+    assert_eq!(queries[1].1["from"], "70");
+}
+
+#[test]
+fn an_end_equal_to_the_start_is_the_beginning_and_a_short_page_is_not() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    server.queue_messages(
+        TG,
+        200,
+        json!({"chunk": [text("$a", USER, 1, "Only one")], "end": "t1"}),
+    );
+    client.load(TG, None);
+    let page = client.next_page();
+    assert_eq!(page.older, Some(PageToken::new("t1")));
+    server.queue_messages(
+        TG,
+        200,
+        json!({"chunk": [text("$b", USER, 1, "Before")], "state": null, "end": "t1"}),
+    );
+    client.load(TG, page.older.as_ref());
+    assert_eq!(client.next_page().older, None);
+}
+
+#[test]
+fn a_page_without_readable_messages_continues_a_bounded_number_of_times() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    server.queue_messages(
+        TG,
+        200,
+        json!({"chunk": [{"type": "m.reaction"}], "end": "t1"}),
+    );
+    server.queue_messages(TG, 200, json!({"chunk": null, "end": "t2"}));
+    server.queue_messages(TG, 200, json!({"chunk": [text("$a", USER, 1, "Found")]}));
+    client.load(TG, None);
+    let page = client.next_page();
+    assert_eq!(page.ids(), ["$a"]);
+    assert_eq!((page.before, page.older), (None, None));
+    let froms: Vec<_> = server
+        .message_queries()
+        .iter()
+        .map(|(_, query)| query.get("from").cloned())
+        .collect();
+    assert_eq!(froms, [None, Some("t1".into()), Some("t2".into())]);
+
+    for n in 0..30 {
+        server.queue_messages(TG, 200, json!({"chunk": [], "end": format!("e{n}")}));
+    }
+    client.load(TG, None);
+    let page = client.next_page();
+    assert!(page.messages.is_empty());
+    let asked = server.message_queries().len() - froms.len();
+    assert!((2..10).contains(&asked), "asked {asked} times");
+    assert_eq!(page.older, Some(PageToken::new(format!("e{}", asked - 1))));
+}
+
+#[test]
+fn senders_are_named_after_the_answers_members_or_their_localpart() {
+    let server = Homeserver::start();
+    server.set_history(
+        TG,
+        vec![member("@sam:synthetic.test", "Sam Specimen")],
+        vec![
+            text("$1", "@sam:synthetic.test", 1, "Named"),
+            text("$2", "@noor:synthetic.test", 2, "Unnamed"),
+        ],
+    );
+    let client = Client::connected(&server);
+    client.load(TG, None);
+    let names: Vec<_> = client
+        .next_page()
+        .messages
+        .iter()
+        .map(|m| m.sender_name.clone())
+        .collect();
+    assert_eq!(names, ["Sam Specimen", "noor"]);
+}
+
+#[test]
+fn a_live_message_is_named_after_the_rooms_members() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    server.queue_sync(joined(
+        "s2",
+        TG,
+        json!({
+            "state": {"events": [member("@sam:synthetic.test", "Sam Specimen")]},
+            "timeline": {"events": [text("$3", "@sam:synthetic.test", 300, "New")]},
+        }),
+    ));
+    client.next_updated();
+    assert_eq!(client.next_message().sender_name, "Sam Specimen");
+}
+
+#[test]
+fn formatting_becomes_spans_and_no_html_leaves_the_adapter() {
+    let server = Homeserver::start();
+    let event = json!({"type": "m.room.message", "event_id": "$f", "sender": "@sam:synthetic.test",
+        "origin_server_ts": 1, "content": {"msgtype": "m.text", "body": "**Hi** there",
+        "format": "org.matrix.custom.html", "formatted_body": "<b>Hi</b> there"}});
+    server.set_history(TG, vec![], vec![event.clone()]);
+    let client = Client::connected(&server);
+    client.load(TG, None);
+    let message = client.next_page().messages.remove(0);
+    assert_eq!(message.body, "**Hi** there");
+    let spans: Vec<_> = message
+        .spans
+        .iter()
+        .map(|s| (s.text.as_str(), s.style.bold))
+        .collect();
+    assert_eq!(spans, [("Hi ", true), ("there", false)]);
+
+    let mut live = event;
+    live["origin_server_ts"] = json!(300);
+    server.queue_sync(joined("s2", TG, json!({"timeline": {"events": [live]}})));
+    client.next_updated();
+    assert_eq!(client.next_message().spans, message.spans);
+}
+
+#[test]
+fn a_limited_timeline_reports_the_gap_before_its_messages() {
+    let server = Homeserver::start();
+    let limited = |mut sync: Value| {
+        for room in sync["rooms"]["join"].as_object_mut().unwrap().values_mut() {
+            room["timeline"]["limited"] = json!(true);
+        }
+        sync
+    };
+    // Every room of a first sync is limited, and nothing was shown yet.
+    server.queue_sync(limited(first_sync()));
+    let client = Client::start(&server);
+    while !matches!(client.next(), DomainEvent::ConversationsReplaced(_)) {}
+    server.queue_sync(limited(joined(
+        "s2",
+        TG,
+        json!({"timeline": {"events": [text("$3", "@sam:synthetic.test", 300, "New")]}}),
+    )));
+    client.next_updated();
+    assert_eq!(client.next(), DomainEvent::MessagesMissed(room(TG)));
+    client.next_message();
+}
+
+#[test]
+fn conversations_load_concurrently_without_delaying_sync_or_sending() {
+    let server = Homeserver::start();
+    server.set_history(TG, vec![], history(1));
+    server.set_history(WA, vec![], history(2));
+    let client = Client::connected(&server);
+    server.hold_messages(TG);
+    client.load(TG, None);
+    client.load(WA, None);
+    assert_eq!(client.next_page().conversation, room(WA));
+    client.backend.send_text(&room(TG), "Still sends").unwrap();
+    server.queue_sync(json!({"next_batch": "s2", "rooms": {"leave": {WA: {}}}}));
+    assert!(matches!(client.next(), DomainEvent::ConversationRemoved(_)));
+    let started = Instant::now();
+    while server.sent().is_empty() {
+        assert!(started.elapsed() < PATIENCE);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server.release_messages(TG);
+    assert_eq!(client.next_page().conversation, room(TG));
+}
+
+#[test]
+fn a_failed_page_is_reported_and_not_retried() {
+    let server = Homeserver::start();
+    server.set_history(TG, vec![], history(1));
+    let client = Client::connected(&server);
+    server.queue_messages(
+        TG,
+        500,
+        json!({"errcode": "M_UNKNOWN", "error": "Synthetic"}),
+    );
+    client.load(TG, Some(&PageToken::new("t9")));
+    match client.next() {
+        DomainEvent::HistoryFailed {
+            conversation_id,
+            before,
+            error,
+        } => {
+            assert_eq!(conversation_id, room(TG));
+            assert_eq!(before, Some(PageToken::new("t9")));
+            assert!(!error.to_string().contains(TOKEN));
+        }
+        other => panic!("expected a failed page, got {other:?}"),
+    }
+    client.load(TG, None);
+    client.next_page();
+    assert_eq!(server.message_queries().len(), 2);
+}
+
+#[test]
+fn stopping_abandons_the_pages_under_way() {
+    let server = Homeserver::start();
+    let abandoned = server.abandoned_messages();
+    server.hold_messages(TG);
+    let client = Client::connected(&server);
+    client.load(TG, None);
+    let started = Instant::now();
+    while server.message_queries().is_empty() {
+        assert!(started.elapsed() < PATIENCE, "the page was never asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    client.backend.stop();
+    abandoned.recv_timeout(PATIENCE).unwrap();
+    assert!(client.events.try_recv().is_err());
+}
+
+#[test]
+fn loading_needs_a_running_backend_and_a_known_conversation() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let unknown = room("!unknown:synthetic.test");
+    assert_eq!(
+        client.backend.load_messages(&unknown, None),
+        Err(BackendError::UnknownConversation(unknown.clone()))
+    );
+    client.backend.stop();
+    assert!(matches!(
+        client.backend.load_messages(&room(TG), None),
         Err(BackendError::Unavailable(_))
     ));
 }

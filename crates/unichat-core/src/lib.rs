@@ -6,11 +6,14 @@ mod conversation_list;
 mod model;
 mod port;
 mod secret;
+mod timeline;
 
 pub use conversation_list::ConversationList;
 pub use model::{
     Attachment, AttachmentId, AttachmentKind, Contact, ContactId, Conversation, ConversationId,
-    Message, MessageId, MessagePreview, Network, Notification, Reaction, Timestamp,
+    Message, MessageId, MessagePreview, Network, Notification, PageToken, Reaction, Span,
+    SpanStyle, Timestamp,
 };
 pub use port::{BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend};
 pub use secret::{Secret, SecretStore, SecretStoreError};
+pub use timeline::{Load, MAX_MESSAGES, Timeline};

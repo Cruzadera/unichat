@@ -6,8 +6,8 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 
 UniChat cannot be used with real accounts yet.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, and a live list of WhatsApp and Telegram conversations with network badges and search by name.
-- **Missing:** message history, the message composer, and unread counts from the backend.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name, and each conversation's messages, with older ones loaded on scrolling up.
+- **Missing:** the message composer, replies, edits, reactions, media previews, and unread counts from the backend.
 - **Not tried yet:** a real TuiMessenger backend.
 
 ## Development
@@ -61,7 +61,8 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - [x] Validate login and synchronization against a fake server.
 - [x] Connect the window to the Matrix adapter, with a login screen.
 - [ ] Connect to a real TuiMessenger backend, once its operating mode is settled.
-- [ ] Show message history and send messages from the window.
+- [x] Show message history in the window.
+- [ ] Send messages from the window.
 - [ ] Add profiles, notifications, media, and KDE integration.
 
 The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds the audit backlog. A backlog item is not approval to change an existing backend installation.

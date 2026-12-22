@@ -1,14 +1,20 @@
 use std::sync::Mutex;
 
-use eframe::egui::accesskit::Role;
+use eframe::egui::{
+    Event, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton, TouchPhase,
+    accesskit::Role, pos2, vec2,
+};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
 };
-use unichat_core::{Conversation, EventSink, MessagePreview, MessagingBackend, Network, Timestamp};
+use unichat_core::{
+    Attachment, AttachmentId, AttachmentKind, ContactId, Conversation, EventSink, Message,
+    MessageId, MessagePreview, MessagingBackend, Network, PageToken, Span, Timestamp,
+};
 
 use super::*;
-use crate::synthetic::SyntheticBackend;
+use crate::{synthetic::SyntheticBackend, time};
 
 /// Counts what the interface asks of the backend.
 struct Recording {
@@ -25,6 +31,15 @@ impl MessagingBackend for Recording {
     fn send_text(&self, id: &ConversationId, body: &str) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("send_text");
         self.inner.send_text(id, body)
+    }
+
+    fn load_messages(
+        &self,
+        id: &ConversationId,
+        before: Option<&PageToken>,
+    ) -> Result<(), BackendError> {
+        self.calls.lock().unwrap().push("load_messages");
+        self.inner.load_messages(id, before)
     }
 
     fn stop(&self) {
@@ -50,18 +65,22 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
 type Calls = Arc<Mutex<Vec<&'static str>>>;
 
 fn window(conversations: Vec<Conversation>) -> (Harness<'static, UniChatApp>, Calls) {
-    let ctx = Context::default();
-    theme::install(&ctx);
     let calls = Calls::default();
     let backend = Recording {
         inner: SyntheticBackend::new(conversations),
         calls: calls.clone(),
     };
+    (window_with(Box::new(backend)), calls)
+}
+
+fn window_with(backend: Box<dyn MessagingBackend>) -> Harness<'static, UniChatApp> {
+    let ctx = Context::default();
+    theme::install(&ctx);
     let app = UniChatApp::new(
         &ctx,
         Account {
             user: "Synthetic owner".into(),
-            backend: Box::new(backend),
+            backend,
             has_session: false,
             notice: None,
         },
@@ -83,7 +102,7 @@ fn window(conversations: Vec<Conversation>) -> (Harness<'static, UniChatApp>, Ca
         app,
     );
     harness.run();
-    (harness, calls)
+    harness
 }
 
 fn both_networks() -> Vec<Conversation> {
@@ -171,4 +190,421 @@ fn closing_the_window_stops_the_backend() {
     let (harness, calls) = window(both_networks());
     drop(harness);
     assert_eq!(*calls.lock().unwrap(), ["start", "stop"]);
+}
+
+// History
+
+/// A backend whose history is answered by the test, one page at a time.
+#[derive(Clone, Default)]
+struct Scripted {
+    sink: Arc<Mutex<Option<Arc<dyn EventSink>>>>,
+    asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+/// A conversation and the `before` token of a page asked for.
+type Asked = (String, Option<String>);
+
+impl MessagingBackend for Scripted {
+    fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
+        events.emit(DomainEvent::ConnectionChanged(ConnectionState::Connected));
+        events.emit(DomainEvent::ConversationsReplaced(both_networks()));
+        *self.sink.lock().unwrap() = Some(events);
+        Ok(())
+    }
+
+    fn send_text(&self, _: &ConversationId, _: &str) -> Result<(), BackendError> {
+        unreachable!("nothing sends yet")
+    }
+
+    fn load_messages(
+        &self,
+        id: &ConversationId,
+        before: Option<&PageToken>,
+    ) -> Result<(), BackendError> {
+        let before = before.map(|token| token.as_str().to_owned());
+        self.asked.lock().unwrap().push((id.to_string(), before));
+        Ok(())
+    }
+
+    fn stop(&self) {}
+}
+
+const MARIA: &str = "María Sample, WhatsApp, 2 unread";
+const RUST: &str = "Rust Study Group, Telegram";
+
+/// Message `n` of a conversation, sent `n` minutes into 1970.
+fn message(conversation: &str, n: i64) -> Message {
+    Message {
+        id: MessageId::new(format!("{conversation}-{n}")),
+        conversation_id: ConversationId::new(conversation),
+        sender: ContactId::new("sam"),
+        sender_name: "Sam".into(),
+        outgoing: n % 3 == 0,
+        sent_at: Timestamp::from_millis(n * 60_000),
+        body: format!("Message {n}."),
+        spans: Vec::new(),
+        attachments: Vec::new(),
+        reactions: Vec::new(),
+    }
+}
+
+type Window = Harness<'static, UniChatApp>;
+
+fn scripted() -> (Window, Scripted) {
+    let backend = Scripted::default();
+    (window_with(Box::new(backend.clone())), backend)
+}
+
+fn open(window: &mut Window, row: &str) {
+    window.get_by_label(row).click();
+    window.run();
+}
+
+impl Scripted {
+    fn emit(&self, window: &mut Window, event: DomainEvent) {
+        self.sink.lock().unwrap().as_ref().unwrap().emit(event);
+        window.run();
+    }
+
+    /// Answers the page before `before` with the messages in `range`.
+    fn answer(
+        &self,
+        window: &mut Window,
+        conversation: &str,
+        before: Option<&str>,
+        messages: Vec<Message>,
+        older: Option<&str>,
+    ) {
+        let event = DomainEvent::HistoryLoaded {
+            conversation_id: ConversationId::new(conversation),
+            before: before.map(PageToken::new),
+            messages,
+            older: older.map(PageToken::new),
+        };
+        self.emit(window, event);
+    }
+
+    fn asked(&self) -> Vec<Asked> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+fn messages(conversation: &str, range: std::ops::Range<i64>) -> Vec<Message> {
+    range.map(|n| message(conversation, n)).collect()
+}
+
+fn newest(conversation: &str) -> Asked {
+    (conversation.into(), None)
+}
+
+fn top_of(window: &Window, text: &str) -> f32 {
+    window.get_by_label_contains(text).rect().top()
+}
+
+/// Turns the mouse wheel over the messages; positive goes to older ones.
+fn scroll(window: &mut Window, points: f32) {
+    window.hover_at(pos2(600.0, 300.0));
+    window.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0.0, points),
+        phase: TouchPhase::Move,
+        source: MouseWheelSource::Wheel,
+        modifiers: Modifiers::NONE,
+    });
+    window.run_steps(30);
+}
+
+#[test]
+fn opening_a_conversation_shows_its_newest_messages_in_order() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    window.get_by_label("Loading messages…");
+    assert_eq!(backend.asked(), [newest("1")]);
+
+    backend.answer(&mut window, "1", None, messages("1", 100..150), Some("t"));
+    // At the newest message, with the older ones above the view.
+    let viewport = 0.0..600.0;
+    let last = top_of(&window, "Message 149.");
+    assert!(viewport.contains(&last), "{last}");
+    assert!(top_of(&window, "Message 148.") < last);
+    assert!(top_of(&window, "Message 100.") < 0.0);
+    assert_eq!(backend.asked().len(), 1);
+
+    // It follows new messages while at the bottom.
+    backend.emit(&mut window, DomainEvent::MessageReceived(message("1", 150)));
+    let newer = top_of(&window, "Message 150.");
+    assert!(viewport.contains(&newer), "{newer}");
+}
+
+#[test]
+fn older_messages_load_near_the_top_without_moving_the_view() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(
+        &mut window,
+        "1",
+        None,
+        messages("1", 100..150),
+        Some("t100"),
+    );
+    scroll(&mut window, 100_000.0);
+    let asked = ("1".to_owned(), Some("t100".to_owned()));
+    assert_eq!(backend.asked(), [newest("1"), asked]);
+    window.get_by_label("Loading older messages…");
+
+    let before = top_of(&window, "Message 101.");
+    backend.answer(
+        &mut window,
+        "1",
+        Some("t100"),
+        messages("1", 50..100),
+        Some("t50"),
+    );
+    let after = top_of(&window, "Message 101.");
+    assert!(
+        (after - before).abs() < 1.0,
+        "moved from {before} to {after}"
+    );
+    assert!(top_of(&window, "Message 99.") < after);
+    assert_eq!(backend.asked().len(), 2);
+}
+
+#[test]
+fn evicting_the_newest_messages_offers_to_show_them_again() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(
+        &mut window,
+        "1",
+        None,
+        messages("1", 500..850),
+        Some("t500"),
+    );
+    assert!(window.query_by_label("Show latest messages").is_none());
+    scroll(&mut window, 100_000.0);
+    backend.answer(
+        &mut window,
+        "1",
+        Some("t500"),
+        messages("1", 400..500),
+        Some("t400"),
+    );
+    assert!(window.query_by_label_contains("Message 849.").is_none());
+
+    window.get_by_label("Show latest messages").click();
+    window.run();
+    assert_eq!(backend.asked().last(), Some(&newest("1")));
+    backend.answer(
+        &mut window,
+        "1",
+        None,
+        messages("1", 800..851),
+        Some("t800"),
+    );
+    assert!((0.0..600.0).contains(&top_of(&window, "Message 850.")));
+}
+
+#[test]
+fn a_failed_page_is_retried_only_on_request() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let failed = |before: Option<&str>| DomainEvent::HistoryFailed {
+        conversation_id: ConversationId::new("1"),
+        before: before.map(PageToken::new),
+        error: BackendError::Unavailable("synthetic failure".into()),
+    };
+    backend.emit(&mut window, failed(None));
+    window.get_by_label_contains("synthetic failure");
+    assert_eq!(backend.asked().len(), 1);
+    window.get_by_label("Try again").click();
+    window.run();
+    assert_eq!(backend.asked(), [newest("1"), newest("1")]);
+
+    backend.answer(&mut window, "1", None, messages("1", 100..150), Some("t"));
+    scroll(&mut window, 100_000.0);
+    backend.emit(&mut window, failed(Some("t")));
+    scroll(&mut window, 100_000.0);
+    assert_eq!(backend.asked().len(), 3);
+    window.get_by_label("Try again").click();
+    window.run();
+    assert_eq!(backend.asked().len(), 4);
+}
+
+#[test]
+fn switching_conversations_while_a_page_loads_keeps_them_apart() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    open(&mut window, RUST);
+    backend.answer(&mut window, "1", None, messages("1", 1..3), None);
+    window.get_by_label("Loading messages…");
+    assert!(window.query_by_label_contains("Message 2.").is_none());
+    backend.answer(&mut window, "2", None, messages("2", 7..8), None);
+    window.get_by_label_contains("Message 7.");
+    assert_eq!(backend.asked(), [newest("1"), newest("2")]);
+}
+
+#[test]
+fn reopening_while_a_page_loads_asks_again_only_after_it() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    open(&mut window, RUST);
+    open(&mut window, MARIA);
+    assert_eq!(backend.asked(), [newest("1"), newest("2")]);
+    // That answer may be older than the second opening.
+    backend.answer(&mut window, "1", None, messages("1", 1..3), None);
+    window.get_by_label_contains("Message 2.");
+    assert_eq!(backend.asked(), [newest("1"), newest("2"), newest("1")]);
+    backend.answer(&mut window, "1", None, messages("1", 1..4), None);
+    window.get_by_label_contains("Message 3.");
+}
+
+#[test]
+fn an_empty_history_says_so_and_a_removed_conversation_closes() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, Vec::new(), None);
+    window.get_by_label("No messages");
+    backend.emit(
+        &mut window,
+        DomainEvent::ConversationRemoved(ConversationId::new("1")),
+    );
+    window.get_by_label("Select a conversation");
+}
+
+#[test]
+fn bubbles_show_sides_names_days_and_attachments() {
+    let (mut window, backend) = scripted();
+    open(&mut window, RUST);
+    let mut incoming = messages("2", 1..3);
+    let mut mine = message("2", 3);
+    mine.body = "Mine".into();
+    let mut named = message("2", 1_441);
+    named.sender = ContactId::new("group");
+    named.sender_name = "Rust Study Group".into();
+    let mut photo = message("2", 1_444);
+    photo.body = "A caption".into();
+    photo.attachments = vec![Attachment {
+        id: AttachmentId::new("a"),
+        kind: AttachmentKind::Image,
+        file_name: "photo.jpg".into(),
+        size_bytes: None,
+    }];
+    incoming.extend([mine, named, photo]);
+    // The headings of the two days, wherever the tests run.
+    let now = Zoned::now();
+    let days =
+        [0, 4].map(|index| time::day(time::date(incoming[index].sent_at, &now).unwrap(), &now));
+    backend.answer(&mut window, "2", None, incoming, None);
+
+    let left = |window: &Window, text: &str| window.get_by_label_contains(text).rect().left();
+    assert!(left(&window, "Mine") > left(&window, "Message 1.") + 200.0);
+    window.get_by_label_contains("Photo: photo.jpg\nA caption");
+    // One name for the two consecutive messages; none for the one that
+    // repeats the conversation's.
+    assert_eq!(window.query_all_by_label("Sam").count(), 2);
+    for day in days {
+        assert_eq!(window.query_all_by_label(&day).count(), 1, "{day}");
+    }
+}
+
+#[test]
+fn a_bubble_takes_at_most_about_seventy_percent_of_the_width() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut long = message("1", 1);
+    long.body = "word ".repeat(200);
+    backend.answer(&mut window, "1", None, vec![long], None);
+    let width = window.get_by_label_contains("word word").rect().width();
+    // The content is 900 wide, less the 340 of the sidebar and the margins.
+    assert!((300.0..=0.71 * 528.0).contains(&width), "{width}");
+}
+
+fn opened_urls(window: &mut Window, label: &str) -> Vec<String> {
+    let at = window.get_by_label_contains(label).rect().left_center() + vec2(12.0, 0.0);
+    window.hover_at(at);
+    window.run_steps(2);
+    // One frame each; the release completes the click.
+    for pressed in [true, false] {
+        window.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        window.step();
+    }
+    window
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn links_open_the_address_they_lead_to() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut marked = message("1", 1);
+    marked.body = "tickets".into();
+    marked.spans = vec![Span {
+        text: "tickets".into(),
+        link: Some("https://example.test/tickets".into()),
+        ..Span::default()
+    }];
+    let mut plain = message("1", 2);
+    plain.body = "https://example.test/plain".into();
+    let mut none = message("1", 3);
+    none.body = "no address".into();
+    backend.answer(&mut window, "1", None, vec![marked, plain, none], None);
+
+    let text = window.get_by_label_contains("Sam: tickets").rect();
+    window.hover_at(text.left_center() + vec2(12.0, 0.0));
+    window.run_steps(10);
+    window.get_by_label("https://example.test/tickets");
+
+    assert_eq!(
+        opened_urls(&mut window, "Sam: tickets"),
+        ["https://example.test/tickets"]
+    );
+    assert_eq!(
+        opened_urls(&mut window, "example.test/plain"),
+        ["https://example.test/plain"]
+    );
+    assert!(opened_urls(&mut window, "no address").is_empty());
+}
+
+#[test]
+fn text_in_a_bubble_can_be_selected_and_copied() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, messages("1", 1..2), None);
+    let text = window.get_by_label_contains("Message 1.").rect();
+    window.drag_at(text.left_center() + vec2(1.0, 0.0));
+    window.hover_at(text.right_center() - vec2(1.0, 0.0));
+    window.event(Event::PointerButton {
+        pos: text.right_center() - vec2(1.0, 0.0),
+        button: PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    window.run_steps(2);
+    window.event(Event::Copy);
+    window.step();
+    let copied = window.output().platform_output.commands.clone();
+    assert!(
+        matches!(&copied[..], [OutputCommand::CopyText(text)] if text == "Message 1."),
+        "{copied:?}"
+    );
+}
+
+#[test]
+fn the_synthetic_history_can_be_read() {
+    let (mut window, _) = window(SyntheticBackend::sample_conversations());
+    open(&mut window, "María Sample, WhatsApp, 1 unread");
+    assert!((0.0..600.0).contains(&top_of(&window, "See you at the station!")));
 }

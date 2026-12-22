@@ -6,9 +6,14 @@ use std::sync::{
 };
 
 use unichat_core::{
-    BackendError, ConnectionState, ContactId, Conversation, ConversationId, DomainEvent, EventSink,
-    Message, MessageId, MessagePreview, MessagingBackend, Network, Timestamp,
+    Attachment, AttachmentId, AttachmentKind, BackendError, ConnectionState, ContactId,
+    Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId, MessagePreview,
+    MessagingBackend, Network, PageToken, Span, SpanStyle, Timestamp,
 };
+
+const OWNER: &str = "synthetic-owner";
+const HISTORY_SIZE: usize = 130;
+const PAGE_SIZE: usize = 50;
 
 pub(crate) struct SyntheticBackend {
     conversations: Vec<Conversation>,
@@ -25,7 +30,18 @@ impl SyntheticBackend {
         }
     }
 
+    fn conversation(&self, id: &ConversationId) -> Result<&Conversation, BackendError> {
+        self.conversations
+            .iter()
+            .find(|conversation| conversation.id == *id)
+            .ok_or_else(|| BackendError::UnknownConversation(id.clone()))
+    }
+
     pub(crate) fn sample() -> Self {
+        Self::new(Self::sample_conversations())
+    }
+
+    pub(crate) fn sample_conversations() -> Vec<Conversation> {
         use Network::{Telegram, Unknown, WhatsApp};
         // Name, network, latest message, minutes ago, unread count, muted.
         const SAMPLE: &[(&str, Network, &str, i64, u32, bool)] = &[
@@ -135,7 +151,7 @@ impl SyntheticBackend {
             ),
         ];
         let now = now();
-        let conversations = SAMPLE
+        SAMPLE
             .iter()
             .enumerate()
             .map(
@@ -151,9 +167,108 @@ impl SyntheticBackend {
                     muted,
                 },
             )
-            .collect();
-        Self::new(conversations)
+            .collect()
     }
+}
+
+/// Invented messages ending with the conversation's latest one.
+fn history(conversation: &Conversation) -> Vec<Message> {
+    const LINES: [&str; 6] = [
+        "Are we still on for tomorrow?",
+        "Yes, same place as usual.",
+        "I will bring the notes.",
+        "The page is at https://example.test/notes",
+        "Sounds good.",
+        "Running a bit late, start without me.",
+    ];
+    let Some(last) = &conversation.last_message else {
+        return Vec::new();
+    };
+    (0..HISTORY_SIZE)
+        .rev()
+        .map(|age| {
+            let outgoing = age % 3 == 1;
+            let mut message = Message {
+                id: MessageId::new(format!("{}-{age}", conversation.id)),
+                conversation_id: conversation.id.clone(),
+                sender: ContactId::new(if outgoing { OWNER } else { "synthetic-contact" }),
+                sender_name: if outgoing {
+                    "Synthetic owner".into()
+                } else {
+                    ["Noor Example", "Sam Specimen"][age / 7 % 2].into()
+                },
+                outgoing,
+                sent_at: Timestamp::from_millis(
+                    last.sent_at.as_millis() - age as i64 * 47 * 60_000,
+                ),
+                body: LINES[age % LINES.len()].into(),
+                spans: Vec::new(),
+                attachments: Vec::new(),
+                reactions: Vec::new(),
+            };
+            match age {
+                0 => message.body.clone_from(&last.text),
+                3 => format_text(&mut message),
+                5 => attach(
+                    &mut message,
+                    AttachmentKind::Image,
+                    "photo.jpg",
+                    "A caption",
+                ),
+                8 => message.body = "This invented message goes on. ".repeat(30),
+                11 => attach(&mut message, AttachmentKind::File, "notes.pdf", ""),
+                _ => {}
+            }
+            message
+        })
+        .collect()
+}
+
+fn format_text(message: &mut Message) {
+    let bold = SpanStyle {
+        bold: true,
+        ..SpanStyle::default()
+    };
+    let italic = SpanStyle {
+        italic: true,
+        ..SpanStyle::default()
+    };
+    let code = SpanStyle {
+        code: true,
+        ..SpanStyle::default()
+    };
+    let link = Some("https://example.test/tickets".to_owned());
+    message.spans = [
+        ("Do ", SpanStyle::default(), None),
+        ("not", bold, None),
+        (" forget ", SpanStyle::default(), None),
+        ("the", italic, None),
+        (" ", SpanStyle::default(), None),
+        ("tickets", SpanStyle::default(), link),
+        (": run ", SpanStyle::default(), None),
+        ("cargo test", code, None),
+    ]
+    .map(|(text, style, link)| Span {
+        text: text.into(),
+        style,
+        link,
+    })
+    .into();
+    message.body = message
+        .spans
+        .iter()
+        .map(|span| span.text.as_str())
+        .collect();
+}
+
+fn attach(message: &mut Message, kind: AttachmentKind, file_name: &str, caption: &str) {
+    message.body = caption.into();
+    message.attachments.push(Attachment {
+        id: AttachmentId::new(format!("synthetic-{file_name}")),
+        kind,
+        file_name: file_name.into(),
+        size_bytes: Some(2048),
+    });
 }
 
 fn now() -> Timestamp {
@@ -175,20 +290,46 @@ impl MessagingBackend for SyntheticBackend {
         let sink = sink
             .as_ref()
             .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
-        if !self.conversations.iter().any(|c| c.id == *conversation) {
-            return Err(BackendError::UnknownConversation(conversation.clone()));
-        }
+        self.conversation(conversation)?;
         let number = self.sent.fetch_add(1, Ordering::Relaxed);
         sink.emit(DomainEvent::MessageReceived(Message {
             id: MessageId::new(format!("synthetic-sent-{number}")),
             conversation_id: conversation.clone(),
-            sender: ContactId::new("synthetic-owner"),
+            sender: ContactId::new(OWNER),
+            sender_name: "Synthetic owner".into(),
             outgoing: true,
             sent_at: now(),
             body: body.into(),
+            spans: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
         }));
+        Ok(())
+    }
+
+    fn load_messages(
+        &self,
+        id: &ConversationId,
+        before: Option<&PageToken>,
+    ) -> Result<(), BackendError> {
+        let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
+        let sink = sink
+            .as_ref()
+            .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        let conversation = self.conversation(id)?;
+        let mut messages = history(conversation);
+        // A token is the number of messages before the page it asks for.
+        let end = before
+            .and_then(|token| token.as_str().parse().ok())
+            .map_or(messages.len(), |end: usize| end.min(messages.len()));
+        let start = end.saturating_sub(PAGE_SIZE);
+        messages.truncate(end);
+        sink.emit(DomainEvent::HistoryLoaded {
+            conversation_id: id.clone(),
+            before: before.cloned(),
+            messages: messages.split_off(start),
+            older: (start > 0).then(|| PageToken::new(start.to_string())),
+        });
         Ok(())
     }
 
@@ -197,5 +338,61 @@ impl MessagingBackend for SyntheticBackend {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn the_history_pages_back_over_every_kind_of_message() {
+        let backend = SyntheticBackend::sample();
+        let (sender, events) = mpsc::channel();
+        backend
+            .start(Arc::new(move |event: DomainEvent| {
+                let _ = sender.send(event);
+            }))
+            .unwrap();
+        let id = ConversationId::new("synthetic-1");
+
+        let mut before = None;
+        let mut all = Vec::new();
+        let mut pages = 0;
+        loop {
+            backend.load_messages(&id, before.as_ref()).unwrap();
+            let Some(DomainEvent::HistoryLoaded {
+                mut messages,
+                older,
+                ..
+            }) = events.try_iter().last()
+            else {
+                panic!("no page came");
+            };
+            pages += 1;
+            messages.append(&mut all);
+            all = messages;
+            match older {
+                Some(older) => before = Some(older),
+                None => break,
+            }
+        }
+
+        assert!(pages >= 3, "{pages} pages");
+        assert!(all.is_sorted_by_key(|message| message.sent_at));
+        assert_eq!(all.last().unwrap().body, "See you at the station!");
+        assert!(all.iter().any(|m| m.outgoing) && all.iter().any(|m| !m.outgoing));
+        assert!(all.iter().any(|m| m.body.len() > 500));
+        assert!(all.iter().any(|m| !m.attachments.is_empty()));
+        let spans: Vec<_> = all.iter().flat_map(|m| &m.spans).collect();
+        assert!(spans.iter().any(|span| span.link.is_some()));
+        assert!(spans.iter().any(|span| span.style.bold));
+        // The readable text of a formatted message is its spans' text.
+        for message in all.iter().filter(|m| !m.spans.is_empty()) {
+            let text: String = message.spans.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(text, message.body);
+        }
     }
 }

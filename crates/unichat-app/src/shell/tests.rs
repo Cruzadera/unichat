@@ -7,7 +7,7 @@ use std::{
 
 use eframe::egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
-use fake_homeserver::{Homeserver, PASSWORD, USER_NAME, sample_sync};
+use fake_homeserver::{Homeserver, PASSWORD, USER_NAME};
 use serde_json::json;
 use unichat_core::{Secret, SecretStore, SecretStoreError};
 
@@ -138,7 +138,7 @@ fn assert_password_is_gone(window: &mut Window) {
 
 fn server() -> Homeserver {
     let server = Homeserver::start();
-    server.set_first_sync(sample_sync(1_000_000_000));
+    server.load_sample(1_000_000_000);
     server
 }
 
@@ -151,6 +151,17 @@ fn logging_in_lists_the_rooms_of_the_backend() {
     window.get_by_label("Rust Study Group, Telegram");
     window.get_by_label("Unlabelled Room");
     assert!(!store.is_empty());
+}
+
+#[test]
+fn opening_a_room_shows_its_history_from_the_backend() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample, WhatsApp");
+    window.get_by_label("María Sample, WhatsApp").click();
+    wait_for(&mut window, "María Sample: See you at the station!");
+    window.get_by_label_contains("Do not forget the tickets");
 }
 
 #[test]

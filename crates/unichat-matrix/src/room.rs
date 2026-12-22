@@ -9,7 +9,7 @@ use unichat_core::{
     MessageId, MessagePreview, Network, Timestamp,
 };
 
-use crate::api::JoinedRoom;
+use crate::{api::JoinedRoom, html};
 
 /// What is known about a joined room.
 #[derive(Default)]
@@ -57,19 +57,12 @@ impl Room {
             messages: Vec::new(),
             is_whole_room: false,
         };
-        for event in update
-            .state
-            .events
-            .into_iter()
-            .chain(update.timeline.events)
-        {
-            let Ok(event) = serde_json::from_value::<Event>(event) else {
-                continue;
-            };
+        let raw = update.state.events.into_iter();
+        for event in events(raw.chain(update.timeline.events).collect()) {
             if let Some(key) = &event.state_key {
                 received.is_whole_room |= event.kind == "m.room.create";
                 self.set_state(&event.kind, key, &event.content);
-            } else if let Some(message) = message(id, &event, owner) {
+            } else if let Some(message) = message(id, &event, owner, &self.members) {
                 let is_latest = self
                     .last_message
                     .as_ref()
@@ -159,6 +152,33 @@ impl Room {
     }
 }
 
+/// The readable events; a malformed one is skipped.
+fn events(raw: Vec<Value>) -> impl Iterator<Item = Event> {
+    raw.into_iter()
+        .filter_map(|event| serde_json::from_value(event).ok())
+}
+
+/// The messages of a page of history that came newest first, with the member
+/// events that came with it, oldest first.
+pub(crate) fn history(
+    room: &str,
+    chunk: Vec<Value>,
+    state: Vec<Value>,
+    owner: &str,
+) -> Vec<Message> {
+    let mut known = Room::default();
+    for event in events(state) {
+        if let Some(key) = &event.state_key {
+            known.set_state(&event.kind, key, &event.content);
+        }
+    }
+    let mut messages: Vec<_> = events(chunk)
+        .filter_map(|event| message(room, &event, owner, &known.members))
+        .collect();
+    messages.reverse();
+    messages
+}
+
 fn network(protocol: &str) -> Network {
     match protocol {
         "whatsapp" => Network::WhatsApp,
@@ -168,7 +188,12 @@ fn network(protocol: &str) -> Network {
 }
 
 /// `None` for anything but a new, readable message.
-fn message(room: &str, event: &Event, owner: &str) -> Option<Message> {
+fn message(
+    room: &str,
+    event: &Event,
+    owner: &str,
+    members: &BTreeMap<String, String>,
+) -> Option<Message> {
     #[derive(Deserialize)]
     struct Content {
         msgtype: String,
@@ -211,16 +236,34 @@ fn message(room: &str, event: &Event, owner: &str) -> Option<Message> {
         }
         _ => (content.body, Vec::new()),
     };
+    let formatted = event.content["formatted_body"]
+        .as_str()
+        .filter(|_| event.content["format"] == "org.matrix.custom.html" && !body.is_empty());
     Some(Message {
         id: MessageId::new(&event.event_id),
         conversation_id: ConversationId::new(room),
         sender: ContactId::new(&event.sender),
+        sender_name: sender_name(members, &event.sender),
         outgoing: event.sender == owner,
         sent_at: Timestamp::from_millis(event.origin_server_ts),
+        spans: formatted.map(html::spans).unwrap_or_default(),
         body,
         attachments,
         reactions: Vec::new(),
     })
+}
+
+/// The member's display name or, without one, the user ID's localpart.
+fn sender_name(members: &BTreeMap<String, String>, sender: &str) -> String {
+    match members.get(sender) {
+        Some(name) if !name.is_empty() => name.clone(),
+        _ => {
+            let user = sender.strip_prefix('@').unwrap_or(sender);
+            user.split_once(':')
+                .map_or(user, |(localpart, _)| localpart)
+                .into()
+        }
+    }
 }
 
 #[cfg(test)]

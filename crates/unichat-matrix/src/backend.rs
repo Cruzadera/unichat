@@ -8,14 +8,18 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinSet,
+};
 use unichat_core::{
     BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessagingBackend,
-    Timestamp,
+    PageToken, Timestamp,
 };
 
 use crate::{
     api::{ApiError, Client, SyncResponse},
+    history,
     room::Room,
     session::Session,
 };
@@ -37,7 +41,7 @@ impl Default for RetryDelay {
     }
 }
 
-/// Syncs and sends on a thread of its own.
+/// Syncs, sends, and loads history on a thread of its own.
 #[derive(Debug)]
 pub struct MatrixBackend {
     session: Session,
@@ -54,6 +58,7 @@ struct Worker {
     stop: oneshot::Sender<()>,
     stopped: Arc<AtomicBool>,
     texts: mpsc::UnboundedSender<Text>,
+    pages: mpsc::UnboundedSender<PageRequest>,
     known: Known,
 }
 
@@ -76,6 +81,24 @@ impl Events {
 struct Text {
     conversation_id: ConversationId,
     body: String,
+}
+
+#[derive(Debug)]
+struct PageRequest {
+    conversation_id: ConversationId,
+    before: Option<PageToken>,
+}
+
+impl Worker {
+    fn check_known(&self, conversation: &ConversationId) -> Result<(), BackendError> {
+        match &*lock(&self.known) {
+            None => Err(BackendError::Unavailable("not synchronized yet".into())),
+            Some(known) if !known.contains(conversation) => {
+                Err(BackendError::UnknownConversation(conversation.clone()))
+            }
+            Some(_) => Ok(()),
+        }
+    }
 }
 
 impl MatrixBackend {
@@ -107,6 +130,7 @@ impl MessagingBackend for MatrixBackend {
         let client = Arc::new(Client::new(&self.session)?);
         let (stop, stopped) = oneshot::channel();
         let (texts, queued) = mpsc::unbounded_channel();
+        let (pages, requested) = mpsc::unbounded_channel();
         let known = Known::default();
         let is_stopped = Arc::new(AtomicBool::new(false));
         let sync = Sync {
@@ -122,13 +146,14 @@ impl MessagingBackend for MatrixBackend {
         };
         let thread = thread::Builder::new()
             .name("matrix".into())
-            .spawn(move || runtime.block_on(run(sync, queued, stopped)))
+            .spawn(move || runtime.block_on(run(sync, queued, requested, stopped)))
             .map_err(unavailable)?;
         *worker = Some(Worker {
             thread,
             stop,
             stopped: is_stopped,
             texts,
+            pages,
             known,
         });
         Ok(())
@@ -139,21 +164,29 @@ impl MessagingBackend for MatrixBackend {
         let Some(worker) = &*worker else {
             return Err(BackendError::Unavailable("not started".into()));
         };
-        match &*lock(&worker.known) {
-            None => return Err(BackendError::Unavailable("not synchronized yet".into())),
-            Some(known) if !known.contains(conversation) => {
-                return Err(BackendError::UnknownConversation(conversation.clone()));
-            }
-            Some(_) => {}
-        }
+        worker.check_known(conversation)?;
         let text = Text {
             conversation_id: conversation.clone(),
             body: body.into(),
         };
-        worker
-            .texts
-            .send(text)
-            .map_err(|_| BackendError::Unavailable("the session ended".into()))
+        worker.texts.send(text).map_err(|_| session_ended())
+    }
+
+    fn load_messages(
+        &self,
+        conversation: &ConversationId,
+        before: Option<&PageToken>,
+    ) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker.check_known(conversation)?;
+        let request = PageRequest {
+            conversation_id: conversation.clone(),
+            before: before.cloned(),
+        };
+        worker.pages.send(request).map_err(|_| session_ended())
     }
 
     fn stop(&self) {
@@ -182,10 +215,17 @@ impl Drop for MatrixBackend {
 async fn run(
     mut sync: Sync,
     queued: mpsc::UnboundedReceiver<Text>,
+    requested: mpsc::UnboundedReceiver<PageRequest>,
     stopped: oneshot::Receiver<()>,
 ) {
     let (sign_out, signed_out) = watch::channel(false);
     let sending = send_texts(sync.client.clone(), sync.events.clone(), queued, signed_out);
+    let loading = load_pages(
+        sync.client.clone(),
+        sync.events.clone(),
+        sync.owner.clone(),
+        requested,
+    );
     let syncing = async {
         sync.run().await;
         let _ = sign_out.send(true);
@@ -194,6 +234,49 @@ async fn run(
         biased;
         _ = stopped => {}
         _ = async { tokio::join!(syncing, sending) } => {}
+        _ = loading => {}
+    }
+}
+
+/// Loads every requested page at once, apart from syncing and sending. The
+/// requests in flight are cancelled when this is dropped.
+async fn load_pages(
+    client: Arc<Client>,
+    events: Events,
+    owner: String,
+    mut requested: mpsc::UnboundedReceiver<PageRequest>,
+) {
+    let mut loading = JoinSet::new();
+    loop {
+        let request = tokio::select! {
+            request = requested.recv() => request,
+            Some(_) = loading.join_next() => continue,
+        };
+        let Some(PageRequest {
+            conversation_id,
+            before,
+        }) = request
+        else {
+            return;
+        };
+        let (client, events, owner) = (client.clone(), events.clone(), owner.clone());
+        loading.spawn(async move {
+            let room = conversation_id.as_str();
+            let event = match history::page(&client, room, before.as_ref(), &owner).await {
+                Ok((messages, older)) => DomainEvent::HistoryLoaded {
+                    conversation_id,
+                    before,
+                    messages,
+                    older,
+                },
+                Err(error) => DomainEvent::HistoryFailed {
+                    conversation_id,
+                    before,
+                    error: error.into(),
+                },
+            };
+            events.emit(event);
+        });
     }
 }
 
@@ -306,12 +389,17 @@ impl Sync {
             } else {
                 room.last_message_at()
             };
+            let missed = update.timeline.limited && !is_first;
             let received = room.receive(&id, update, &self.owner);
             let Some(conversation) = room.conversation(&id) else {
                 continue;
             };
+            let conversation_id = conversation.id.clone();
             if before.as_ref() != Some(&conversation) {
                 changes.push(DomainEvent::ConversationUpdated(conversation));
+            }
+            if missed {
+                changes.push(DomainEvent::MessagesMissed(conversation_id));
             }
             let is_news = |sent_at: Timestamp| {
                 !received.is_whole_room || last_known.is_none_or(|last| sent_at > last)
@@ -345,6 +433,10 @@ impl Sync {
             self.events.emit(change);
         }
     }
+}
+
+fn session_ended() -> BackendError {
+    BackendError::Unavailable("the session ended".into())
 }
 
 /// The guarded values stay valid even if a holder panicked.

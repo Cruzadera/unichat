@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use crate::{Conversation, ConversationId, Message};
+use crate::{Conversation, ConversationId, Message, PageToken};
 
 /// What the application needs from a messaging backend.
 ///
@@ -15,6 +15,16 @@ pub trait MessagingBackend: Send + Sync {
     /// [`DomainEvent::MessageReceived`]; one that could not be sent, as
     /// [`DomainEvent::SendFailed`].
     fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError>;
+
+    /// Asks for the page of messages before `before`, or for the newest page.
+    /// It comes back as [`DomainEvent::HistoryLoaded`] or
+    /// [`DomainEvent::HistoryFailed`]. A session that ends may leave it
+    /// without an answer.
+    fn load_messages(
+        &self,
+        conversation: &ConversationId,
+        before: Option<&PageToken>,
+    ) -> Result<(), BackendError>;
 
     /// Stops delivering events and drops texts that were not sent yet.
     /// Stopping a stopped backend does nothing.
@@ -46,6 +56,23 @@ pub enum DomainEvent {
     ConversationRemoved(ConversationId),
     /// A new message. Unread counts arrive in `ConversationUpdated`.
     MessageReceived(Message),
+    /// A page of history that was asked for.
+    HistoryLoaded {
+        conversation_id: ConversationId,
+        before: Option<PageToken>,
+        /// Oldest first.
+        messages: Vec<Message>,
+        /// Asks for the page before this one. Absent at the beginning.
+        older: Option<PageToken>,
+    },
+    /// A page of history could not be loaded. It is not retried.
+    HistoryFailed {
+        conversation_id: ConversationId,
+        before: Option<PageToken>,
+        error: BackendError,
+    },
+    /// Messages were skipped, so what was shown of the conversation has a gap.
+    MessagesMissed(ConversationId),
     /// A queued text could not be sent. It is not retried.
     SendFailed {
         conversation_id: ConversationId,

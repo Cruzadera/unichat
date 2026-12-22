@@ -6,6 +6,8 @@
 
 mod api;
 mod backend;
+mod history;
+mod html;
 mod room;
 mod session;
 

@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fake_homeserver::{Homeserver, PASSWORD, USER_NAME, sample_sync};
+use fake_homeserver::{Homeserver, PASSWORD, USER_NAME};
 
 /// Not 8008, where a real TuiMessenger backend listens.
 const PORT: u16 = 18008;
@@ -12,7 +12,7 @@ fn main() -> std::io::Result<()> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as i64);
-    server.set_first_sync(sample_sync(now));
+    server.load_sample(now);
     println!("Fake homeserver with invented conversations. Press Ctrl+C to stop.");
     println!("Address:  {}", server.url);
     println!("User:     {USER_NAME}");
