@@ -20,3 +20,6 @@ Assumption: `--synthetic` keeps the invented conversations available without any
 - **L1** (2026-12-22), original request verbatim: "Ya esta mergeado, continua", accepting the proposal "Lo siguiente es la #14: pantalla de login y conectar la ventana al adaptador, todavía contra el servidor falso."
 - **L2**: T2 RED 7 of 7 window tests failing on an empty shell, then GREEN. The built program was also run on Wayland against the fake homeserver and a disposable GNOME Keyring: the first run logged in, the second restored the session.
 - **L3**: Risk: item 2 (credentials and session handling), so T2 gets an independent verifier.
+- **L4**: The independent verifier found S1 met and one blocker in S2: Ctrl+Z brought a submitted password back, even after logging out. Fixed, together with a silent backend delaying the local logout, and a pointless logout for synthetic data. Each has a regression test that failed first.
+- **L5**: Known limit: closing the window in the moment between the backend accepting a login and UniChat saving it leaves an unused session on the backend.
+- **L6** (2026-12-22), later request verbatim: "si, configuralo y activa el automerge en tus PRs a main. Una cosa deberia de hacer protected la rama main no?" Done in the repository settings.

@@ -62,6 +62,7 @@ fn window(conversations: Vec<Conversation>) -> (Harness<'static, UniChatApp>, Ca
         Account {
             user: "Synthetic owner".into(),
             backend: Box::new(backend),
+            has_session: false,
             notice: None,
         },
     )
@@ -97,7 +98,6 @@ fn rows(harness: &Harness<'_, UniChatApp>) -> Vec<String> {
     harness
         .query_all_by_role(Role::Button)
         .filter_map(|node| node.accesskit_node().label())
-        .filter(|label| label != "Log out")
         .collect()
 }
 

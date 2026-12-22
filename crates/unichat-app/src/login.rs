@@ -1,6 +1,9 @@
 //! The login form.
 
-use eframe::egui::{Align, Button, Key, Label, Layout, Margin, RichText, TextEdit, Ui, vec2};
+use eframe::egui::{
+    Align, Button, Key, Label, Layout, Margin, Response, RichText, TextEdit, Ui,
+    text_edit::TextEditState, vec2,
+};
 use unichat_core::Secret;
 
 use crate::{accounts::Credentials, theme};
@@ -33,9 +36,10 @@ impl Default for LoginForm {
 
 impl LoginForm {
     /// Draws the form and returns the credentials when they are submitted.
-    /// The password leaves the form with them.
+    /// The password leaves the form with them, including its undo history.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<Credentials> {
         let mut submitted = false;
+        let mut password_field = None;
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.18).max(12.0));
             ui.allocate_ui_with_layout(vec2(WIDTH, 0.0), Layout::top_down(Align::Min), |ui| {
@@ -51,9 +55,15 @@ impl LoginForm {
                 );
                 ui.add_space(14.0);
                 ui.add_enabled_ui(!self.busy, |ui| {
-                    submitted |= field(ui, "Address", &mut self.address, false);
-                    submitted |= field(ui, "User", &mut self.user, false);
-                    submitted |= field(ui, "Password", &mut self.password, true);
+                    let address = field(ui, "Address", &mut self.address, false);
+                    let user = field(ui, "User", &mut self.user, false);
+                    let password = field(ui, "Password", &mut self.password, true);
+                    let enter = ui.input(|input| input.key_pressed(Key::Enter));
+                    submitted |= enter
+                        && [&address, &user, &password]
+                            .iter()
+                            .any(|field| field.lost_focus());
+                    password_field = Some(password.id);
                 });
                 if let Some(notice) = &self.notice {
                     ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
@@ -75,6 +85,10 @@ impl LoginForm {
         });
         (submitted && self.is_complete()).then(|| {
             self.busy = true;
+            // Otherwise Ctrl+Z would bring the password back.
+            if let Some(id) = password_field {
+                TextEditState::default().store(ui.ctx(), id);
+            }
             self.notice = None;
             Credentials {
                 address: self.address.trim().into(),
@@ -92,8 +106,8 @@ impl LoginForm {
     }
 }
 
-/// A labelled text field. Returns whether Enter was pressed in it.
-fn field(ui: &mut Ui, name: &str, value: &mut String, password: bool) -> bool {
+/// A labelled text field.
+fn field(ui: &mut Ui, name: &str, value: &mut String, password: bool) -> Response {
     let label = ui.label(
         RichText::new(name)
             .font(theme::regular(13.0))
@@ -109,5 +123,5 @@ fn field(ui: &mut Ui, name: &str, value: &mut String, password: bool) -> bool {
         )
         .labelled_by(label.id);
     ui.add_space(8.0);
-    response.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter))
+    response
 }

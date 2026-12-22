@@ -32,6 +32,7 @@ struct Shared {
     sent: Mutex<Vec<(String, String, Value)>>,
     refuse_sends: Mutex<bool>,
     hold_sends: Mutex<bool>,
+    hold_logouts: Mutex<bool>,
     abandoned_polls: Mutex<Option<mpsc::Sender<()>>>,
 }
 
@@ -119,6 +120,11 @@ impl Homeserver {
         *self.shared.hold_sends.lock().unwrap() = true;
     }
 
+    /// Leaves every logout without an answer.
+    pub fn hold_logouts(&self) {
+        *self.shared.hold_logouts.lock().unwrap() = true;
+    }
+
     /// Signals when a client gives up on an open long poll.
     pub fn abandoned_polls(&self) -> mpsc::Receiver<()> {
         let (sender, receiver) = mpsc::channel();
@@ -153,6 +159,9 @@ async fn login(State(shared): State<Arc<Shared>>, Json(request): Json<Value>) ->
 async fn logout(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    if *shared.hold_logouts.lock().unwrap() {
+        std::future::pending::<()>().await;
     }
     *shared.logouts.lock().unwrap() += 1;
     Json(json!({})).into_response()

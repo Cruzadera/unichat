@@ -11,6 +11,8 @@ use crate::synthetic::SyntheticBackend;
 pub(crate) struct Account {
     pub(crate) user: String,
     pub(crate) backend: Box<dyn MessagingBackend>,
+    /// Whether there is a session to log out of.
+    pub(crate) has_session: bool,
     /// Something the owner should know, although the account works.
     pub(crate) notice: Option<String>,
 }
@@ -28,8 +30,8 @@ pub(crate) trait Accounts: Send + Sync {
 
     fn log_in(&self, credentials: &Credentials) -> Result<Account, String>;
 
-    /// Ends the session and forgets it. It is forgotten here even when the
-    /// backend cannot be told.
+    /// Forgets the session and then ends it on the backend, so that it is gone
+    /// from here even when the backend does not answer.
     fn log_out(&self) -> Result<(), String>;
 
     /// Forgets a session that the backend already ended.
@@ -54,6 +56,7 @@ impl<S: SecretStore> MatrixAccounts<S> {
         let account = Account {
             user: session.user_id().into(),
             backend: Box::new(MatrixBackend::new(session.clone())),
+            has_session: true,
             notice,
         };
         self.set_session(Some(session));
@@ -100,10 +103,10 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
     }
 
     fn log_out(&self) -> Result<(), String> {
-        let ended = self
-            .set_session(None)
-            .map_or(Ok(()), |session| logout(&session));
-        self.forget()?;
+        let session = self.set_session(None);
+        let forgotten = self.forget();
+        let ended = session.map_or(Ok(()), |session| logout(&session));
+        forgotten?;
         ended.map_err(|error| {
             format!("Logged out here, but the backend may keep the session: {error}")
         })
@@ -125,6 +128,7 @@ impl SyntheticAccounts {
         Account {
             user: "Synthetic data".into(),
             backend: Box::new(SyntheticBackend::sample()),
+            has_session: false,
             notice: None,
         }
     }

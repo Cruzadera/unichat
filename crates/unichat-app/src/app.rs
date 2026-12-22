@@ -18,6 +18,7 @@ use crate::{accounts::Account, sidebar, theme};
 
 pub(crate) struct UniChatApp {
     user: String,
+    has_session: bool,
     notice: Option<String>,
     backend: Box<dyn MessagingBackend>,
     events: Receiver<DomainEvent>,
@@ -34,6 +35,7 @@ impl UniChatApp {
         let Account {
             user,
             backend,
+            has_session,
             notice,
         } = account;
         let (sender, events) = mpsc::channel();
@@ -46,6 +48,7 @@ impl UniChatApp {
         }))?;
         Ok(Self {
             user,
+            has_session,
             notice,
             backend,
             events,
@@ -104,7 +107,9 @@ impl UniChatApp {
             ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            self.log_out_requested |= ui.button("Log out").clicked();
+            if self.has_session {
+                self.log_out_requested |= ui.button("Log out").clicked();
+            }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(Label::new(RichText::new(&self.user).color(theme::MUTED_TEXT)).truncate());
             });

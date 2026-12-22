@@ -5,14 +5,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::accesskit::Role;
+use eframe::egui::{Key, Modifiers, accesskit::Role};
 use egui_kittest::{Harness, kittest::Queryable};
 use fake_homeserver::{Homeserver, PASSWORD, USER_NAME, sample_sync};
 use serde_json::json;
 use unichat_core::{Secret, SecretStore, SecretStoreError};
 
 use super::*;
-use crate::{accounts::MatrixAccounts, theme};
+use crate::{
+    accounts::{MatrixAccounts, SyntheticAccounts},
+    theme,
+};
 
 #[derive(Clone, Default)]
 struct MemoryStore {
@@ -55,7 +58,10 @@ impl SecretStore for MemoryStore {
 type Window = Harness<'static, Option<Shell>>;
 
 fn window(store: &MemoryStore) -> Window {
-    let accounts = Arc::new(MatrixAccounts::new(store.clone()));
+    window_of(Arc::new(MatrixAccounts::new(store.clone())))
+}
+
+fn window_of(accounts: Arc<dyn Accounts>) -> Window {
     let mut themed = false;
     Harness::builder().with_size([900.0, 600.0]).build_ui_state(
         move |ui, shell: &mut Option<Shell>| {
@@ -100,16 +106,34 @@ fn log_in(window: &mut Window, server: &Homeserver, password: &str) {
     wait_for(window, "Address");
     window.state_mut().as_mut().unwrap().form.address = server.url.clone();
     type_into(window, "User", USER_NAME);
-    window
-        .get_by_role_and_label(Role::PasswordInput, "Password")
-        .focus();
-    window.step();
-    window
-        .get_by_role_and_label(Role::PasswordInput, "Password")
-        .type_text(password);
-    window.step();
+    type_password(window, password);
+    // egui records an undo point once the text has been still for a while.
+    for _ in 0..40 {
+        window.step();
+    }
     window.get_by_role_and_label(Role::Button, "Log in").click();
     window.step();
+}
+
+fn type_password(window: &mut Window, password: &str) {
+    let field = |window: &Window, act: &dyn Fn(egui_kittest::Node<'_>)| {
+        act(window.get_by_role_and_label(Role::PasswordInput, "Password"));
+    };
+    field(window, &|field| field.focus());
+    window.step();
+    field(window, &|field| field.type_text(password));
+    window.step();
+}
+
+/// Asserts that undoing in the password field brings nothing back.
+fn assert_password_is_gone(window: &mut Window) {
+    type_password(window, "");
+    for _ in 0..3 {
+        window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        window.step();
+        window.step();
+        assert_eq!(window.state().as_ref().unwrap().form.password, "");
+    }
 }
 
 fn server() -> Homeserver {
@@ -150,7 +174,7 @@ fn a_wrong_password_is_explained_and_cleared() {
     wait_for(&mut window, "Wrong user or password");
     let form = &window.state().as_ref().unwrap().form;
     assert_eq!(form.user, USER_NAME);
-    assert_eq!(form.password, "");
+    assert_password_is_gone(&mut window);
     assert!(store.is_empty());
 }
 
@@ -164,7 +188,34 @@ fn logging_out_ends_and_forgets_the_session() {
     wait_for(&mut window, "Address");
     assert_eq!(server.logouts(), 1);
     assert!(store.is_empty());
-    assert_eq!(window.state().as_ref().unwrap().form.password, "");
+    assert_password_is_gone(&mut window);
+}
+
+#[test]
+fn logging_out_forgets_the_session_before_the_backend_answers() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample");
+    server.hold_logouts();
+    window.get_by_label("Log out").click();
+    wait_for(&mut window, "Logging out");
+    wait_until_empty(&store);
+}
+
+#[test]
+fn synthetic_data_offers_no_logout() {
+    let mut window = window_of(Arc::new(SyntheticAccounts));
+    wait_for(&mut window, "María Sample");
+    assert!(window.query_by_label("Log out").is_none());
+}
+
+fn wait_until_empty(store: &MemoryStore) {
+    let started = Instant::now();
+    while !store.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5), "still stored");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
@@ -175,11 +226,8 @@ fn a_revoked_session_returns_to_the_login() {
     wait_for(&mut window, "María Sample");
     server.queue_sync_status(401, json!({"errcode": "M_UNKNOWN_TOKEN", "error": "Gone"}));
     wait_for(&mut window, "Your session ended");
-    let started = Instant::now();
-    while !store.is_empty() {
-        assert!(started.elapsed() < Duration::from_secs(5));
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until_empty(&store);
+    assert_password_is_gone(&mut window);
 }
 
 #[test]
