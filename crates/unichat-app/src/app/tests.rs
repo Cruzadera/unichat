@@ -806,3 +806,31 @@ fn the_field_fills_the_row_under_the_messages() {
         "{field:?} {send:?}"
     );
 }
+
+#[test]
+fn a_chosen_emoji_replaces_the_selection() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "hello world");
+    for _ in 0..5 {
+        window.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+        window.run();
+    }
+    window.get_by_label("Emoji").click();
+    window.run();
+    window.get_by_label("grinning face").click();
+    window.run();
+    assert_eq!(written(&window), "hello 😀");
+}
+
+#[test]
+fn the_composer_fits_the_smallest_window() {
+    let (mut window, _) = scripted();
+    window.set_size(vec2(480.0, 320.0));
+    window.run();
+    open(&mut window, MARIA);
+    let send = window.get_by_label("Send").rect();
+    let field = window.get_by_label("Message").rect();
+    assert!(send.right() <= 480.0, "{send:?}");
+    assert!(field.width() > 80.0, "{field:?}");
+}

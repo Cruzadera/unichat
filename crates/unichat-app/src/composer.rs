@@ -28,6 +28,9 @@ pub(crate) struct Composer {
     /// What was written and not sent in each conversation.
     drafts: HashMap<ConversationId, String>,
     search: String,
+    /// The selection of the field while it was last written in. The field
+    /// forgets it on losing the focus, as it does to the picker.
+    selection: Option<(Id, CCursorRange)>,
     failed: Vec<Failed>,
 }
 
@@ -64,6 +67,7 @@ impl Composer {
         ui.horizontal(|ui| {
             let spacing = ui.spacing().item_spacing.x;
             let width = ui.available_width() - EMOJI_BUTTON - SEND_BUTTON - 2.0 * spacing;
+            let width = width.max(0.0);
             ui.allocate_ui(vec2(width, 0.0), |ui| {
                 ScrollArea::vertical()
                     .max_height(MAX_HEIGHT)
@@ -78,6 +82,12 @@ impl Composer {
                             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
                         let response = ui.add(field);
                         name(ui, &response, Role::MultilineTextInput, "Message");
+                        if response.has_focus()
+                            && let Some(range) = TextEditState::load(ui.ctx(), id)
+                                .and_then(|state| state.cursor.char_range())
+                        {
+                            self.selection = Some((id, range));
+                        }
                     });
             });
             picked = picker(ui, &mut self.search);
@@ -86,7 +96,8 @@ impl Composer {
             clicked = ui.add(send.fill(theme::ACCENT)).clicked();
         });
         if let Some(emoji) = picked {
-            insert(ui, id, draft, emoji);
+            let selection = self.selection.take_if(|(of, _)| *of == id);
+            insert(ui, id, draft, selection.map(|(_, range)| range), emoji);
         }
         if clicked {
             ui.memory_mut(|memory| memory.request_focus(id));
@@ -195,10 +206,11 @@ fn name(ui: &Ui, response: &Response, role: Role, name: &str) {
 
 /// Puts `text` in place of the selection of the field `id`, or at its end, and
 /// lets the writing go on after it.
-fn insert(ui: &Ui, id: Id, draft: &mut String, text: &str) {
+fn insert(ui: &Ui, id: Id, draft: &mut String, selection: Option<CCursorRange>, text: &str) {
     let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
     let length = draft.chars().count();
-    let (start, end) = state.cursor.char_range().map_or((length, length), |range| {
+    let selection = selection.or_else(|| state.cursor.char_range());
+    let (start, end) = selection.map_or((length, length), |range| {
         let [start, end] = range.sorted_cursors();
         (start.index.0.min(length), end.index.0.min(length))
     });

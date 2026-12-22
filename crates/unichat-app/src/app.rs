@@ -19,6 +19,10 @@ use unichat_core::{
 
 use crate::{accounts::Account, composer::Composer, sidebar, theme, timeline_view::TimelineView};
 
+/// The least width the conversation is given.
+const CONTENT_WIDTH: f32 = 280.0;
+const SIDEBAR_NARROWEST: f32 = 180.0;
+
 pub(crate) struct UniChatApp {
     user: String,
     has_session: bool,
@@ -143,9 +147,11 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
+        // The sidebar gives way so that the conversation keeps room to write.
+        let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
         Panel::left("sidebar")
             .default_size(340.0)
-            .size_range(240.0..=520.0)
+            .size_range(widest.min(240.0)..=widest)
             .frame(
                 Frame::new()
                     .fill(theme::SIDEBAR)
