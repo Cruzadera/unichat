@@ -87,3 +87,4 @@ Replaces "do not install or enable a service" above. The owner authorized it, an
 - UniChat still does not install, start or stop the unit. When it cannot reach the backend it says how to start it.
 - Observed: the unit is active and enabled, and UniChat connects with no TUI running. Not yet observed: the same after logging in again.
 - Rollback: `tuimessenger service uninstall`.
+- Found later: the service is a `tuimessenger` process, so anything that takes such a process for an open TUI is misled. The owner's desktop launcher did, and now looks for `tuimessenger tui`.
