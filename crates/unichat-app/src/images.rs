@@ -13,8 +13,8 @@ use std::{
 
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::{ImageReader, Limits, imageops::FilterType};
-use unichat_core::AttachmentId;
-use unichat_store::Thumbnails;
+use unichat_core::{AttachmentId, ConversationId, Message, MessageId};
+use unichat_store::{Thumbnail, Thumbnails};
 
 /// The most pixels a source may declare: resizing takes several bytes each.
 const MAX_SOURCE_PIXELS: u64 = 40_000_000;
@@ -66,6 +66,8 @@ pub(crate) struct Images {
     wanted: Vec<AttachmentId>,
     /// Asked for and not answered: not asked for again.
     coming: HashSet<AttachmentId>,
+    /// The message each picture was last seen in.
+    owners: HashMap<AttachmentId, (ConversationId, MessageId)>,
     /// Downloaded, to be decoded in turn.
     waiting: VecDeque<(AttachmentId, Source)>,
     /// `None` keeps nothing on disk.
@@ -84,6 +86,7 @@ impl Default for Images {
             frame: 0,
             wanted: Vec::new(),
             coming: HashSet::new(),
+            owners: HashMap::new(),
             waiting: VecDeque::new(),
             cache: None,
             decoding: false,
@@ -142,7 +145,9 @@ impl Images {
 
     /// Takes the picture from disk, when it is there.
     pub(crate) fn load_cached(&mut self, ctx: &Context, id: &AttachmentId) -> bool {
-        if !self.cache.as_ref().is_some_and(|cache| cache.has(id)) {
+        let thumbnail = self.thumbnail(id);
+        let cache = self.cache.as_ref().zip(thumbnail);
+        if !cache.is_some_and(|(cache, thumbnail)| cache.has(&thumbnail)) {
             return false;
         }
         self.coming.remove(id);
@@ -151,12 +156,32 @@ impl Images {
         true
     }
 
-    /// Removes a picture whose message was deleted.
-    pub(crate) fn forget(&mut self, id: &AttachmentId) {
-        self.entries.remove(id);
-        self.coming.remove(id);
+    /// Notes where the picture of `id` is being shown.
+    pub(crate) fn belongs(&mut self, id: &AttachmentId, message: &Message) {
+        let owner = (message.conversation_id.clone(), message.id.clone());
+        self.owners.insert(id.clone(), owner);
+    }
+
+    fn thumbnail(&self, id: &AttachmentId) -> Option<Thumbnail> {
+        let (conversation, message) = self.owners.get(id)?;
+        Some(Thumbnail::new(conversation, message, id))
+    }
+
+    /// Removes the pictures of a deleted message.
+    pub(crate) fn forget(&mut self, conversation: &ConversationId, message: &MessageId) {
+        let (entries, coming) = (&mut self.entries, &mut self.coming);
+        self.owners.retain(|id, (c, m)| {
+            let deleted = c == conversation && m == message;
+            if deleted {
+                entries.remove(id);
+                coming.remove(id);
+            }
+            !deleted
+        });
+        self.waiting.retain(|(id, _)| entries.contains_key(id));
         if let Some(cache) = &self.cache {
-            cache.remove(id);
+            // What stays is private to the owner; there is nobody to tell.
+            let _ = cache.remove_message(conversation, message);
         }
     }
 
@@ -170,9 +195,9 @@ impl Images {
         };
         self.decoding = true;
         let (sender, ctx) = (self.decoder.clone(), ctx.clone());
-        let cache = self.cache.clone();
+        let cache = self.cache.clone().zip(self.thumbnail(&id));
         thread::spawn(move || {
-            let decoded = read(&id, source, cache.as_ref());
+            let decoded = read(source, cache.as_ref());
             if sender.send((id, decoded)).is_ok() {
                 ctx.request_repaint();
             }
@@ -245,24 +270,24 @@ impl Images {
 }
 
 /// Decodes, and keeps a copy of what was downloaded.
-fn read(id: &AttachmentId, source: Source, cache: Option<&Thumbnails>) -> Decoded {
+fn read(source: Source, cache: Option<&(Thumbnails, Thumbnail)>) -> Decoded {
     match source {
         Source::Downloaded(bytes) => {
             let Some(picture) = decode(&bytes) else {
                 return Decoded::Unreadable;
             };
-            if let Some(cache) = cache {
+            if let Some((cache, thumbnail)) = cache {
                 // Without it the picture is only downloaded again.
-                let _ = encode(&picture).map(|png| cache.write(id, &png));
+                let _ = encode(&picture).map(|png| cache.write(thumbnail, &png));
             }
             Decoded::Picture(picture)
         }
         Source::Cached => {
-            let cached = cache.and_then(|cache| decode(&cache.read(id)?));
+            let cached = cache.and_then(|(cache, thumbnail)| decode(&cache.read(thumbnail)?));
             cached.map_or_else(
                 || {
-                    if let Some(cache) = cache {
-                        cache.remove(id);
+                    if let Some((cache, thumbnail)) = cache {
+                        cache.remove(thumbnail);
                     }
                     Decoded::Stale
                 },

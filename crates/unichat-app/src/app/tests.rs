@@ -1865,6 +1865,11 @@ fn a_thumbnail_is_kept_reused_and_removed_with_its_message_or_the_session() {
     let directory = scratch("thumbnails");
     let cache = || unichat_store::Thumbnails::new(directory.join("cache"));
     let id = AttachmentId::new("near");
+    // What is kept, for the photo of the first message.
+    let thumbnail = |messages: &[unichat_core::Message]| {
+        unichat_store::Thumbnail::new(&ConversationId::new("1"), &messages[0].id, &id)
+    };
+    let kept = thumbnail(&messages("1", 1..3));
     let talking_with_a_photo = || {
         let (mut window, backend) = scripted();
         window.state_mut().keep_pictures(cache());
@@ -1898,16 +1903,17 @@ fn a_thumbnail_is_kept_reused_and_removed_with_its_message_or_the_session() {
     };
     backend.emit(&mut window, loaded);
     shown(&mut window);
-    assert!(cache().has(&id));
+    assert!(cache().has(&kept));
 
     let (mut window, backend) = talking_with_a_photo();
     shown(&mut window);
     assert!(backend.requests().is_empty(), "{:?}", backend.requests());
 
+    open(&mut window, "Rust Study Group");
     backend.emit(&mut window, changed(1, "r", ChangeKind::Removal));
-    assert!(!cache().has(&id));
+    assert!(!cache().has(&kept));
 
-    cache().write(&id, b"kept").unwrap();
+    cache().write(&kept, b"kept").unwrap();
     window.state().drop_kept_data();
     assert!(!directory.join("cache").exists());
     std::fs::remove_dir_all(directory).unwrap();

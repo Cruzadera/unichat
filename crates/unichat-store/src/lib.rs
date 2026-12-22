@@ -15,7 +15,7 @@ use unichat_core::{Secret, SecretStore, SecretStoreError};
 
 pub use pins::{load_pins, save_pins};
 pub use profiles::{load_profiles, save_profiles};
-pub use thumbnails::Thumbnails;
+pub use thumbnails::{Thumbnail, Thumbnails};
 
 const LABEL: &str = "UniChat session";
 

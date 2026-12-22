@@ -2,16 +2,17 @@
 //! the owner can read them; they are not encrypted.
 
 use std::{
-    fs::{self, DirBuilder, OpenOptions},
+    collections::HashSet,
+    fs::{self, DirBuilder, OpenOptions, Permissions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
 
 use sha2::{Digest, Sha256};
-use unichat_core::AttachmentId;
+use unichat_core::{AttachmentId, ConversationId, MessageId};
 
 /// The most the cache holds, in bytes.
 const LIMIT: u64 = 200 * 1024 * 1024;
@@ -20,8 +21,50 @@ const LIMIT: u64 = 200 * 1024 * 1024;
 pub struct Thumbnails {
     directory: PathBuf,
     limit: u64,
-    /// Cleared: nothing more is written, even by work already under way.
-    closed: Arc<Mutex<bool>>,
+    /// What may no longer be written, even by work already under way.
+    refused: Arc<Mutex<Refused>>,
+}
+
+#[derive(Debug, Default)]
+struct Refused {
+    /// Cleared: nothing more at all.
+    everything: bool,
+    /// The messages that were deleted.
+    messages: HashSet<String>,
+}
+
+/// One attachment of one message: a deletion names only the message.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Thumbnail {
+    message: String,
+    attachment: String,
+}
+
+impl Thumbnail {
+    pub fn new(
+        conversation: &ConversationId,
+        message: &MessageId,
+        attachment: &AttachmentId,
+    ) -> Self {
+        Self {
+            message: of_message(conversation, message),
+            attachment: digest(attachment.as_str()),
+        }
+    }
+
+    /// Digests: ids are neither safe file names nor for showing.
+    fn name(&self) -> String {
+        format!("{}-{}", self.message, self.attachment)
+    }
+}
+
+fn of_message(conversation: &ConversationId, message: &MessageId) -> String {
+    digest(&format!("{}\0{}", conversation.as_str(), message.as_str()))
+}
+
+fn digest(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 impl Thumbnails {
@@ -29,40 +72,65 @@ impl Thumbnails {
         Self {
             directory,
             limit: LIMIT,
-            closed: Arc::default(),
+            refused: Arc::default(),
         }
     }
 
-    /// Named by a digest: the id is neither a safe file name nor for showing.
-    fn path(&self, id: &AttachmentId) -> PathBuf {
-        let digest = Sha256::digest(id.as_str().as_bytes());
-        let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        self.directory.join(name)
+    fn path(&self, thumbnail: &Thumbnail) -> PathBuf {
+        self.directory.join(thumbnail.name())
     }
 
-    pub fn has(&self, id: &AttachmentId) -> bool {
-        self.path(id).is_file()
+    fn refused(&self) -> MutexGuard<'_, Refused> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn read(&self, id: &AttachmentId) -> Option<Vec<u8>> {
-        fs::read(self.path(id)).ok()
+    pub fn has(&self, thumbnail: &Thumbnail) -> bool {
+        self.path(thumbnail).is_file()
     }
 
-    pub fn remove(&self, id: &AttachmentId) {
+    pub fn read(&self, thumbnail: &Thumbnail) -> Option<Vec<u8>> {
+        fs::read(self.path(thumbnail)).ok()
+    }
+
+    /// Removes one that cannot be used.
+    pub fn remove(&self, thumbnail: &Thumbnail) {
         // One that is not there is as good as removed.
-        let _ = fs::remove_file(self.path(id));
+        let _ = fs::remove_file(self.path(thumbnail));
     }
 
-    pub fn write(&self, id: &AttachmentId, bytes: &[u8]) -> io::Result<()> {
-        let closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
-        if *closed {
+    /// Removes what was kept of a deleted message, for good.
+    pub fn remove_message(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+    ) -> io::Result<()> {
+        let message = of_message(conversation, message);
+        let mut refused = self.refused();
+        refused.messages.insert(message.clone());
+        let entries = match fs::read_dir(&self.directory) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().to_string_lossy().starts_with(&message) {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn write(&self, thumbnail: &Thumbnail, bytes: &[u8]) -> io::Result<()> {
+        let refused = self.refused();
+        if refused.everything || refused.messages.contains(&thumbnail.message) {
             return Ok(());
         }
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&self.directory)?;
-        let path = self.path(id);
+        fs::set_permissions(&self.directory, Permissions::from_mode(0o700))?;
+        let path = self.path(thumbnail);
         let partial = path.with_extension("partial");
         let _ = fs::remove_file(&partial);
         let mut file = OpenOptions::new()
@@ -98,8 +166,8 @@ impl Thumbnails {
 
     /// Removes everything, for when the session ends.
     pub fn clear(&self) -> io::Result<()> {
-        let mut closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
-        *closed = true;
+        let mut refused = self.refused();
+        refused.everything = true;
         match fs::remove_dir_all(&self.directory) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
@@ -119,8 +187,12 @@ mod tests {
         Thumbnails::new(directory)
     }
 
-    fn id(name: &str) -> AttachmentId {
-        AttachmentId::new(format!("mxc://synthetic.test/{name}"))
+    fn id(name: &str) -> Thumbnail {
+        Thumbnail::new(
+            &ConversationId::new("1"),
+            &MessageId::new(name),
+            &AttachmentId::new(format!("mxc://synthetic.test/{name}")),
+        )
     }
 
     #[test]
@@ -150,5 +222,18 @@ mod tests {
         cache.clear().unwrap();
         working.write(&id("late"), b"1").unwrap();
         assert!(!cache.directory.exists());
+    }
+
+    #[test]
+    fn a_deleted_message_leaves_nothing_even_if_still_being_decoded() {
+        let cache = cache("deleted");
+        cache.write(&id("kept"), b"1").unwrap();
+        cache.write(&id("gone"), b"1").unwrap();
+        let remove = |name| cache.remove_message(&ConversationId::new("1"), &MessageId::new(name));
+        remove("gone").unwrap();
+        cache.clone().write(&id("gone"), b"1").unwrap();
+        assert!(cache.has(&id("kept")) && !cache.has(&id("gone")));
+        cache.clear().unwrap();
+        remove("kept").unwrap();
     }
 }

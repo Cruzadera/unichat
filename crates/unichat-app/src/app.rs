@@ -123,6 +123,29 @@ impl UniChatApp {
         self.connection == ConnectionState::SignedOut
     }
 
+    /// Removes what was kept of the messages `event` shows as deleted, whether
+    /// or not their conversation is open.
+    fn forget_deleted(&mut self, event: &DomainEvent) {
+        match event {
+            DomainEvent::MessageChanged {
+                conversation_id,
+                change,
+            } if change.kind == ChangeKind::Removal => {
+                self.images.forget(conversation_id, &change.target);
+            }
+            DomainEvent::HistoryLoaded {
+                conversation_id,
+                messages,
+                ..
+            } => {
+                for message in messages.iter().filter(|m| m.deleted) {
+                    self.images.forget(conversation_id, &message.id);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Keeps the pictures seen in `cache`.
     pub(crate) fn keep_pictures(&mut self, cache: Thumbnails) {
         self.images.cache = Some(cache);
@@ -155,15 +178,7 @@ impl UniChatApp {
             {
                 amend(&mut arrived, conversation_id, change);
             }
-            if let DomainEvent::MessageChanged { change, .. } = &event
-                && change.kind == ChangeKind::Removal
-                && let Some(view) = &self.open
-                && let Some(message) = view.timeline.messages().find(|m| m.id == change.target)
-            {
-                for attachment in &message.attachments {
-                    self.images.forget(&attachment.id);
-                }
-            }
+            self.forget_deleted(&event);
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;

@@ -139,6 +139,10 @@ impl Shell {
 
     fn log_in_because(&mut self, reason: Option<String>) -> Screen {
         self.form.notice = reason;
+        // With no session, nothing of its conversations is kept.
+        if let Some(directory) = &self.pictures {
+            let _ = Thumbnails::new(directory.clone()).clear();
+        }
         Screen::LogIn
     }
 
