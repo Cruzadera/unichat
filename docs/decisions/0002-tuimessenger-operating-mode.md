@@ -78,3 +78,12 @@ The decision stands: UniChat attaches to a TuiMessenger that the owner has start
 - The rationale above is wrong in saying no service mode is documented: TuiMessenger's README describes `tuimessenger service install`, a systemd user unit that keeps the backend running with the app closed. UniChat does not install it; validation uses the TUI started normally.
 - The verification plan above speaks of a synthetic conversation list. Against the real backend the list is real, so no names, identifiers or content are recorded.
 - The rule never to stop TuiMessenger has one exception: the owner authorizes it for a specific step, as for the backup.
+
+## Update: background service (#87, 2026-12-22)
+
+Replaces "do not install or enable a service" above. The owner authorized it, and the backend now runs as the systemd user unit that `tuimessenger service install` writes, on the existing data directory, after a backup of it.
+
+- The concern about two backends on one data directory does not apply: with the unit installed for that directory, the TUI attaches to it instead of starting its own (read in the source of the installed version).
+- UniChat still does not install, start or stop the unit. When it cannot reach the backend it says how to start it.
+- Observed: the unit is active and enabled, and UniChat connects with no TUI running. Not yet observed: the same after logging in again.
+- Rollback: `tuimessenger service uninstall`.

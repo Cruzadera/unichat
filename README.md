@@ -4,11 +4,24 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 
 ## Status
 
-UniChat cannot be used with real accounts yet.
+UniChat is not ready for daily use: it has read real conversations, but writing has not been tried against a real backend.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name, each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, and desktop notifications.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name, each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, and desktop notifications.
 - **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
-- **Not tried yet:** a real TuiMessenger backend.
+- **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
+- **Not tried yet:** sending anything to a real chat.
+
+## The backend
+
+UniChat shows what a TuiMessenger backend on this computer serves; it does not start or manage one. By default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:
+
+```sh
+tuimessenger service install    # a systemd user unit
+tuimessenger service status
+tuimessenger service uninstall  # back to running inside the terminal interface
+```
+
+Opening TuiMessenger then attaches to the running service instead of starting a second backend.
 
 ## Desktop entry
 
