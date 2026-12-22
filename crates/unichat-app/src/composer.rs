@@ -4,9 +4,9 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use eframe::egui::{
-    Button, CornerRadius, Event, Id, Key, KeyboardShortcut, Label, Margin, Modifiers, Popup,
-    PopupCloseBehavior, Rect, Response, RichText, Role, ScrollArea, Sense, TextEdit, Ui, Vec2,
-    WidgetInfo,
+    Align, Button, CornerRadius, Event, Id, Key, KeyboardShortcut, Label, Layout, Margin,
+    Modifiers, Popup, PopupCloseBehavior, Rect, Response, RichText, Role, ScrollArea, Sense,
+    TextEdit, Ui, Vec2, WidgetInfo,
     text::{CCursor, CCursorRange},
     text_edit::TextEditState,
     vec2,
@@ -170,28 +170,40 @@ impl Composer {
         let draft = self.drafts.entry(conversation.clone()).or_default();
         let mut clicked = false;
         let mut picked = None;
-        ui.horizontal(|ui| {
+        // Bottom-aligned: the buttons stay by the last line as the text grows.
+        // The row is as tall as the field was, which is known after drawing it.
+        let field_height = id.with("height");
+        let height = ui.data(|data| data.get_temp(field_height).unwrap_or(ROW_HEIGHT));
+        let row = vec2(ui.available_width(), height);
+        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Max), |ui| {
             let spacing = ui.spacing().item_spacing.x;
             let width = ui.available_width() - 2.0 * EMOJI_BUTTON - SEND_BUTTON - 3.0 * spacing;
             let width = width.max(0.0);
-            let attach = ui.add(Button::new("+").min_size(vec2(EMOJI_BUTTON, ROW_HEIGHT)));
+            let attach = ui.add_sized(vec2(EMOJI_BUTTON, ROW_HEIGHT), Button::new("+"));
             name(ui, &attach, Role::Button, "Attach files");
             if attach.clicked() {
                 self.files.pick(ui.ctx(), conversation);
             }
-            ui.allocate_ui(vec2(width, 0.0), |ui| {
+            ui.allocate_ui(vec2(width, height), |ui| {
                 ScrollArea::vertical()
                     .max_height(MAX_HEIGHT)
+                    .min_scrolled_height(ROW_HEIGHT)
                     .show(ui, |ui| {
                         let field = TextEdit::multiline(draft)
                             .id(id)
                             .desired_rows(1)
+                            .min_size(vec2(0.0, ROW_HEIGHT))
                             .desired_width(width)
                             .margin(Margin::symmetric(10, 7))
                             .font(theme::regular(14.5))
                             .hint_text("Write a message")
                             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
                         let response = ui.add(field);
+                        let now = response.rect.height().min(MAX_HEIGHT);
+                        if now != height {
+                            ui.data_mut(|data| data.insert_temp(field_height, now));
+                            ui.request_repaint();
+                        }
                         self.wrote |= response.changed();
                         name(ui, &response, Role::MultilineTextInput, "Message");
                         if response.has_focus()
@@ -203,9 +215,9 @@ impl Composer {
                     });
             });
             picked = picker(ui, &mut self.search);
-            let send = Button::new(RichText::new("Send").color(theme::ON_ACCENT))
-                .min_size(vec2(SEND_BUTTON, ROW_HEIGHT));
-            clicked = ui.add(send.fill(theme::ACCENT)).clicked();
+            let send = Button::new(RichText::new("Send").color(theme::ON_ACCENT));
+            let size = vec2(SEND_BUTTON, ROW_HEIGHT);
+            clicked = ui.add_sized(size, send.fill(theme::ACCENT)).clicked();
         });
         if let Some(emoji) = picked {
             let selection = self.selection.take_if(|(of, _)| *of == id);
@@ -336,7 +348,7 @@ fn take_enter(input: &mut eframe::egui::InputState) -> bool {
 
 /// The button that opens the picker, and the emoji chosen in it.
 fn picker(ui: &mut Ui, search: &mut String) -> Option<&'static str> {
-    let button = ui.add(Button::new("🙂").min_size(vec2(EMOJI_BUTTON, ROW_HEIGHT)));
+    let button = ui.add_sized(vec2(EMOJI_BUTTON, ROW_HEIGHT), Button::new("🙂"));
     name(ui, &button, Role::Button, "Emoji");
     let mut picked = None;
     Popup::from_toggle_button_response(&button)

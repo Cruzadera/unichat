@@ -2206,3 +2206,27 @@ fn the_login_profile_leaves_the_last_used_one_and_follows_a_rename() {
     assert_eq!(chosen(&window), AtLogin::LastUsed);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn the_composer_controls_share_a_line() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    let rects = |window: &Window| {
+        ["Attach files", "Message", "Emoji", "Send"].map(|label| window.get_by_label(label).rect())
+    };
+    let one = rects(&window);
+    for rect in one {
+        assert!((rect.bottom() - one[1].bottom()).abs() < 1.0, "{one:?}");
+        assert!((rect.height() - one[1].height()).abs() < 1.0, "{one:?}");
+    }
+    write_into(&mut window, "Message", "one");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    window.run();
+    window.get_by_label("Message").type_text("two");
+    window.run();
+    let two = rects(&window);
+    assert!(two[1].height() > one[1].height() + 10.0, "{two:?}");
+    for rect in two {
+        assert!((rect.bottom() - two[1].bottom()).abs() < 1.0, "{two:?}");
+    }
+}

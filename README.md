@@ -18,6 +18,10 @@ Starting at login is off until turned on in Settings, which also chooses the pro
 
 Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
+## Running from a checkout
+
+Plasma takes the window and task bar icon from an installed desktop entry. After `cargo build --release -p unichat-app`, `scripts/install-desktop.sh` adds one for your user that runs this build; `--remove` takes it away. The RPM installs its own, which this entry hides until it is removed.
+
 ## Releases
 
 The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.md) describes the steps. Nothing has been released yet.
