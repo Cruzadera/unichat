@@ -593,7 +593,11 @@ impl UniChatApp {
                 }
                 _ if !self.conversations.conversations().is_empty() => "No conversations match",
                 ConnectionState::Connecting => "Loading conversations…",
-                ConnectionState::Disconnected => "Cannot reach the backend. Trying again…",
+                ConnectionState::Disconnected => {
+                    "Cannot reach the backend. Trying again…\n\n\
+                     Start it with `systemctl --user start tuimessenger`, \
+                     or open TuiMessenger."
+                }
                 ConnectionState::Connected | ConnectionState::SignedOut => "No conversations yet",
             };
             ui.add_space(24.0);
