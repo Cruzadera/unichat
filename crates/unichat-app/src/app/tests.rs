@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use eframe::egui::{
-    Event, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton, TouchPhase,
-    accesskit::Role, pos2, vec2,
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton,
+    TouchPhase, accesskit::Role, pos2, vec2,
 };
 use egui_kittest::{
     Harness,
@@ -73,7 +73,16 @@ fn window(conversations: Vec<Conversation>) -> (Harness<'static, UniChatApp>, Ca
     (window_with(Box::new(backend)), calls)
 }
 
+/// Emoji as in any run of the tests: no system font, drawn at once.
+pub(crate) fn plain_emoji() {
+    fastframe_emoji::EmojiSetup::default()
+        .system(false)
+        .synchronous(true)
+        .install();
+}
+
 fn window_with(backend: Box<dyn MessagingBackend>) -> Harness<'static, UniChatApp> {
+    plain_emoji();
     let ctx = Context::default();
     theme::install(&ctx);
     let app = UniChatApp::new(
@@ -87,20 +96,23 @@ fn window_with(backend: Box<dyn MessagingBackend>) -> Harness<'static, UniChatAp
     )
     .unwrap();
     let mut themed = false;
-    let mut harness = Harness::builder().with_size([900.0, 600.0]).build_ui_state(
-        move |ui, app: &mut UniChatApp| {
-            if !themed {
-                // New fonts take effect on the next frame.
-                theme::install(ui.ctx());
-                themed = true;
-                ui.ctx().request_repaint();
-                return;
-            }
-            app.receive_events();
-            app.show(ui);
-        },
-        app,
-    );
+    let mut harness = Harness::builder()
+        .allow_missing_glyphs()
+        .with_size([900.0, 600.0])
+        .build_ui_state(
+            move |ui, app: &mut UniChatApp| {
+                if !themed {
+                    // New fonts take effect on the next frame.
+                    theme::install(ui.ctx());
+                    themed = true;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                app.receive_events();
+                app.show(ui);
+            },
+            app,
+        );
     harness.run();
     harness
 }
@@ -199,6 +211,9 @@ fn closing_the_window_stops_the_backend() {
 struct Scripted {
     sink: Arc<Mutex<Option<Arc<dyn EventSink>>>>,
     asked: Arc<Mutex<Vec<Asked>>>,
+    /// The conversations and texts sent.
+    sent: Arc<Mutex<Vec<(String, String)>>>,
+    refuses: Arc<Mutex<bool>>,
 }
 
 /// A conversation and the `before` token of a page asked for.
@@ -212,8 +227,15 @@ impl MessagingBackend for Scripted {
         Ok(())
     }
 
-    fn send_text(&self, _: &ConversationId, _: &str) -> Result<(), BackendError> {
-        unreachable!("nothing sends yet")
+    fn send_text(&self, id: &ConversationId, body: &str) -> Result<(), BackendError> {
+        if *self.refuses.lock().unwrap() {
+            return Err(BackendError::Unavailable("synthetic refusal".into()));
+        }
+        self.sent
+            .lock()
+            .unwrap()
+            .push((id.to_string(), body.into()));
+        Ok(())
     }
 
     fn load_messages(
@@ -607,4 +629,180 @@ fn the_synthetic_history_can_be_read() {
     let (mut window, _) = window(SyntheticBackend::sample_conversations());
     open(&mut window, "María Sample, WhatsApp, 1 unread");
     assert!((0.0..600.0).contains(&top_of(&window, "See you at the station!")));
+}
+
+// Composer
+
+impl Scripted {
+    fn sent(&self) -> Vec<(String, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+fn write(window: &mut Window, text: &str) {
+    window.get_by_label("Message").focus();
+    window.run();
+    window.get_by_label("Message").type_text(text);
+    window.run();
+}
+
+fn written(window: &Window) -> String {
+    window.get_by_label("Message").value().unwrap_or_default()
+}
+
+fn text(conversation: &str, body: &str) -> (String, String) {
+    (conversation.into(), body.into())
+}
+
+#[test]
+fn enter_sends_the_text_and_empties_the_field() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, " Hello there ");
+    window.key_press(Key::Enter);
+    window.run();
+    assert_eq!(backend.sent(), [text("1", "Hello there")]);
+    assert_eq!(written(&window), "");
+
+    // The field keeps the focus for the next message.
+    window.get_by_label("Message").type_text("Again");
+    window.run();
+    window.get_by_label("Send").click();
+    window.run();
+    assert_eq!(backend.sent()[1..], [text("1", "Again")]);
+}
+
+#[test]
+fn shift_enter_starts_a_new_line() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "One");
+    window.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+    window.run();
+    assert!(backend.sent().is_empty());
+    window.get_by_label("Message").type_text("Two");
+    window.run();
+    window.key_press(Key::Enter);
+    window.run();
+    assert_eq!(backend.sent(), [text("1", "One\nTwo")]);
+}
+
+#[test]
+fn a_blank_text_is_not_sent() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "  ");
+    window.key_press(Key::Enter);
+    window.run();
+    window.get_by_label("Send").click();
+    window.run();
+    assert!(backend.sent().is_empty());
+}
+
+#[test]
+fn every_conversation_keeps_its_own_draft() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "For María");
+    open(&mut window, RUST);
+    assert_eq!(written(&window), "");
+    write(&mut window, "For the group");
+    window.key_press(Key::Enter);
+    window.run();
+    open(&mut window, MARIA);
+    assert_eq!(written(&window), "For María");
+    assert_eq!(backend.sent(), [text("2", "For the group")]);
+}
+
+#[test]
+fn a_chosen_emoji_goes_where_the_cursor_is() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "é!");
+    window.key_press(Key::ArrowLeft);
+    window.run();
+    window.get_by_label("Emoji").click();
+    window.run();
+    window.get_by_label("Search emoji").focus();
+    window.run();
+    window.get_by_label("Search emoji").type_text("rocket");
+    window.run();
+    assert!(window.query_by_label("red heart").is_none());
+    window.get_by_label("rocket").click();
+    window.run();
+    assert_eq!(written(&window), "é🚀!");
+    // Typing goes on after the emoji.
+    window.get_by_label("Message").type_text("?");
+    window.run();
+    window.key_press(Key::Enter);
+    window.run();
+    assert_eq!(backend.sent(), [text("1", "é🚀?!")]);
+}
+
+#[test]
+fn a_text_that_was_not_sent_can_be_sent_again_or_discarded() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let failed = |body: &str| DomainEvent::SendFailed {
+        conversation_id: ConversationId::new("1"),
+        body: body.into(),
+        error: BackendError::Unavailable("synthetic".into()),
+    };
+    backend.emit(&mut window, failed("Lost text"));
+    window.get_by_label_contains("Lost text");
+    // It belongs to its conversation only.
+    open(&mut window, RUST);
+    assert!(window.query_by_label_contains("Lost text").is_none());
+    open(&mut window, MARIA);
+    window.get_by_label("Send again").click();
+    window.run();
+    assert_eq!(backend.sent(), [text("1", "Lost text")]);
+    assert!(window.query_by_label_contains("Lost text").is_none());
+
+    backend.emit(&mut window, failed("Unwanted text"));
+    window.get_by_label("Discard").click();
+    window.run();
+    assert!(window.query_by_label_contains("Unwanted text").is_none());
+    assert_eq!(backend.sent().len(), 1);
+}
+
+#[test]
+fn a_text_the_backend_refuses_is_not_lost() {
+    let (mut window, backend) = scripted();
+    *backend.refuses.lock().unwrap() = true;
+    open(&mut window, MARIA);
+    write(&mut window, "Refused text");
+    window.key_press(Key::Enter);
+    window.run();
+    window.get_by_label_contains("Refused text");
+    window.get_by_label_contains("synthetic refusal");
+}
+
+#[test]
+fn sending_shows_the_latest_messages() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, messages("1", 100..150), None);
+    scroll(&mut window, 2_000.0);
+    assert!(top_of(&window, "Message 149.") > 600.0);
+    write(&mut window, "Hello");
+    window.key_press(Key::Enter);
+    window.run();
+    backend.emit(&mut window, DomainEvent::MessageReceived(message("1", 150)));
+    assert!((0.0..600.0).contains(&top_of(&window, "Message 150.")));
+}
+
+#[test]
+fn the_field_fills_the_row_under_the_messages() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    let field = window.get_by_label("Message").rect();
+    let send = window.get_by_label("Send").rect();
+    assert!(field.width() > 300.0, "{field:?}");
+    assert!(field.right() < send.left(), "{field:?} {send:?}");
+    assert!(field.bottom() <= 600.0, "{field:?}");
+    assert!(
+        (field.center().y - send.center().y).abs() < 10.0,
+        "{field:?} {send:?}"
+    );
 }

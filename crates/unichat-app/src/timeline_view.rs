@@ -37,6 +37,16 @@ impl TimelineView {
         }
     }
 
+    /// Shows the newest message again, loading it if it was evicted.
+    pub(crate) fn go_to_latest(&mut self) {
+        if !self.timeline.is_at_latest() {
+            self.timeline.load_latest();
+        }
+        // A new scroll area starts at the bottom.
+        self.jumps += 1;
+        self.anchor = None;
+    }
+
     /// `name` is the conversation's, which its own messages need not repeat.
     pub(crate) fn show(&mut self, ui: &mut Ui, name: &str) {
         if self.timeline.messages().next().is_none() {
@@ -113,10 +123,7 @@ impl TimelineView {
                 } else if matches!(self.timeline.load(), Load::Loading { older: false }) {
                     muted(ui, "Loading messages…");
                 } else if ui.button("Show latest messages").clicked() {
-                    self.timeline.load_latest();
-                    // They are wanted from their end.
-                    self.jumps += 1;
-                    self.anchor = None;
+                    self.go_to_latest();
                 }
             });
         });
