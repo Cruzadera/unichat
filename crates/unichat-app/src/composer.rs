@@ -38,6 +38,7 @@ pub(crate) struct Composer {
     unreacted: HashMap<ConversationId, BackendError>,
     /// The field is to be focused when drawn.
     focus: bool,
+    keep_reply: bool,
     /// The owner changed the text since it was last asked.
     wrote: bool,
 }
@@ -83,6 +84,37 @@ impl Composer {
         self.unreacted.insert(conversation, error);
     }
 
+    /// Hides the quoted text of `conversation` until the history shows it
+    /// again: what it says may have been taken back.
+    pub(crate) fn doubt(&mut self, conversation: &ConversationId) {
+        if let Some(message) = self.replies.get_mut(conversation) {
+            message.body.clear();
+        }
+    }
+
+    /// The message being answered in `conversation`.
+    pub(crate) fn answering(&self, conversation: &ConversationId) -> Option<&MessageId> {
+        self.replies.get(conversation).map(|message| &message.id)
+    }
+
+    /// Takes the quote from `message` as the history has it now.
+    pub(crate) fn refresh(&mut self, message: &Message) {
+        let id = &message.conversation_id;
+        if self.answering(id) != Some(&message.id) {
+            return;
+        }
+        if message.deleted {
+            self.replies.remove(id);
+        } else {
+            self.replies.insert(id.clone(), message.clone());
+        }
+    }
+
+    /// An Escape now is for something else that is open.
+    pub(crate) fn keep_reply_on_escape(&mut self, keep: bool) {
+        self.keep_reply = keep;
+    }
+
     /// Keeps the quote above the field true to `change`: what was deleted is
     /// not shown, and an edit replaces the text.
     pub(crate) fn changed(
@@ -92,6 +124,10 @@ impl Composer {
         on: &MessageId,
     ) {
         let Some(message) = self.replies.get_mut(conversation).filter(|m| m.id == *on) else {
+            // It may take back an edit of the quoted message.
+            if change.kind == ChangeKind::Removal {
+                self.doubt(conversation);
+            }
             return;
         };
         match &change.kind {
@@ -199,7 +235,10 @@ impl Composer {
         } else {
             &message.sender_name
         };
-        let text = message.body.replace('\n', " ");
+        let mut text = message.body.replace('\n', " ");
+        if text.is_empty() {
+            text = "Original message not loaded".into();
+        }
         let quote = format!("Replying to {who}: {text}");
         let mut cancel = false;
         ui.horizontal(|ui| {
@@ -224,8 +263,9 @@ impl Composer {
             cancel = close.clicked();
         });
         // Escape closes an open menu or picker first.
-        let escape =
-            !Popup::is_any_open(ui.ctx()) && ui.input(|input| input.key_pressed(Key::Escape));
+        let escape = !self.keep_reply
+            && !Popup::is_any_open(ui.ctx())
+            && ui.input(|input| input.key_pressed(Key::Escape));
         if cancel || escape {
             self.replies.remove(conversation);
         }

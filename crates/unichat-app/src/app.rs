@@ -159,6 +159,7 @@ impl UniChatApp {
                     self.composer
                         .changed(conversation_id, change, &change.target);
                 }
+                DomainEvent::MessagesMissed(id) => self.composer.doubt(id),
                 DomainEvent::ConversationRemoved(id) => {
                     self.typing.remove(id);
                     if self.selected.as_ref() == Some(id) {
@@ -409,6 +410,14 @@ impl UniChatApp {
                     ui.label(RichText::new(line).color(theme::ACCENT));
                 }
                 ui.separator();
+                if let Some(view) = &self.open {
+                    let answering = self.composer.answering(&conversation.id);
+                    let mut loaded = view.timeline.messages();
+                    if let Some(message) = loaded.find(|m| Some(&m.id) == answering) {
+                        self.composer.refresh(message);
+                    }
+                    self.composer.keep_reply_on_escape(view.is_picking());
+                }
                 let outgoing = Panel::bottom("composer")
                     .frame(Frame::new().inner_margin(Margin {
                         top: 8,

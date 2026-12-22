@@ -1504,3 +1504,32 @@ fn the_synthetic_window_shows_what_is_replied_and_reacted() {
     on_message(&mut window, "You: On my way", "😮");
     assert!(window.query_by_label("Reactions: 😮: You").is_none());
 }
+
+#[test]
+fn the_quote_above_the_field_never_keeps_a_removed_edit() {
+    let (mut window, backend) = talking();
+    let edit = ChangeKind::Edit {
+        body: "SECRET".into(),
+        spans: Vec::new(),
+    };
+    backend.emit(&mut window, changed(1, "e", edit));
+    on_message(&mut window, "SECRET", "Reply");
+    let mut removal = changed(1, "x", ChangeKind::Removal);
+    if let DomainEvent::MessageChanged { change, .. } = &mut removal {
+        change.target = MessageId::new("e");
+    }
+    backend.emit(&mut window, removal);
+    window.get_by_label("Replying to Sam: Message 1.");
+    assert!(window.query_by_label_contains("SECRET").is_none());
+}
+
+#[test]
+fn escape_closes_the_full_picker_and_keeps_the_reply() {
+    let (mut window, _) = talking();
+    on_message(&mut window, "Message 1.", "Reply");
+    on_message(&mut window, "Message 2.", "React with any emoji");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.query_by_label("Search emoji").is_none());
+    window.get_by_label("Replying to Sam: Message 1.");
+}

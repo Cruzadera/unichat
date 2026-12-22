@@ -60,6 +60,11 @@ impl TimelineView {
         }
     }
 
+    /// Whether the full emoji picker is open.
+    pub(crate) fn is_picking(&self) -> bool {
+        self.picking.is_some()
+    }
+
     /// What was asked for since the last call.
     pub(crate) fn take_request(&mut self) -> Option<Request> {
         self.requested.take()
