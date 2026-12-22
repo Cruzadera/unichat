@@ -31,6 +31,7 @@ use crate::{
     profiles::ProfileBar,
     settings::Settings,
     sidebar::{self, RowAction},
+    startup::{LoginEntry, Startup},
     theme,
     timeline_view::{Request, TimelineView},
     typing::{self, Writing},
@@ -175,6 +176,17 @@ impl UniChatApp {
             .filter(|c| (c.unread_count > 0 || c.marked_unread) && !c.muted)
             .filter(|c| self.profiles.shows(c))
             .count()
+    }
+
+    pub(crate) fn offer_startup(&mut self, entry: Arc<dyn LoginEntry>) {
+        self.settings.startup = Some(Startup::load(entry, self.settings.startup_path()));
+    }
+
+    /// Shows the profile chosen for when UniChat starts at login.
+    pub(crate) fn show_login_profile(&mut self) {
+        if let Some(startup) = &self.settings.startup {
+            self.profiles.open_at_login(&startup.profile);
+        }
     }
 
     pub(crate) fn wants_to_log_out(&self) -> bool {
@@ -376,7 +388,7 @@ impl UniChatApp {
             )
             .show(ui, |ui| {
                 if self.in_settings {
-                    self.settings.show(ui);
+                    self.settings.show(ui, self.profiles.names());
                 } else {
                     self.show_conversation(ui);
                 }
@@ -403,6 +415,11 @@ impl UniChatApp {
         }
         self.profiles
             .show_editor(ui.ctx(), self.conversations.conversations());
+        if let Some((old, new)) = self.profiles.take_renamed()
+            && let Some(startup) = &mut self.settings.startup
+        {
+            startup.renamed(&old, new);
+        }
         self.close_what_is_hidden(ui.ctx());
         self.tell_writing(ui.ctx());
         self.read_what_is_seen(ui.ctx());

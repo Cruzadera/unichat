@@ -12,7 +12,7 @@ use egui_kittest::{
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
     EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, Notification,
-    PageToken, Reply, Span, Timestamp, Upload,
+    PageToken, Profile, Reply, Span, Timestamp, Upload,
 };
 
 use super::*;
@@ -2106,4 +2106,103 @@ fn what_is_about_to_be_sent_stays_in_sight_above_the_field() {
     assert!(chosen.bottom() <= field.top(), "{chosen:?} under {field:?}");
     window.get_by_label("1 file to send");
     assert!(window.query_all_by_label("Caption: Kept words").count() > 0);
+}
+
+#[derive(Default)]
+struct Entry(std::sync::atomic::AtomicBool);
+
+impl crate::startup::LoginEntry for Entry {
+    fn is_on(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    fn set(&self, on: bool) -> std::io::Result<()> {
+        self.0.store(on, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+#[test]
+fn starting_at_login_is_off_until_asked_and_shows_the_chosen_profile() {
+    let (mut window, _) = scripted();
+    let entry = Arc::new(Entry::default());
+    window.state_mut().offer_startup(entry.clone());
+    window.get_by_label("Settings").click();
+    window.run();
+    let box_of = "Start UniChat when you log in";
+    assert!(!crate::startup::LoginEntry::is_on(&*entry));
+    window.get_by_label(box_of).click();
+    window.run();
+    assert!(crate::startup::LoginEntry::is_on(&*entry));
+    window.get_by_label(box_of).click();
+    window.run();
+    assert!(!crate::startup::LoginEntry::is_on(&*entry));
+
+    let state = window.state_mut();
+    state.profiles.profiles.list = vec![Profile {
+        name: "Focus".into(),
+        ..Profile::default()
+    }];
+    let choose = |state: &mut UniChatApp, choice| {
+        state.settings.startup.as_mut().unwrap().profile = choice;
+        state.show_login_profile();
+        state.profiles.profiles.active.clone()
+    };
+    use crate::startup::AtLogin;
+    let focus = Some("Focus".to_owned());
+    assert_eq!(choose(state, AtLogin::Profile("Focus".into())), focus);
+    assert_eq!(choose(state, AtLogin::LastUsed), focus);
+    assert_eq!(choose(state, AtLogin::Profile("Gone".into())), focus);
+    assert_eq!(choose(state, AtLogin::All), None);
+}
+
+#[test]
+fn the_login_profile_leaves_the_last_used_one_and_follows_a_rename() {
+    use crate::startup::AtLogin;
+    let (mut window, _) = scripted();
+    let directory = scratch("login-profile");
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("profiles.conf");
+    let profile = |name: &str| Profile {
+        name: name.into(),
+        ..Profile::default()
+    };
+    let saved = unichat_core::Profiles {
+        list: vec![profile("Home"), profile("Work")],
+        active: Some("Home".into()),
+    };
+    unichat_store::save_profiles(&path, &saved).unwrap();
+    let state = window.state_mut();
+    state.profiles = crate::profiles::ProfileBar::load(Some(path.clone()));
+    state.offer_startup(Arc::new(Entry::default()));
+    state.settings.startup.as_mut().unwrap().profile = AtLogin::Profile("Work".into());
+    state.show_login_profile();
+    window.run();
+
+    let edit = |window: &mut Window, chip: &str| {
+        window.get_by_label_contains(chip).click_secondary();
+        window.run();
+        press(window, "Edit profile");
+    };
+    let active = || unichat_store::load_profiles(&path).unwrap().active;
+    // Saving something else does not make the login profile the last used.
+    edit(&mut window, "Profile Home");
+    press(&mut window, "Save");
+    assert_eq!(active().as_deref(), Some("Home"));
+
+    edit(&mut window, "Profile Work");
+    write_into(&mut window, "Profile name", " time");
+    press(&mut window, "Save");
+    let chosen = |window: &Window| {
+        let startup = window.state().settings.startup.as_ref().unwrap();
+        startup.profile.clone()
+    };
+    assert_eq!(chosen(&window), AtLogin::Profile("Work time".into()));
+    assert_eq!(active().as_deref(), Some("Home"));
+
+    edit(&mut window, "Profile Work time");
+    press(&mut window, "Delete profile");
+    press(&mut window, "Confirm delete");
+    assert_eq!(chosen(&window), AtLogin::LastUsed);
+    std::fs::remove_dir_all(directory).unwrap();
 }

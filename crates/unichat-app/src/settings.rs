@@ -4,7 +4,7 @@ use std::{env, fs, io, path::PathBuf};
 
 use eframe::egui::{Checkbox, RichText, Ui};
 
-use crate::theme;
+use crate::{startup::Startup, theme};
 
 const RECEIPTS: &str = "send_read_receipts";
 const TYPING: &str = "send_typing";
@@ -40,6 +40,8 @@ pub(crate) struct Settings {
     pub(crate) notifications: bool,
     /// Whether a notification says what the message says.
     pub(crate) notification_preview: bool,
+    /// Starting at login; `None` where it cannot be offered.
+    pub(crate) startup: Option<Startup>,
     /// Why the last change could not be saved.
     error: Option<String>,
 }
@@ -59,6 +61,13 @@ impl Settings {
         self.path
             .as_ref()
             .map(|path| path.with_file_name("profiles.conf"))
+    }
+
+    /// Where the profile opened at login is kept: beside the settings.
+    pub(crate) fn startup_path(&self) -> Option<PathBuf> {
+        self.path
+            .as_ref()
+            .map(|path| path.with_file_name("startup.conf"))
     }
 
     /// Where the pinned conversations are kept: beside the settings.
@@ -84,6 +93,7 @@ impl Settings {
             send_typing,
             notifications,
             notification_preview,
+            startup: None,
             error: None,
         }
     }
@@ -113,7 +123,7 @@ impl Settings {
             .map(|error| format!("The settings could not be saved: {error}"));
     }
 
-    pub(crate) fn show(&mut self, ui: &mut Ui) {
+    pub(crate) fn show<'a>(&mut self, ui: &mut Ui, profiles: impl Iterator<Item = &'a str>) {
         ui.heading(
             RichText::new("Settings")
                 .font(theme::semibold(18.0))
@@ -155,6 +165,9 @@ impl Settings {
         );
         if receipts.changed() || typing.changed() || notify.changed() || preview.changed() {
             self.save();
+        }
+        if let Some(startup) = &mut self.startup {
+            startup.show(ui, profiles);
         }
         if let Some(error) = &self.error {
             ui.label(RichText::new(error).color(theme::WARNING));

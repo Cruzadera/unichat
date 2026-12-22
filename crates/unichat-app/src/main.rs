@@ -17,6 +17,7 @@ mod profiles;
 mod settings;
 mod shell;
 mod sidebar;
+mod startup;
 mod synthetic;
 mod theme;
 mod time;
@@ -31,14 +32,17 @@ use eframe::egui;
 use fastframe_instance::Slot;
 use unichat_store::SystemSecretStore;
 
-const USAGE: &str = "Usage: unichat [--synthetic]
+const USAGE: &str = "Usage: unichat [--synthetic | --autostart]
 
-  --synthetic  show invented conversations, without a backend or an account";
+  --synthetic  show invented conversations, without a backend or an account
+  --autostart  as started at login: show the profile chosen for it";
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let at_login = matches!(arguments.as_slice(), [only] if only == startup::ARGUMENT);
+    let real = arguments.is_empty() || at_login;
     let (title, accounts): (_, Arc<dyn Accounts>) = match arguments.as_slice() {
-        [] => ("UniChat", Arc::new(MatrixAccounts::new(SystemSecretStore))),
+        _ if real => ("UniChat", Arc::new(MatrixAccounts::new(SystemSecretStore))),
         [only] if only == "--synthetic" => {
             ("UniChat (synthetic data)", Arc::new(SyntheticAccounts))
         }
@@ -52,24 +56,17 @@ fn main() -> ExitCode {
         }
     };
     // Invented attachments are not worth keeping.
-    let cache = if arguments.is_empty() {
-        cache_directory()
-    } else {
-        None
-    };
+    let cache = if real { cache_directory() } else { None };
     let slot = Slot::new(instance::APP_ID);
     // Invented conversations may be looked at beside the real ones.
-    let slot = if arguments.is_empty() {
-        slot
-    } else {
-        slot.scoped("synthetic")
-    };
+    let slot = if real { slot } else { slot.scoped("synthetic") };
     let window = instance::Window::default();
     let _guard = match instance::claim(&slot, window.clone()) {
         instance::Launch::Open(guard) => guard,
         instance::Launch::Leave => return ExitCode::SUCCESS,
     };
-    match run(title, accounts, cache, window) {
+    let start = real.then(|| Arc::new(startup::Desktop::new()) as Arc<dyn startup::LoginEntry>);
+    match run(title, accounts, cache, window, (start, at_login)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("UniChat could not open its window: {error}");
@@ -93,6 +90,7 @@ fn run(
     accounts: Arc<dyn Accounts>,
     cache: Option<PathBuf>,
     window: instance::Window,
+    startup: (Option<Arc<dyn startup::LoginEntry>>, bool),
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -118,7 +116,8 @@ fn run(
                 shell
                     .notifying(Arc::new(notify::Desktop::default()))
                     .with_tray(Some(tray::Desktop::spawn(&cc.egui_ctx)))
-                    .caching_in(cache),
+                    .caching_in(cache)
+                    .starting_with(startup.0, startup.1),
             ))
         }),
     )

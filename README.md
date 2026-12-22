@@ -14,6 +14,8 @@ UniChat cannot be used with real accounts yet.
 
 `packaging/unichat.desktop` names the window (`unichat`) for the launcher and the task bar. A tray item counts the chats waiting to be read; muted ones and those the active profile hides are not counted. Closing the window still quits.
 
+Starting at login is off until turned on in Settings, which also chooses the profile shown then.
+
 Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
 ## Development
