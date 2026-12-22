@@ -592,6 +592,7 @@ impl UniChatApp {
             &Zoned::now(),
             &self.typing,
             &self.pins,
+            &mut self.images,
         );
         match chosen {
             Some((id, RowAction::Open)) => {

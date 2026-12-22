@@ -167,6 +167,7 @@ impl SyntheticBackend {
                     unread_count,
                     muted,
                     marked_unread: false,
+                    avatar: (index == 1).then(|| AttachmentId::new("mxc://synthetic.test/avatar")),
                 },
             )
             .collect()
