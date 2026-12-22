@@ -1,0 +1,20 @@
+# Login screen and Matrix-backed window
+
+Objective: the window logs in, keeps its session, and lists rooms from the Matrix adapter, proven against the fake homeserver.
+Branch: `feat/login-screen`. Delivery: one pull request, published with `gh` to Cruzadera/unichat only when approved. Runner: `cargo test --workspace --locked`.
+
+## Specs
+
+- **S1** (#14): "Display a room list from the Matrix adapter, first with a synthetic backend. Any access to the existing backend requires separate authorization." "The proof of concept displays synthetic rooms using the app and adapter boundary without exposing real room data."
+- **S2** (proposal accepted in L1): a login screen; the session is kept in the system secret storage and restored at the next start; signing out; a revoked session returns to the login screen.
+
+Assumption: `--synthetic` keeps the invented conversations available without any backend.
+
+## Tasks
+
+- [ ] T1 (S1): share the fake homeserver as a development crate that can also be run by hand. Route: inline.
+- [ ] T2 (S1, S2): accounts port, login screen, and connection of the window to the adapter. Route: inline.
+
+## Log
+
+- **L1** (2026-12-22), original request verbatim: "Ya esta mergeado, continua", accepting the proposal "Lo siguiente es la #14: pantalla de login y conectar la ventana al adaptador, todavía contra el servidor falso."

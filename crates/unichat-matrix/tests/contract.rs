@@ -1,13 +1,11 @@
 //! The adapter against a fake homeserver: no real account, bridge, or backend.
 
-mod homeserver;
-
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
 
-use homeserver::{Homeserver, PASSWORD, TOKEN, USER};
+use fake_homeserver::{Homeserver, PASSWORD, TOKEN, USER};
 use serde_json::{Value, json};
 use unichat_core::{
     AttachmentKind, BackendError,

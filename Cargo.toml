@@ -11,6 +11,7 @@ repository = "https://github.com/Cruzadera/unichat"
 publish = false
 
 [workspace.dependencies]
+fake-homeserver = { path = "crates/fake-homeserver" }
 unichat-core = { path = "crates/unichat-core" }
 
 [workspace.lints.rust]

@@ -16,12 +16,14 @@ use axum::{
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
-pub(crate) const USER: &str = "@owner:synthetic.test";
-pub(crate) const PASSWORD: &str = "synthetic-password";
-pub(crate) const TOKEN: &str = "synthetic-token";
+pub const USER_NAME: &str = "owner";
+pub const USER: &str = "@owner:synthetic.test";
+pub const PASSWORD: &str = "synthetic-password";
+pub const TOKEN: &str = "synthetic-token";
 
 #[derive(Default)]
 struct Shared {
+    first_sync: Mutex<Option<Value>>,
     syncs: Mutex<VecDeque<(u16, Value)>>,
     sync_queued: Notify,
     sync_queries: Mutex<Vec<HashMap<String, String>>>,
@@ -33,14 +35,19 @@ struct Shared {
     abandoned_polls: Mutex<Option<mpsc::Sender<()>>>,
 }
 
-pub(crate) struct Homeserver {
+pub struct Homeserver {
     shared: Arc<Shared>,
-    pub(crate) url: String,
+    pub url: String,
     _runtime: tokio::runtime::Runtime,
 }
 
 impl Homeserver {
-    pub(crate) fn start() -> Self {
+    /// Listens on any free loopback port.
+    pub fn start() -> Self {
+        Self::start_on(0).expect("a free loopback port")
+    }
+
+    pub fn start_on(port: u16) -> std::io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let routes = Router::new()
             .route("/_matrix/client/v3/login", post(login))
@@ -56,25 +63,28 @@ impl Homeserver {
             .enable_all()
             .build()
             .unwrap();
-        let listener = runtime
-            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
-            .unwrap();
+        let listener = runtime.block_on(tokio::net::TcpListener::bind(("127.0.0.1", port)))?;
         let url = format!("http://{}", listener.local_addr().unwrap());
         runtime.spawn(async move { axum::serve(listener, routes).await });
-        Self {
+        Ok(Self {
             shared,
             url,
             _runtime: runtime,
-        }
+        })
+    }
+
+    /// Answers every sync that starts from the beginning.
+    pub fn set_first_sync(&self, response: Value) {
+        *self.shared.first_sync.lock().unwrap() = Some(response);
     }
 
     /// Answers the next sync. Without a queued answer a sync stays open, as a
     /// long poll with nothing to report does.
-    pub(crate) fn queue_sync(&self, response: Value) {
+    pub fn queue_sync(&self, response: Value) {
         self.queue_sync_status(200, response);
     }
 
-    pub(crate) fn queue_sync_status(&self, status: u16, response: Value) {
+    pub fn queue_sync_status(&self, status: u16, response: Value) {
         self.shared
             .syncs
             .lock()
@@ -83,34 +93,34 @@ impl Homeserver {
         self.shared.sync_queued.notify_one();
     }
 
-    pub(crate) fn sync_queries(&self) -> Vec<HashMap<String, String>> {
+    pub fn sync_queries(&self) -> Vec<HashMap<String, String>> {
         self.shared.sync_queries.lock().unwrap().clone()
     }
 
-    pub(crate) fn logins(&self) -> Vec<Value> {
+    pub fn logins(&self) -> Vec<Value> {
         self.shared.logins.lock().unwrap().clone()
     }
 
-    pub(crate) fn logouts(&self) -> u32 {
+    pub fn logouts(&self) -> u32 {
         *self.shared.logouts.lock().unwrap()
     }
 
     /// Room, transaction, and content of every accepted or refused send.
-    pub(crate) fn sent(&self) -> Vec<(String, String, Value)> {
+    pub fn sent(&self) -> Vec<(String, String, Value)> {
         self.shared.sent.lock().unwrap().clone()
     }
 
-    pub(crate) fn refuse_sends(&self) {
+    pub fn refuse_sends(&self) {
         *self.shared.refuse_sends.lock().unwrap() = true;
     }
 
     /// Leaves every send without an answer.
-    pub(crate) fn hold_sends(&self) {
+    pub fn hold_sends(&self) {
         *self.shared.hold_sends.lock().unwrap() = true;
     }
 
     /// Signals when a client gives up on an open long poll.
-    pub(crate) fn abandoned_polls(&self) -> mpsc::Receiver<()> {
+    pub fn abandoned_polls(&self) -> mpsc::Receiver<()> {
         let (sender, receiver) = mpsc::channel();
         *self.shared.abandoned_polls.lock().unwrap() = Some(sender);
         receiver
@@ -130,7 +140,7 @@ fn authorized(headers: &HeaderMap) -> bool {
 
 async fn login(State(shared): State<Arc<Shared>>, Json(request): Json<Value>) -> Response {
     let accepted = request["type"] == "m.login.password"
-        && request["identifier"] == json!({"type": "m.id.user", "user": "owner"})
+        && request["identifier"] == json!({"type": "m.id.user", "user": USER_NAME})
         && request["password"] == PASSWORD;
     shared.logins.lock().unwrap().push(request);
     if !accepted {
@@ -169,7 +179,14 @@ async fn sync(
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
     }
+    let first = match query.get("since") {
+        None => shared.first_sync.lock().unwrap().clone(),
+        Some(_) => None,
+    };
     shared.sync_queries.lock().unwrap().push(query);
+    if let Some(first) = first {
+        return Json(first).into_response();
+    }
     let mut poll = OpenPoll(shared.clone(), false);
     loop {
         let queued = shared.syncs.lock().unwrap().pop_front();
@@ -199,4 +216,67 @@ async fn send(
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN");
     }
     Json(json!({"event_id": "$sent"})).into_response()
+}
+
+/// A first sync with invented conversations on both networks. `now` is in
+/// milliseconds since the Unix epoch.
+pub fn sample_sync(now: i64) -> Value {
+    let rooms = [
+        (
+            "rust",
+            "Rust Study Group",
+            "telegram",
+            "The borrow checker chapter is next",
+            2,
+        ),
+        (
+            "maria",
+            "María Sample",
+            "whatsapp",
+            "See you at the station!",
+            9,
+        ),
+        (
+            "family",
+            "Example Family",
+            "whatsapp",
+            "Who brings dessert on Sunday?",
+            31,
+        ),
+        (
+            "alex",
+            "Alex Placeholder",
+            "telegram",
+            "I sent you the draft",
+            64,
+        ),
+        (
+            "other",
+            "Unlabelled Room",
+            "synthetic",
+            "From an unidentified network",
+            1_500,
+        ),
+    ];
+    let joined: serde_json::Map<String, Value> = rooms
+        .into_iter()
+        .map(|(id, name, protocol, body, minutes_ago)| {
+            let state = |kind: &str, content: Value| json!({"type": kind, "state_key": "", "content": content});
+            let room = json!({
+                "state": {"events": [
+                    state("m.room.create", json!({})),
+                    state("m.room.name", json!({"name": name})),
+                    state("m.bridge", json!({"protocol": {"id": protocol}})),
+                ]},
+                "timeline": {"events": [{
+                    "type": "m.room.message", "event_id": format!("${id}"),
+                    "sender": format!("@{id}:synthetic.test"),
+                    "origin_server_ts": now - minutes_ago * 60_000,
+                    "content": {"msgtype": "m.text", "body": body},
+                }]},
+            });
+            (format!("!{id}:synthetic.test"), room)
+        })
+        .collect();
+    json!({"next_batch": "sample", "rooms": {"join": joined}})
 }
