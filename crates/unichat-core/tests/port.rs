@@ -20,6 +20,7 @@ fn conversation() -> Conversation {
         last_message: None,
         unread_count: 0,
         muted: false,
+        marked_unread: false,
     }
 }
 

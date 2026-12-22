@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     collections::{BTreeMap, HashMap},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -57,7 +58,10 @@ struct Worker {
     thread: JoinHandle<()>,
     stop: oneshot::Sender<()>,
     stopped: Arc<AtomicBool>,
-    outgoing: mpsc::UnboundedSender<Outgoing>,
+    texts: mpsc::UnboundedSender<Text>,
+    marks: mpsc::UnboundedSender<Mark>,
+    /// Marked unread from here, which the server may not have echoed yet.
+    asked_unread: HashSet<ConversationId>,
     pages: mpsc::UnboundedSender<PageRequest>,
     known: Known,
 }
@@ -77,13 +81,15 @@ impl Events {
     }
 }
 
-/// What the owner asks of the server, done one at a time and in order.
 #[derive(Debug)]
-enum Outgoing {
-    Text {
-        conversation_id: ConversationId,
-        body: String,
-    },
+struct Text {
+    conversation_id: ConversationId,
+    body: String,
+}
+
+/// Marks have their own queue: they keep their order and never delay a text.
+#[derive(Debug)]
+enum Mark {
     Read {
         conversation_id: ConversationId,
         read: ReadState,
@@ -115,10 +121,6 @@ impl Worker {
                 .ok_or_else(|| BackendError::UnknownConversation(conversation.clone())),
         }
     }
-
-    fn queue(&self, outgoing: Outgoing) -> Result<(), BackendError> {
-        self.outgoing.send(outgoing).map_err(|_| session_ended())
-    }
 }
 
 impl MatrixBackend {
@@ -149,7 +151,8 @@ impl MessagingBackend for MatrixBackend {
             .map_err(unavailable)?;
         let client = Arc::new(Client::new(&self.session)?);
         let (stop, stopped) = oneshot::channel();
-        let (outgoing, queued) = mpsc::unbounded_channel();
+        let (texts, queued) = mpsc::unbounded_channel();
+        let (marks, asked) = mpsc::unbounded_channel();
         let (pages, requested) = mpsc::unbounded_channel();
         let known = Known::default();
         let is_stopped = Arc::new(AtomicBool::new(false));
@@ -166,13 +169,15 @@ impl MessagingBackend for MatrixBackend {
         };
         let thread = thread::Builder::new()
             .name("matrix".into())
-            .spawn(move || runtime.block_on(run(sync, queued, requested, stopped)))
+            .spawn(move || runtime.block_on(run(sync, queued, asked, requested, stopped)))
             .map_err(unavailable)?;
         *worker = Some(Worker {
             thread,
             stop,
             stopped: is_stopped,
-            outgoing,
+            texts,
+            marks,
+            asked_unread: HashSet::new(),
             pages,
             known,
         });
@@ -185,32 +190,37 @@ impl MessagingBackend for MatrixBackend {
             return Err(BackendError::Unavailable("not started".into()));
         };
         worker.known(conversation)?;
-        worker.queue(Outgoing::Text {
+        let text = Text {
             conversation_id: conversation.clone(),
             body: body.into(),
-        })
+        };
+        worker.texts.send(text).map_err(|_| session_ended())
     }
 
     fn mark_read(&self, conversation: &ConversationId, receipt: bool) -> Result<(), BackendError> {
-        let worker = lock(&self.worker);
-        let Some(worker) = &*worker else {
+        let mut worker = lock(&self.worker);
+        let Some(worker) = &mut *worker else {
             return Err(BackendError::Unavailable("not started".into()));
         };
-        let read = worker.known(conversation)?;
-        worker.queue(Outgoing::Read {
+        let mut read = worker.known(conversation)?;
+        read.marked_unread |= worker.asked_unread.remove(conversation);
+        let mark = Mark::Read {
             conversation_id: conversation.clone(),
             read,
             receipt,
-        })
+        };
+        worker.marks.send(mark).map_err(|_| session_ended())
     }
 
     fn mark_unread(&self, conversation: &ConversationId) -> Result<(), BackendError> {
-        let worker = lock(&self.worker);
-        let Some(worker) = &*worker else {
+        let mut worker = lock(&self.worker);
+        let Some(worker) = &mut *worker else {
             return Err(BackendError::Unavailable("not started".into()));
         };
         worker.known(conversation)?;
-        worker.queue(Outgoing::Unread(conversation.clone()))
+        worker.asked_unread.insert(conversation.clone());
+        let mark = Mark::Unread(conversation.clone());
+        worker.marks.send(mark).map_err(|_| session_ended())
     }
 
     fn load_messages(
@@ -255,18 +265,19 @@ impl Drop for MatrixBackend {
 /// which cancels them.
 async fn run(
     mut sync: Sync,
-    queued: mpsc::UnboundedReceiver<Outgoing>,
+    queued: mpsc::UnboundedReceiver<Text>,
+    asked: mpsc::UnboundedReceiver<Mark>,
     requested: mpsc::UnboundedReceiver<PageRequest>,
     stopped: oneshot::Receiver<()>,
 ) {
     let (sign_out, signed_out) = watch::channel(false);
-    let sending = send(
+    let sending = send_texts(
         sync.client.clone(),
         sync.events.clone(),
-        sync.owner.clone(),
         queued,
-        signed_out,
+        signed_out.clone(),
     );
+    let marking = send_marks(sync.client.clone(), sync.owner.clone(), asked, signed_out);
     let loading = load_pages(
         sync.client.clone(),
         sync.events.clone(),
@@ -280,7 +291,7 @@ async fn run(
     tokio::select! {
         biased;
         _ = stopped => {}
-        _ = async { tokio::join!(syncing, sending) } => {}
+        _ = async { tokio::join!(syncing, sending, marking) } => {}
         _ = loading => {}
     }
 }
@@ -327,20 +338,18 @@ async fn load_pages(
     }
 }
 
-/// Does what is queued one at a time, so that it keeps its order. Once the
-/// session is revoked, the texts left are reported as failed. A mark that fails
-/// is dropped: the conversation just keeps its state.
-async fn send(
+/// Sends queued texts one at a time, so that they keep their order. Once
+/// the session is revoked, those left are reported as failed.
+async fn send_texts(
     client: Arc<Client>,
     events: Events,
-    owner: String,
-    mut queued: mpsc::UnboundedReceiver<Outgoing>,
+    mut queued: mpsc::UnboundedReceiver<Text>,
     mut signed_out: watch::Receiver<bool>,
 ) {
-    let failed = |conversation_id, body, error: ApiError| {
+    let failed = |text: Text, error: ApiError| {
         events.emit(DomainEvent::SendFailed {
-            conversation_id,
-            body,
+            conversation_id: text.conversation_id,
+            body: text.body,
             error: error.into(),
         });
     };
@@ -350,57 +359,65 @@ async fn send(
         .map_or(0, |elapsed| elapsed.as_nanos());
     let mut number = 0_u64;
     loop {
-        let next = tokio::select! {
+        let text = tokio::select! {
             biased;
             _ = signed_out.wait_for(|out| *out) => break,
-            next = queued.recv() => next,
+            text = queued.recv() => text,
         };
-        match next {
-            None => return,
-            Some(Outgoing::Text {
-                conversation_id,
-                body,
-            }) => {
-                number += 1;
-                let transaction = format!("unichat-{run}-{number}");
-                let sent = tokio::select! {
-                    biased;
-                    _ = signed_out.wait_for(|out| *out) => Err(ApiError::SignedOut),
-                    sent = client.send_text(conversation_id.as_str(), &transaction, &body) => sent,
-                };
-                if let Err(error) = sent {
-                    failed(conversation_id, body, error);
-                }
-            }
-            Some(Outgoing::Read {
-                conversation_id,
-                read,
-                receipt,
-            }) => {
-                let room = conversation_id.as_str();
-                if let Some(latest) = read.latest {
-                    let _ = client.read_markers(room, &latest, receipt).await;
-                }
-                if read.marked_unread {
-                    let _ = client.set_marked_unread(&owner, room, false).await;
-                }
-            }
-            Some(Outgoing::Unread(conversation_id)) => {
-                let room = conversation_id.as_str();
-                let _ = client.set_marked_unread(&owner, room, true).await;
-            }
+        let Some(text) = text else { return };
+        number += 1;
+        let transaction = format!("unichat-{run}-{number}");
+        let sent = tokio::select! {
+            biased;
+            _ = signed_out.wait_for(|out| *out) => Err(ApiError::SignedOut),
+            sent = client.send_text(text.conversation_id.as_str(), &transaction, &text.body) => sent,
+        };
+        if let Err(error) = sent {
+            failed(text, error);
         }
     }
     // Closed first, so that a later send is refused instead of forgotten.
     queued.close();
-    while let Ok(next) = queued.try_recv() {
-        if let Outgoing::Text {
-            conversation_id,
-            body,
-        } = next
-        {
-            failed(conversation_id, body, ApiError::SignedOut);
+    while let Ok(text) = queued.try_recv() {
+        failed(text, ApiError::SignedOut);
+    }
+}
+
+/// Makes the queued marks in order until the session ends. One that fails is
+/// dropped: the server keeps the conversation as it was.
+async fn send_marks(
+    client: Arc<Client>,
+    owner: String,
+    mut asked: mpsc::UnboundedReceiver<Mark>,
+    mut signed_out: watch::Receiver<bool>,
+) {
+    let marking = async {
+        while let Some(mark) = asked.recv().await {
+            match mark {
+                Mark::Read {
+                    conversation_id,
+                    read,
+                    receipt,
+                } => {
+                    let room = conversation_id.as_str();
+                    if let Some(latest) = read.latest {
+                        let _ = client.read_markers(room, &latest, receipt).await;
+                    }
+                    if read.marked_unread {
+                        let _ = client.set_marked_unread(&owner, room, false).await;
+                    }
+                }
+                Mark::Unread(conversation_id) => {
+                    let room = conversation_id.as_str();
+                    let _ = client.set_marked_unread(&owner, room, true).await;
+                }
+            }
         }
+    };
+    tokio::select! {
+        biased;
+        _ = signed_out.wait_for(|out| *out) => {}
+        () = marking => {}
     }
 }
 

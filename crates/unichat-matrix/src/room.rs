@@ -141,6 +141,7 @@ impl Room {
             last_message: self.last_message.clone(),
             unread_count: self.unread.count(),
             muted: false,
+            marked_unread: self.unread.only_marked(),
         })
     }
 

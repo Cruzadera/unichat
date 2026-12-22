@@ -14,7 +14,8 @@ use eframe::egui::{
 };
 use jiff::Zoned;
 use unichat_core::{
-    BackendError, ConnectionState, ConversationId, ConversationList, DomainEvent, MessagingBackend,
+    BackendError, ConnectionState, Conversation, ConversationId, ConversationList, DomainEvent,
+    MessagingBackend,
 };
 
 use crate::{
@@ -50,8 +51,6 @@ pub(crate) struct UniChatApp {
     settings: Settings,
     /// The settings page is shown instead of a conversation.
     in_settings: bool,
-    /// The owner marked it unread, so looking at it does not read it.
-    kept_unread: Option<ConversationId>,
 }
 
 impl UniChatApp {
@@ -92,7 +91,6 @@ impl UniChatApp {
             log_out_requested: false,
             settings,
             in_settings: false,
-            kept_unread: None,
         })
     }
 
@@ -116,12 +114,6 @@ impl UniChatApp {
                 } => {
                     self.composer
                         .failed(conversation_id.clone(), body.clone(), error.clone());
-                }
-                DomainEvent::MessageReceived(message)
-                    if !message.outgoing
-                        && self.kept_unread.as_ref() == Some(&message.conversation_id) =>
-                {
-                    self.kept_unread = None;
                 }
                 DomainEvent::ConversationRemoved(id) if self.selected.as_ref() == Some(id) => {
                     self.selected = None;
@@ -210,19 +202,19 @@ impl UniChatApp {
         let focused = ctx.input(|input| input.viewport().focused.unwrap_or(true));
         if focused
             && !self.in_settings
-            && self.selected != self.kept_unread
             && let Some(id) = self.selected.clone()
-            && self.unread_of(&id) > 0
+            // A mark is the owner's reminder: only opening takes it back.
+            && self
+                .conversation(&id)
+                .is_some_and(|c| c.unread_count > 0 && !c.marked_unread)
         {
             self.mark_read(ctx, &id);
         }
     }
 
-    fn unread_of(&self, id: &ConversationId) -> u32 {
+    fn conversation(&self, id: &ConversationId) -> Option<&Conversation> {
         let mut conversations = self.conversations.conversations().iter();
-        conversations
-            .find(|conversation| conversation.id == *id)
-            .map_or(0, |conversation| conversation.unread_count)
+        conversations.find(|conversation| conversation.id == *id)
     }
 
     fn mark_read(&mut self, ctx: &Context, id: &ConversationId) {
@@ -232,11 +224,12 @@ impl UniChatApp {
         }
     }
 
-    /// Shows the count at once; the backend confirms it later.
+    /// Shows the count at once; the backend confirms it later. A count above
+    /// zero set here is always the owner's mark.
     fn show_unread(&mut self, ctx: &Context, id: &ConversationId, unread_count: u32) {
-        let known = self.conversations.conversations().iter();
-        if let Some(mut conversation) = { known }.find(|c| c.id == *id).cloned() {
+        if let Some(mut conversation) = self.conversation(id).cloned() {
             conversation.unread_count = unread_count;
+            conversation.marked_unread = unread_count > 0;
             self.conversations
                 .apply(&DomainEvent::ConversationUpdated(conversation));
             ctx.request_repaint();
@@ -307,7 +300,10 @@ impl UniChatApp {
         match chosen {
             Some((id, RowAction::Open)) => {
                 self.in_settings = false;
-                self.kept_unread = None;
+                // Choosing it reads it, a mark included.
+                if self.conversation(&id).is_some_and(|c| c.unread_count > 0) {
+                    self.mark_read(ui.ctx(), &id);
+                }
                 if self.selected.as_ref() != Some(&id) {
                     self.openings += 1;
                     self.open = Some(TimelineView::new(id.clone(), self.openings));
@@ -317,7 +313,6 @@ impl UniChatApp {
             Some((id, RowAction::MarkRead)) => self.mark_read(ui.ctx(), &id),
             Some((id, RowAction::MarkUnread)) if self.backend.mark_unread(&id).is_ok() => {
                 self.show_unread(ui.ctx(), &id, 1);
-                self.kept_unread = Some(id);
             }
             _ => {}
         }

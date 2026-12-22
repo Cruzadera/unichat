@@ -27,8 +27,8 @@ pub trait MessagingBackend: Send + Sync {
     ) -> Result<(), BackendError>;
 
     /// Marks the conversation as read up to its latest event. With `receipt`,
-    /// the others are told too. It fails silently: the conversation then
-    /// stays unread.
+    /// the others are told too. A request the server refuses is not reported:
+    /// the conversation shows as unread again with its next change.
     fn mark_read(&self, conversation: &ConversationId, receipt: bool) -> Result<(), BackendError>;
 
     /// Marks the conversation as unread, as a reminder.

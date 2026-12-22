@@ -1083,3 +1083,37 @@ fn marking_needs_a_running_backend_and_a_known_conversation() {
     client.backend.stop();
     assert!(client.backend.mark_unread(&room(WA)).is_err());
 }
+
+#[test]
+fn reading_takes_back_a_mark_the_server_has_not_echoed_yet() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    client.backend.mark_unread(&room(WA)).unwrap();
+    client.backend.mark_read(&room(WA), true).unwrap();
+    assert_eq!(
+        marks(&server, 3)[2],
+        mark("m.marked_unread", json!({"unread": false}))
+    );
+}
+
+#[test]
+fn a_conversation_that_is_only_marked_unread_says_so() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    update(
+        &server,
+        "s2",
+        account_data("m.marked_unread", json!({"unread": true})),
+    );
+    assert!(client.next_updated().marked_unread);
+    update(
+        &server,
+        "s3",
+        json!({"timeline": {"events": [incoming("$a", 300)]}}),
+    );
+    let conversation = client.next_updated();
+    assert_eq!(
+        (conversation.unread_count, conversation.marked_unread),
+        (1, false)
+    );
+}

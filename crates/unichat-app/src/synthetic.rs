@@ -165,6 +165,7 @@ impl SyntheticBackend {
                     }),
                     unread_count,
                     muted,
+                    marked_unread: false,
                 },
             )
             .collect()

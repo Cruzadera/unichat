@@ -67,6 +67,7 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
         }),
         unread_count,
         muted: false,
+        marked_unread: false,
     }
 }
 
@@ -989,4 +990,34 @@ fn turning_read_receipts_off_marks_privately_and_is_remembered() {
     assert_eq!(backend.marked(), [text("1", "read privately")]);
     assert!(!Settings::load(Some(path)).send_read_receipts);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// María with only the mark, as a server or the phone reports it.
+fn marias_marked() -> DomainEvent {
+    let mut conversation = conversation(1, Network::WhatsApp, "María Sample", 1);
+    conversation.marked_unread = true;
+    DomainEvent::ConversationUpdated(conversation)
+}
+
+#[test]
+fn marking_another_conversation_unread_leaves_the_open_one_unread() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    choose(&mut window, "María Sample", "Mark as unread");
+    choose(&mut window, "Rust Study Group", "Mark as unread");
+    assert_eq!(
+        backend.marked()[1..],
+        [text("1", "unread"), text("2", "unread")]
+    );
+}
+
+#[test]
+fn a_mark_made_on_the_phone_is_not_undone_by_the_open_conversation() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.emit(&mut window, marias_marked());
+    assert_eq!(backend.marked().len(), 1);
+    window.get_by_label("María Sample, WhatsApp, 1 unread");
+    open(&mut window, MARIA);
+    assert_eq!(backend.marked()[1..], [text("1", "read")]);
 }

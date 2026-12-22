@@ -92,7 +92,16 @@ impl Unread {
         self.marked_unread
     }
 
+    /// Nothing new is waiting: only the mark makes the room count as unread.
+    pub(crate) fn only_marked(&self) -> bool {
+        self.marked_unread && self.new_messages() == 0
+    }
+
     pub(crate) fn count(&self) -> u32 {
+        self.new_messages().max(u32::from(self.marked_unread))
+    }
+
+    fn new_messages(&self) -> u32 {
         let receipt = self.receipt.as_ref();
         let by_receipt = receipt.and_then(|(id, _)| self.position(Some(id)));
         let own = self.events.iter().rposition(|seen| seen.kind == Kind::Own);
@@ -108,9 +117,7 @@ impl Unread {
             .filter(|seen| seen.kind == Kind::Message)
             .filter(|seen| read_at.is_none_or(|at| seen.sent_at > at))
             .count();
-        u32::try_from(unread)
-            .unwrap_or(u32::MAX)
-            .max(u32::from(self.marked_unread))
+        u32::try_from(unread).unwrap_or(u32::MAX)
     }
 
     fn position(&self, id: Option<&str>) -> Option<usize> {

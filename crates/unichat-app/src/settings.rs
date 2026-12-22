@@ -29,9 +29,10 @@ impl Settings {
     pub(crate) fn load(path: Option<PathBuf>) -> Self {
         let saved = path.as_ref().map(fs::read_to_string);
         let send_read_receipts = match saved {
-            Some(Ok(text)) => !text.lines().any(|line| {
+            // Anything but a clear yes in an existing file tells nobody.
+            Some(Ok(text)) => text.lines().any(|line| {
                 line.split_once('=')
-                    .is_some_and(|(key, value)| key.trim() == RECEIPTS && value.trim() == "false")
+                    .is_some_and(|(key, value)| key.trim() == RECEIPTS && value.trim() == "true")
             }),
             // When what was chosen cannot be read, nobody is told anything.
             Some(Err(error)) => error.kind() == io::ErrorKind::NotFound,
@@ -52,7 +53,12 @@ impl Settings {
         let saved = path
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(path, text));
+            // Written whole elsewhere first: a cut write must not be read.
+            .and_then(|()| {
+                let partial = path.with_extension("partial");
+                fs::write(&partial, text)?;
+                fs::rename(&partial, path)
+            });
         self.error = saved
             .err()
             .map(|error| format!("The settings could not be saved: {error}"));
@@ -91,5 +97,27 @@ impl Settings {
         if let Some(error) = &self.error {
             ui.label(RichText::new(error).color(theme::WARNING));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_file_tells_nobody_anything() {
+        let directory = env::temp_dir().join(format!("unichat-damaged-{}", std::process::id()));
+        let path = directory.join("settings.conf");
+        fs::create_dir_all(&directory).unwrap();
+        for text in ["", "send_read_receipts=fal", "send_read"] {
+            fs::write(&path, text).unwrap();
+            assert!(
+                !Settings::load(Some(path.clone())).send_read_receipts,
+                "{text:?}"
+            );
+        }
+        fs::write(&path, "send_read_receipts=true\n").unwrap();
+        assert!(Settings::load(Some(path.clone())).send_read_receipts);
+        fs::remove_dir_all(directory).unwrap();
     }
 }
