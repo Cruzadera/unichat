@@ -24,6 +24,7 @@ use unichat_store::Thumbnails;
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    files::Files,
     images::Images,
     notify::{Notifier, Silent},
     pins::Pins,
@@ -52,6 +53,7 @@ pub(crate) struct UniChatApp {
     profiles: ProfileBar,
     pins: Pins,
     images: Images,
+    pub(crate) files: Files,
     pub(crate) notifier: Arc<dyn Notifier>,
     ctx: Context,
     /// The open conversation; only its messages are kept.
@@ -104,6 +106,7 @@ impl UniChatApp {
             profiles: ProfileBar::load(settings.profiles_path()),
             pins: Pins::load(settings.pins_path()),
             images: Images::default(),
+            files: Files::default(),
             notifier: Arc::new(Silent),
             ctx: window,
             open: None,
@@ -132,6 +135,7 @@ impl UniChatApp {
                 change,
             } if change.kind == ChangeKind::Removal => {
                 self.images.forget(conversation_id, &change.target);
+                self.files.forget(conversation_id, &change.target);
             }
             DomainEvent::HistoryLoaded {
                 conversation_id,
@@ -140,6 +144,7 @@ impl UniChatApp {
             } => {
                 for message in messages.iter().filter(|m| m.deleted) {
                     self.images.forget(conversation_id, &message.id);
+                    self.files.forget(conversation_id, &message.id);
                 }
             }
             _ => {}
@@ -156,6 +161,9 @@ impl UniChatApp {
         if let Some(cache) = &self.images.cache {
             // What stays is private to the owner; there is nobody to tell.
             let _ = cache.clear();
+        }
+        if let Some(store) = &self.files.store {
+            let _ = store.clear();
         }
     }
 
@@ -231,9 +239,13 @@ impl UniChatApp {
                 }
                 DomainEvent::MessagesMissed(id) => self.composer.doubt(id),
                 DomainEvent::MediaLoaded { attachment, bytes } => {
+                    self.files.loaded(&self.ctx, attachment, bytes);
                     self.images.loaded(&self.ctx, attachment, bytes.clone());
                 }
-                DomainEvent::MediaFailed { attachment, .. } => self.images.failed(attachment),
+                DomainEvent::MediaFailed { attachment, .. } => {
+                    self.files.failed(attachment);
+                    self.images.failed(attachment);
+                }
                 DomainEvent::ConversationRemoved(id) => {
                     self.typing.remove(id);
                     if self.selected.as_ref() == Some(id) {
@@ -315,6 +327,7 @@ impl UniChatApp {
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         self.images.begin_frame(ui.ctx());
+        self.files.begin_frame();
         // The sidebar gives way so that the conversation keeps room to write.
         let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
         Panel::left("sidebar")
@@ -357,6 +370,13 @@ impl UniChatApp {
             }
         }
         self.images.evict();
+        if let Some(view) = &mut self.open
+            && let Some((message, attachment)) = view.opening_file.take()
+            && self.files.open(ui.ctx(), &message, &attachment)
+            && self.backend.load_media(&attachment.id).is_err()
+        {
+            self.files.failed(&attachment.id);
+        }
         self.profiles
             .show_editor(ui.ctx(), self.conversations.conversations());
         self.close_what_is_hidden(ui.ctx());
@@ -591,7 +611,13 @@ impl UniChatApp {
                             ui.ctx().request_repaint();
                         }
                     }
-                    view.show(ui, &conversation.name, writing.is_some(), &mut self.images);
+                    view.show(
+                        ui,
+                        &conversation.name,
+                        writing.is_some(),
+                        &mut self.images,
+                        &self.files,
+                    );
                     match view.take_request() {
                         Some(Request::Reply(message)) => {
                             self.composer.reply_to(*message);

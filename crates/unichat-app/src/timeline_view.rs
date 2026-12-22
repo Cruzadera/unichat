@@ -5,12 +5,13 @@ use eframe::egui::{
     vec2,
 };
 use jiff::Zoned;
-use unichat_core::{ConversationId, Load, Message, MessageId, Timeline};
+use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Timeline};
 
 use crate::{
     actions::Action,
     bubble::{self, Clicked},
     composer,
+    files::Files,
     images::Images,
     theme, time, typing,
 };
@@ -28,6 +29,8 @@ pub(crate) enum Request {
 
 pub(crate) struct TimelineView {
     pub(crate) timeline: Timeline,
+    /// The attachment clicked, for the application to open.
+    pub(crate) opening_file: Option<(Message, Attachment)>,
     /// With `jumps`, numbers the scroll area: a new one starts at the bottom.
     opening: u64,
     /// Times the owner asked for the latest messages again.
@@ -50,6 +53,7 @@ impl TimelineView {
     pub(crate) fn new(conversation: ConversationId, opening: u64) -> Self {
         Self {
             timeline: Timeline::new(conversation),
+            opening_file: None,
             opening,
             jumps: 0,
             anchor: None,
@@ -112,7 +116,14 @@ impl TimelineView {
     }
 
     /// `name` is the conversation's, which its own messages need not repeat.
-    pub(crate) fn show(&mut self, ui: &mut Ui, name: &str, typing: bool, images: &mut Images) {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        typing: bool,
+        images: &mut Images,
+        files: &Files,
+    ) {
         if self.timeline.messages().next().is_none() {
             self.show_without_messages(ui);
             return;
@@ -126,7 +137,7 @@ impl TimelineView {
             .show(ui, |ui| {
                 let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
                 ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
-                self.show_messages(ui, name, images);
+                self.show_messages(ui, name, images, files);
                 if typing && self.timeline.is_at_latest() {
                     typing::dots(ui);
                 }
@@ -197,7 +208,7 @@ impl TimelineView {
         });
     }
 
-    fn show_messages(&mut self, ui: &mut Ui, name: &str, images: &mut Images) {
+    fn show_messages(&mut self, ui: &mut Ui, name: &str, images: &mut Images, files: &Files) {
         let top = ui.min_rect().top();
         let viewport_top = ui.clip_rect().top();
         match self.timeline.load() {
@@ -233,11 +244,19 @@ impl TimelineView {
                     );
                 });
             }
-            let (rect, on_it) =
-                bubble::show(ui, message, &time::clock(message.sent_at, &now), images);
+            let (rect, on_it) = bubble::show(
+                ui,
+                message,
+                &time::clock(message.sent_at, &now),
+                images,
+                files,
+            );
             match on_it {
                 Some(Clicked::Quote(id)) => clicked = Some(id),
                 Some(Clicked::Action(action)) => asked = Some((message.clone(), action)),
+                Some(Clicked::Open(attachment)) => {
+                    self.opening_file = Some((message.clone(), attachment));
+                }
                 None => {}
             }
             if self.go_to.as_ref() == Some(&message.id) {

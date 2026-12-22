@@ -58,7 +58,7 @@ impl Thumbnail {
     }
 }
 
-fn of_message(conversation: &ConversationId, message: &MessageId) -> String {
+pub(crate) fn of_message(conversation: &ConversationId, message: &MessageId) -> String {
     digest(&format!("{}\0{}", conversation.as_str(), message.as_str()))
 }
 

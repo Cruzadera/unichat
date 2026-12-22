@@ -298,7 +298,7 @@ fn http_client() -> Result<reqwest::Client, ApiError> {
 }
 
 /// The largest attachment downloaded to be shown.
-const MEDIA_LIMIT: usize = 20 * 1024 * 1024;
+const MEDIA_LIMIT: usize = 100 * 1024 * 1024;
 
 impl Client {
     /// The bytes of the attachment `uri`, an `mxc://` address.

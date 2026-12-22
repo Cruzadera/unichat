@@ -6,6 +6,7 @@ mod app;
 mod bubble;
 mod composer;
 mod emoji;
+mod files;
 mod images;
 mod login;
 mod notify;
@@ -46,13 +47,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Invented pictures are not worth keeping.
-    let pictures = if arguments.is_empty() {
-        thumbnails_directory()
+    // Invented attachments are not worth keeping.
+    let cache = if arguments.is_empty() {
+        cache_directory()
     } else {
         None
     };
-    match run(title, accounts, pictures) {
+    match run(title, accounts, cache) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("UniChat could not open its window: {error}");
@@ -61,17 +62,17 @@ fn main() -> ExitCode {
     }
 }
 
-/// `$XDG_CACHE_HOME/unichat/thumbnails`, or the same under `~/.cache`.
-fn thumbnails_directory() -> Option<PathBuf> {
+/// `$XDG_CACHE_HOME/unichat`, or the same under `~/.cache`.
+fn cache_directory() -> Option<PathBuf> {
     let cache = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
         .filter(|path| path.is_absolute())?;
-    Some(cache.join("unichat").join("thumbnails"))
+    Some(cache.join("unichat"))
 }
 
-fn run(title: &str, accounts: Arc<dyn Accounts>, pictures: Option<PathBuf>) -> eframe::Result {
+fn run(title: &str, accounts: Arc<dyn Accounts>, cache: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
@@ -93,7 +94,7 @@ fn run(title: &str, accounts: Arc<dyn Accounts>, pictures: Option<PathBuf>) -> e
             Ok(Box::new(
                 shell
                     .notifying(Arc::new(notify::Desktop::default()))
-                    .keeping_pictures_in(pictures),
+                    .caching_in(cache),
             ))
         }),
     )

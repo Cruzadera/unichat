@@ -290,6 +290,7 @@ fn attach(message: &mut Message, kind: AttachmentKind, file_name: &str, caption:
         kind,
         file_name: file_name.into(),
         size_bytes: Some(2048),
+        preview: None,
     });
 }
 
