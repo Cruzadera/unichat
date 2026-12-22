@@ -1,0 +1,21 @@
+# Changelog
+
+What changes for someone using UniChat. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Nothing has been released yet.
+
+## [Unreleased]
+
+### Added
+
+- WhatsApp and Telegram conversations in one list, through a Matrix backend, with unread counts and search by name.
+- Reading history, and sending text, replies, reactions and files.
+- Pictures in the conversation, and opening attachments through the desktop.
+- Profiles that choose which conversations are shown, and pinned conversations.
+- Desktop notifications, and a tray icon with the number of chats waiting.
+- Choosing whether to send read receipts and typing notices.
+- Starting at login, off until turned on.
+- A local RPM package for Fedora.
+
+### Known limits
+
+- Not yet validated against a real backend.
+- Videos are not played in the window, and files cannot be dragged onto it under Wayland.
