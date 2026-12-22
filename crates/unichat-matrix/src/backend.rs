@@ -9,13 +9,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use serde_json::json;
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinSet,
 };
 use unichat_core::{
-    BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessagingBackend,
-    PageToken, Timestamp,
+    BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessageId,
+    MessagingBackend, PageToken, Timestamp,
 };
 
 use crate::{
@@ -58,7 +59,7 @@ struct Worker {
     thread: JoinHandle<()>,
     stop: oneshot::Sender<()>,
     stopped: Arc<AtomicBool>,
-    texts: mpsc::UnboundedSender<Text>,
+    texts: mpsc::UnboundedSender<Sent>,
     marks: mpsc::UnboundedSender<Mark>,
     /// Marked unread from here, which the server may not have echoed yet.
     asked_unread: HashSet<ConversationId>,
@@ -82,9 +83,23 @@ impl Events {
 }
 
 #[derive(Debug)]
-struct Text {
+struct Sent {
     conversation_id: ConversationId,
-    body: String,
+    what: What,
+}
+
+/// What the owner sends, one at a time and in order.
+#[derive(Debug)]
+enum What {
+    Text {
+        body: String,
+        reply_to: Option<MessageId>,
+    },
+    Reaction {
+        message: MessageId,
+        emoji: String,
+    },
+    Removal(MessageId),
 }
 
 /// Marks and typing notices have their own queue: they keep their order and
@@ -143,6 +158,21 @@ impl MatrixBackend {
     }
 }
 
+impl MatrixBackend {
+    fn send(&self, conversation: &ConversationId, what: What) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker.known(conversation)?;
+        let sent = Sent {
+            conversation_id: conversation.clone(),
+            what,
+        };
+        worker.texts.send(sent).map_err(|_| session_ended())
+    }
+}
+
 impl MessagingBackend for MatrixBackend {
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         let mut worker = lock(&self.worker);
@@ -189,17 +219,38 @@ impl MessagingBackend for MatrixBackend {
         Ok(())
     }
 
-    fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError> {
-        let worker = lock(&self.worker);
-        let Some(worker) = &*worker else {
-            return Err(BackendError::Unavailable("not started".into()));
-        };
-        worker.known(conversation)?;
-        let text = Text {
-            conversation_id: conversation.clone(),
+    fn send_text(
+        &self,
+        conversation: &ConversationId,
+        body: &str,
+        reply_to: Option<&MessageId>,
+    ) -> Result<(), BackendError> {
+        let what = What::Text {
             body: body.into(),
+            reply_to: reply_to.cloned(),
         };
-        worker.texts.send(text).map_err(|_| session_ended())
+        self.send(conversation, what)
+    }
+
+    fn react(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+    ) -> Result<(), BackendError> {
+        let what = What::Reaction {
+            message: message.clone(),
+            emoji: emoji.into(),
+        };
+        self.send(conversation, what)
+    }
+
+    fn unreact(
+        &self,
+        conversation: &ConversationId,
+        reaction: &MessageId,
+    ) -> Result<(), BackendError> {
+        self.send(conversation, What::Removal(reaction.clone()))
     }
 
     fn mark_read(&self, conversation: &ConversationId, receipt: bool) -> Result<(), BackendError> {
@@ -283,7 +334,7 @@ impl Drop for MatrixBackend {
 /// which cancels them.
 async fn run(
     mut sync: Sync,
-    queued: mpsc::UnboundedReceiver<Text>,
+    queued: mpsc::UnboundedReceiver<Sent>,
     asked: mpsc::UnboundedReceiver<Mark>,
     requested: mpsc::UnboundedReceiver<PageRequest>,
     stopped: oneshot::Receiver<()>,
@@ -365,19 +416,28 @@ async fn load_pages(
     }
 }
 
-/// Sends queued texts one at a time, so that they keep their order. Once
-/// the session is revoked, those left are reported as failed.
+/// Sends what is queued one at a time, so that it keeps its order. Once the
+/// session is revoked, what is left is reported as failed.
 async fn send_texts(
     client: Arc<Client>,
     events: Events,
-    mut queued: mpsc::UnboundedReceiver<Text>,
+    mut queued: mpsc::UnboundedReceiver<Sent>,
     mut signed_out: watch::Receiver<bool>,
 ) {
-    let failed = |text: Text, error: ApiError| {
-        events.emit(DomainEvent::SendFailed {
-            conversation_id: text.conversation_id,
-            body: text.body,
-            error: error.into(),
+    let failed = |sent: Sent, error: ApiError| {
+        let conversation_id = sent.conversation_id;
+        let error = error.into();
+        events.emit(match sent.what {
+            What::Text { body, reply_to } => DomainEvent::SendFailed {
+                conversation_id,
+                body,
+                reply_to,
+                error,
+            },
+            What::Reaction { .. } | What::Removal(_) => DomainEvent::ReactionFailed {
+                conversation_id,
+                error,
+            },
         });
     };
     // The server drops a repeated transaction, so they must differ between runs.
@@ -386,27 +446,51 @@ async fn send_texts(
         .map_or(0, |elapsed| elapsed.as_nanos());
     let mut number = 0_u64;
     loop {
-        let text = tokio::select! {
-            biased;
-            _ = signed_out.wait_for(|out| *out) => break,
-            text = queued.recv() => text,
-        };
-        let Some(text) = text else { return };
-        number += 1;
-        let transaction = format!("unichat-{run}-{number}");
         let sent = tokio::select! {
             biased;
-            _ = signed_out.wait_for(|out| *out) => Err(ApiError::SignedOut),
-            sent = client.send_text(text.conversation_id.as_str(), &transaction, &text.body) => sent,
+            _ = signed_out.wait_for(|out| *out) => break,
+            sent = queued.recv() => sent,
         };
-        if let Err(error) = sent {
-            failed(text, error);
+        let Some(sent) = sent else { return };
+        number += 1;
+        let transaction = format!("unichat-{run}-{number}");
+        let outcome = tokio::select! {
+            biased;
+            _ = signed_out.wait_for(|out| *out) => Err(ApiError::SignedOut),
+            outcome = deliver(&client, &sent, &transaction) => outcome,
+        };
+        if let Err(error) = outcome {
+            failed(sent, error);
         }
     }
     // Closed first, so that a later send is refused instead of forgotten.
     queued.close();
-    while let Ok(text) = queued.try_recv() {
-        failed(text, ApiError::SignedOut);
+    while let Ok(sent) = queued.try_recv() {
+        failed(sent, ApiError::SignedOut);
+    }
+}
+
+async fn deliver(client: &Client, sent: &Sent, transaction: &str) -> Result<(), ApiError> {
+    let room = sent.conversation_id.as_str();
+    match &sent.what {
+        What::Text { body, reply_to } => {
+            let mut content = json!({"msgtype": "m.text", "body": body});
+            if let Some(to) = reply_to {
+                content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": to.as_str()}});
+            }
+            client
+                .send_event(room, "m.room.message", transaction, &content)
+                .await
+        }
+        What::Reaction { message, emoji } => {
+            let content = json!({"m.relates_to": {
+                "rel_type": "m.annotation", "event_id": message.as_str(), "key": emoji,
+            }});
+            client
+                .send_event(room, "m.reaction", transaction, &content)
+                .await
+        }
+        What::Removal(reaction) => client.redact(room, reaction.as_str(), transaction).await,
     }
 }
 

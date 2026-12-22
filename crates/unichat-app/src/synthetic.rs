@@ -6,9 +6,10 @@ use std::sync::{
 };
 
 use unichat_core::{
-    Attachment, AttachmentId, AttachmentKind, BackendError, ConnectionState, ContactId,
-    Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId, MessagePreview,
-    MessagingBackend, Network, PageToken, Reaction, Reply, Span, SpanStyle, Timestamp,
+    Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ConnectionState,
+    ContactId, Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId,
+    MessagePreview, MessagingBackend, Network, PageToken, Reaction, Reply, Span, SpanStyle,
+    Timestamp,
 };
 
 const OWNER: &str = "synthetic-owner";
@@ -312,12 +313,41 @@ fn reactions(name: &str) -> Vec<Reaction> {
         (name, "🎉", false),
     ]
     .map(|(sender, emoji, outgoing)| Reaction {
+        ids: vec![MessageId::new(format!("synthetic-{sender}-{emoji}"))],
         sender: ContactId::new(sender),
         sender_name: sender.into(),
         outgoing,
         emoji: emoji.into(),
     })
     .into()
+}
+
+impl SyntheticBackend {
+    /// Reports a change of the owner as a network would.
+    fn change(
+        &self,
+        conversation: &ConversationId,
+        target: &MessageId,
+        kind: ChangeKind,
+    ) -> Result<(), BackendError> {
+        let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
+        let sink = sink
+            .as_ref()
+            .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        self.conversation(conversation)?;
+        let number = self.sent.fetch_add(1, Ordering::Relaxed);
+        sink.emit(DomainEvent::MessageChanged {
+            conversation_id: conversation.clone(),
+            change: Change {
+                id: MessageId::new(format!("synthetic-change-{number}")),
+                target: target.clone(),
+                sender: ContactId::new(OWNER),
+                sent_at: now(),
+                kind,
+            },
+        });
+        Ok(())
+    }
 }
 
 impl MessagingBackend for SyntheticBackend {
@@ -330,7 +360,12 @@ impl MessagingBackend for SyntheticBackend {
         Ok(())
     }
 
-    fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError> {
+    fn send_text(
+        &self,
+        conversation: &ConversationId,
+        body: &str,
+        reply_to: Option<&MessageId>,
+    ) -> Result<(), BackendError> {
         let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
         let sink = sink
             .as_ref()
@@ -348,7 +383,10 @@ impl MessagingBackend for SyntheticBackend {
             spans: Vec::new(),
             attachments: Vec::new(),
             reactions: Vec::new(),
-            reply: None,
+            reply: reply_to.map(|to| Reply {
+                to: to.clone(),
+                quote: None,
+            }),
             edited: false,
             deleted: false,
         }));
@@ -365,6 +403,28 @@ impl MessagingBackend for SyntheticBackend {
 
     fn set_typing(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
         Ok(())
+    }
+
+    fn react(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+    ) -> Result<(), BackendError> {
+        let kind = ChangeKind::Reaction {
+            emoji: emoji.into(),
+            sender_name: "Synthetic owner".into(),
+            outgoing: true,
+        };
+        self.change(conversation, message, kind)
+    }
+
+    fn unreact(
+        &self,
+        conversation: &ConversationId,
+        reaction: &MessageId,
+    ) -> Result<(), BackendError> {
+        self.change(conversation, reaction, ChangeKind::Removal)
     }
 
     fn load_messages(

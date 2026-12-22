@@ -39,6 +39,7 @@ impl ConversationList {
             }
             DomainEvent::ConnectionChanged(_)
             | DomainEvent::SendFailed { .. }
+            | DomainEvent::ReactionFailed { .. }
             | DomainEvent::TypingChanged { .. }
             | DomainEvent::MessageChanged { .. }
             | DomainEvent::HistoryLoaded { .. }

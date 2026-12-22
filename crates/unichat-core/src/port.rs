@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use crate::{Change, Conversation, ConversationId, Message, PageToken};
+use crate::{Change, Conversation, ConversationId, Message, MessageId, PageToken};
 
 /// What the application needs from a messaging backend.
 ///
@@ -14,7 +14,28 @@ pub trait MessagingBackend: Send + Sync {
     /// Queues a text message. The sent message comes back as
     /// [`DomainEvent::MessageReceived`]; one that could not be sent, as
     /// [`DomainEvent::SendFailed`].
-    fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError>;
+    fn send_text(
+        &self,
+        conversation: &ConversationId,
+        body: &str,
+        reply_to: Option<&MessageId>,
+    ) -> Result<(), BackendError>;
+
+    /// Reacts to a message. It comes back as a change to it; a failure as
+    /// [`DomainEvent::ReactionFailed`].
+    fn react(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+    ) -> Result<(), BackendError>;
+
+    /// Takes back a reaction of the owner, by its own id.
+    fn unreact(
+        &self,
+        conversation: &ConversationId,
+        reaction: &MessageId,
+    ) -> Result<(), BackendError>;
 
     /// Asks for the page of messages before `before`, or for the newest page.
     /// It comes back as [`DomainEvent::HistoryLoaded`] or
@@ -99,6 +120,13 @@ pub enum DomainEvent {
     SendFailed {
         conversation_id: ConversationId,
         body: String,
+        /// The message it was answering.
+        reply_to: Option<MessageId>,
+        error: BackendError,
+    },
+    /// A reaction could not be sent or taken back. It is not retried.
+    ReactionFailed {
+        conversation_id: ConversationId,
         error: BackendError,
     },
 }

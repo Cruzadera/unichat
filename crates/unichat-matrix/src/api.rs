@@ -201,18 +201,31 @@ impl Client {
         call(self.authorized(request)).await
     }
 
-    pub(crate) async fn send_text(
+    /// Sends an event of type `kind`.
+    pub(crate) async fn send_event(
         &self,
         room: &str,
+        kind: &str,
         transaction: &str,
-        body: &str,
+        content: &Value,
     ) -> Result<(), ApiError> {
         let url = self
             .homeserver
-            .endpoint(&["rooms", room, "send", "m.room.message", transaction]);
-        let request = self
-            .authorized(self.http.put(url))
-            .json(&json!({"msgtype": "m.text", "body": body}));
+            .endpoint(&["rooms", room, "send", kind, transaction]);
+        let request = self.authorized(self.http.put(url)).json(content);
+        call::<Value>(request).await.map(drop)
+    }
+
+    pub(crate) async fn redact(
+        &self,
+        room: &str,
+        event: &str,
+        transaction: &str,
+    ) -> Result<(), ApiError> {
+        let url = self
+            .homeserver
+            .endpoint(&["rooms", room, "redact", event, transaction]);
+        let request = self.authorized(self.http.put(url)).json(&json!({}));
         call::<Value>(request).await.map(drop)
     }
 
