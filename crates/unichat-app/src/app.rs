@@ -22,6 +22,7 @@ use unichat_core::{
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    profiles::ProfileBar,
     settings::Settings,
     sidebar::{self, RowAction},
     theme,
@@ -43,6 +44,7 @@ pub(crate) struct UniChatApp {
     conversations: ConversationList,
     query: String,
     composer: Composer,
+    profiles: ProfileBar,
     /// The open conversation; only its messages are kept.
     open: Option<TimelineView>,
     openings: u64,
@@ -89,6 +91,7 @@ impl UniChatApp {
             conversations: ConversationList::default(),
             query: String::new(),
             composer: Composer::default(),
+            profiles: ProfileBar::load(settings.profiles_path()),
             open: None,
             openings: 0,
             awaiting_latest: HashSet::new(),
@@ -241,9 +244,27 @@ impl UniChatApp {
                     self.show_conversation(ui);
                 }
             });
+        self.profiles
+            .show_editor(ui.ctx(), self.conversations.conversations());
+        self.close_what_is_hidden(ui.ctx());
         self.tell_writing(ui.ctx());
         self.read_what_is_seen(ui.ctx());
         self.request_history(ui.ctx());
+    }
+
+    /// Closes the open conversation when the profile hides it, so that it is
+    /// not read unseen.
+    fn close_what_is_hidden(&mut self, ctx: &Context) {
+        let hidden = self
+            .selected
+            .as_ref()
+            .and_then(|id| self.conversation(id))
+            .is_some_and(|conversation| !self.profiles.shows(conversation));
+        if hidden {
+            self.selected = None;
+            self.open = None;
+            ctx.request_repaint();
+        }
     }
 
     /// Tells the others when the owner starts and stops writing.
@@ -350,10 +371,16 @@ impl UniChatApp {
                 .desired_width(f32::INFINITY),
         );
         ui.add_space(6.0);
+        self.profiles.show(ui, self.conversations.conversations());
+        self.close_what_is_hidden(ui.ctx());
 
-        let shown = self.conversations.search(&self.query);
+        let mut shown = self.conversations.search(&self.query);
+        shown.retain(|conversation| self.profiles.shows(conversation));
         if shown.is_empty() {
             let text = match self.connection {
+                _ if self.query.is_empty() && self.profiles.is_filtering() => {
+                    "No conversations in this profile"
+                }
                 _ if !self.conversations.conversations().is_empty() => "No conversations match",
                 ConnectionState::Connecting => "Loading conversations…",
                 ConnectionState::Disconnected => "Cannot reach the backend. Trying again…",
@@ -416,7 +443,8 @@ impl UniChatApp {
                     if let Some(message) = loaded.find(|m| Some(&m.id) == answering) {
                         self.composer.refresh(message);
                     }
-                    self.composer.keep_reply_on_escape(view.is_picking());
+                    self.composer
+                        .keep_reply_on_escape(view.is_picking() || self.profiles.is_editing());
                 }
                 let outgoing = Panel::bottom("composer")
                     .frame(Frame::new().inner_margin(Margin {

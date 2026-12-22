@@ -169,7 +169,9 @@ fn rows(harness: &Harness<'_, UniChatApp>) -> Vec<String> {
     harness
         .query_all_by_role(Role::Button)
         .filter_map(|node| node.accesskit_node().label())
-        .filter(|label| label != "Settings")
+        .filter(|label| {
+            label != "Settings" && label != "New profile" && !label.starts_with("Profile ")
+        })
         .collect()
 }
 
@@ -1532,4 +1534,125 @@ fn escape_closes_the_full_picker_and_keeps_the_reply() {
     window.run();
     assert!(window.query_by_label("Search emoji").is_none());
     window.get_by_label("Replying to Sam: Message 1.");
+}
+
+// Profiles
+
+/// A window whose settings and profiles are kept in `directory`.
+fn kept_in(directory: &std::path::Path) -> Window {
+    let backend = SyntheticBackend::new(both_networks());
+    let settings = Settings::load(Some(directory.join("settings.conf")));
+    window_set(Box::new(backend), settings)
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let name = format!("unichat-window-{}-{name}", std::process::id());
+    let directory = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+/// The names of the conversations listed.
+fn listed(window: &Window) -> Vec<String> {
+    let rows = rows(window).into_iter();
+    rows.map(|row| row.split(", ").next().unwrap().to_owned())
+        .collect()
+}
+
+fn new_profile(window: &mut Window, name: &str, checks: &[&str]) {
+    press(window, "New profile");
+    write_into(window, "Profile name", name);
+    for check in checks {
+        window.get_by_role_and_label(Role::CheckBox, check).click();
+        window.run();
+    }
+    press(window, "Save");
+}
+
+#[test]
+fn a_new_profile_filters_the_list_and_is_there_after_a_reload() {
+    let directory = scratch("reload");
+    let mut window = kept_in(&directory);
+    let all = listed(&window);
+    new_profile(&mut window, "Work", &["Telegram"]);
+    let work = listed(&window);
+    assert!(!work.is_empty() && work.len() < all.len(), "{work:?}");
+
+    let mut window = kept_in(&directory);
+    assert_eq!(listed(&window), work);
+    press(&mut window, "Profile All");
+    assert_eq!(listed(&window), all);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_profile_can_be_edited_and_deleted() {
+    let directory = scratch("edit");
+    let mut window = kept_in(&directory);
+    let all = listed(&window);
+    let first = all[0].clone();
+    new_profile(&mut window, "One", &[&first]);
+    assert_eq!(listed(&window), std::slice::from_ref(&first));
+
+    window
+        .get_by_label_contains("Profile One")
+        .click_secondary();
+    window.run();
+    press(&mut window, "Edit profile");
+    window.get_by_role_and_label(Role::CheckBox, &first).click();
+    window.run();
+    window
+        .get_by_role_and_label(Role::CheckBox, &all[1])
+        .click();
+    window.run();
+    press(&mut window, "Save");
+    assert_eq!(listed(&window), [all[1].clone()]);
+
+    window
+        .get_by_label_contains("Profile One")
+        .click_secondary();
+    window.run();
+    press(&mut window, "Edit profile");
+    press(&mut window, "Delete profile");
+    press(&mut window, "Confirm delete");
+    assert_eq!(listed(&window), all);
+    assert!(
+        kept_in(&directory)
+            .query_by_label_contains("Profile One")
+            .is_none()
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn switching_closes_a_conversation_the_profile_hides() {
+    let directory = scratch("hidden");
+    let mut window = kept_in(&directory);
+    let all = listed(&window);
+    new_profile(&mut window, "One", &[&all[0]]);
+    press(&mut window, "Profile All");
+    let row = rows(&window)
+        .into_iter()
+        .find(|row| row.starts_with(&all[1]));
+    open(&mut window, &row.unwrap());
+    window.get_by_label("Message");
+    window.get_by_label_contains("Profile One").click();
+    window.run();
+    assert!(window.query_by_label("Message").is_none());
+    window.get_by_label("Select a conversation");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_damaged_profile_file_is_reported_and_left_alone() {
+    let directory = scratch("damaged");
+    let file = directory.join("profiles.conf");
+    std::fs::write(&file, "nonsense\n").unwrap();
+    let mut window = kept_in(&directory);
+    window.get_by_label_contains("The profiles could not be read");
+    press(&mut window, "Profile All");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "nonsense\n");
+    assert_eq!(listed(&window).len(), both_networks().len());
+    std::fs::remove_dir_all(directory).unwrap();
 }
