@@ -1,0 +1,229 @@
+//! The few client API calls the adapter needs.
+
+use std::{collections::BTreeMap, fmt, time::Duration};
+
+use reqwest::{RequestBuilder, redirect};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde_json::{Value, json};
+use unichat_core::{BackendError, Secret};
+
+use crate::session::{Homeserver, Session};
+
+/// How long the server may hold a sync open when nothing happens.
+const POLL: Duration = Duration::from_secs(30);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Recent messages per room: enough to find the latest one for the list.
+const SYNC_FILTER: &str = r#"{"room":{"timeline":{"limit":20}}}"#;
+
+#[derive(Debug)]
+pub(crate) enum ApiError {
+    Unreachable(String),
+    /// The access token is no longer valid.
+    SignedOut,
+    Refused {
+        code: String,
+        message: String,
+    },
+    BadResponse(String),
+}
+
+impl fmt::Display for ApiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreachable(reason) => write!(f, "no answer: {reason}"),
+            Self::SignedOut => f.write_str("the session is no longer valid"),
+            Self::Refused { code, message } => write!(f, "{message} ({code})"),
+            Self::BadResponse(reason) => write!(f, "unexpected answer: {reason}"),
+        }
+    }
+}
+
+impl From<reqwest::Error> for ApiError {
+    fn from(error: reqwest::Error) -> Self {
+        let error = error.without_url();
+        if error.is_decode() {
+            Self::BadResponse(error.to_string())
+        } else {
+            Self::Unreachable(error.to_string())
+        }
+    }
+}
+
+impl From<ApiError> for BackendError {
+    fn from(error: ApiError) -> Self {
+        Self::Unavailable(error.to_string())
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LoginResponse {
+    pub(crate) access_token: String,
+    pub(crate) device_id: String,
+    pub(crate) user_id: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SyncResponse {
+    pub(crate) next_batch: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub(crate) rooms: SyncRooms,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct SyncRooms {
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) join: BTreeMap<String, JoinedRoom>,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) leave: BTreeMap<String, Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct JoinedRoom {
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) state: Events,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) timeline: Events,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) summary: Summary,
+}
+
+/// Events stay raw here, so that a malformed one can be skipped on its own.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Events {
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) events: Vec<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Summary {
+    /// Whom to name the room after. Absent when it did not change.
+    #[serde(rename = "m.heroes")]
+    pub(crate) heroes: Option<Vec<String>>,
+}
+
+/// Reads `null` like an absent field, so that it cannot fail a whole sync.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Option::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+pub(crate) struct Client {
+    http: reqwest::Client,
+    homeserver: Homeserver,
+    access_token: Secret,
+}
+
+impl Client {
+    pub(crate) fn new(session: &Session) -> Result<Self, ApiError> {
+        Ok(Self {
+            http: http_client()?,
+            homeserver: session.homeserver.clone(),
+            access_token: session.access_token.clone(),
+        })
+    }
+
+    pub(crate) async fn login(
+        homeserver: &Homeserver,
+        user: &str,
+        password: &Secret,
+    ) -> Result<LoginResponse, ApiError> {
+        let request = http_client()?
+            .post(homeserver.endpoint(&["login"]))
+            // Without a device_id the server creates a new device.
+            .json(&json!({
+                "type": "m.login.password",
+                "identifier": {"type": "m.id.user", "user": user},
+                "password": password.expose(),
+                "initial_device_display_name": "UniChat",
+            }));
+        call(request).await
+    }
+
+    pub(crate) async fn logout(&self) -> Result<(), ApiError> {
+        let url = self.homeserver.endpoint(&["logout"]);
+        let request = self.authorized(self.http.post(url)).json(&json!({}));
+        call::<Value>(request).await.map(drop)
+    }
+
+    pub(crate) async fn sync(&self, since: Option<&str>) -> Result<SyncResponse, ApiError> {
+        let timeout = POLL.as_millis().to_string();
+        let mut query = vec![("timeout", timeout.as_str()), ("filter", SYNC_FILTER)];
+        query.extend(since.map(|since| ("since", since)));
+        let request = self
+            .http
+            .get(self.homeserver.endpoint(&["sync"]))
+            .query(&query)
+            .timeout(POLL + REQUEST_TIMEOUT);
+        call(self.authorized(request)).await
+    }
+
+    pub(crate) async fn send_text(
+        &self,
+        room: &str,
+        transaction: &str,
+        body: &str,
+    ) -> Result<(), ApiError> {
+        let url = self
+            .homeserver
+            .endpoint(&["rooms", room, "send", "m.room.message", transaction]);
+        let request = self
+            .authorized(self.http.put(url))
+            .json(&json!({"msgtype": "m.text", "body": body}));
+        call::<Value>(request).await.map(drop)
+    }
+
+    fn authorized(&self, request: RequestBuilder) -> RequestBuilder {
+        request.bearer_auth(self.access_token.expose())
+    }
+}
+
+fn http_client() -> Result<reqwest::Client, ApiError> {
+    // A proxy or a redirect would carry the token off this computer.
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(redirect::Policy::none())
+        .timeout(REQUEST_TIMEOUT)
+        .build()?;
+    Ok(client)
+}
+
+async fn call<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, ApiError> {
+    #[derive(Deserialize)]
+    struct Refusal {
+        errcode: String,
+        #[serde(default)]
+        error: String,
+    }
+
+    let response = request.send().await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response.json().await?);
+    }
+    match response.json::<Refusal>().await {
+        Ok(refusal) if ["M_UNKNOWN_TOKEN", "M_MISSING_TOKEN"].contains(&&*refusal.errcode) => {
+            Err(ApiError::SignedOut)
+        }
+        Ok(refusal) => Err(ApiError::Refused {
+            code: refusal.errcode,
+            message: refusal.error,
+        }),
+        Err(_) => Err(ApiError::BadResponse(format!("status {status}"))),
+    }
+}
+
+/// Runs one call to completion on this thread.
+pub(crate) fn block_on<T>(call: impl Future<Output = Result<T, ApiError>>) -> Result<T, ApiError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| ApiError::Unreachable(error.to_string()))?
+        .block_on(call)
+}

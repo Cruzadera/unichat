@@ -4,7 +4,11 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 
 ## Status
 
-The architecture is approved. The application opens a window with invented WhatsApp and Telegram conversations in one list, which can be searched by name. It does not connect to any account yet.
+UniChat cannot be used with real accounts yet.
+
+- **Working:** a window that lists invented WhatsApp and Telegram conversations together, with network badges, unread counts, and search by name.
+- **Built, but not connected to the window:** login, synchronization, and text sending over the Matrix client API, tested only against a fake server, and session storage in KWallet or GNOME Keyring.
+- **Missing:** a login screen, message history, and the message composer.
 
 ## Development
 
@@ -20,33 +24,41 @@ CI runs these checks:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+scripts/test-secret-store.sh
 ```
+
+The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a throwaway keyring on a private D-Bus session and never contacts your own.
 
 | Crate | Responsibility |
 | --- | --- |
 | `unichat-core` | Domain model and the `MessagingBackend` port. No I/O or UI types. |
-| `unichat-matrix` | Matrix client adapter for the port. Not implemented yet. |
-| `unichat-store` | Configuration, profiles, and cache. Not implemented yet. |
+| `unichat-matrix` | Matrix client adapter for the port. Accepts only a backend on this computer. |
+| `unichat-store` | The backend session, in the system's secret storage. Later, configuration, profiles, and cache. |
 | `unichat-app` | Desktop interface. |
 
 ## Approach
 
 - Build the desktop interface in Rust and keep UI, messaging logic, and local storage separate.
 - Connect to a separate messaging backend through a Matrix-compatible client adapter. Keep backend-specific extensions outside the core and do not read bridge databases directly.
-- Verify the first conversation-list prototype with synthetic data before connecting a real account.
+- Verify every step with synthetic data before connecting a real account.
 
 [ZapFast](https://github.com/crmne/zapfast) is a UI reference. [TuiMessenger](https://github.com/whyyor/tuimessenger) is the backend being evaluated. UniChat is a separate project.
 
 ## Roadmap
 
-1. Decide the license, backend operating mode, and proof-of-concept scope.
-2. Validate local login and conversation synchronization against a synthetic backend.
-3. Build the unified conversation list and the basic messaging flow.
-4. Evaluate profiles, notifications, media, and KDE integration.
+- [x] Decide the license and the proof-of-concept scope.
+- [x] Build the unified conversation list on synthetic data.
+- [x] Validate login and synchronization against a fake server.
+- [ ] Connect the window to the Matrix adapter, with a login screen.
+- [ ] Connect to a real TuiMessenger backend, once its operating mode is settled.
+- [ ] Show message history and send messages from the window.
+- [ ] Add profiles, notifications, media, and KDE integration.
 
 The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds the audit backlog. A backlog item is not approval to change an existing backend installation.
 
-## Privacy and licensing
+Technical decisions are in [`docs/decisions`](docs/decisions), and the evidence behind them in [`docs/validation`](docs/validation).
+
+## Privacy
 
 Use synthetic examples in public issues and tests. Do not include real chat names, room IDs, conversation content, or credentials.
 

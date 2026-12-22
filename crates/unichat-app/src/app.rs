@@ -88,6 +88,7 @@ impl UniChatApp {
                     ConnectionState::Connecting => "Connecting…",
                     ConnectionState::Connected => "Connected",
                     ConnectionState::Disconnected => "Disconnected",
+                    ConnectionState::SignedOut => "Signed out",
                 };
                 ui.label(
                     RichText::new(status)

@@ -1,1 +1,13 @@
-//! Matrix client adapter. It will implement `unichat_core::MessagingBackend`; nothing is implemented yet.
+//! A [`MessagingBackend`](unichat_core::MessagingBackend) over the Matrix
+//! client API, for a backend running on this computer.
+//!
+//! Rooms must not be end-to-end encrypted, which holds for the rooms that
+//! TuiMessenger bridges.
+
+mod api;
+mod backend;
+mod room;
+mod session;
+
+pub use backend::{MatrixBackend, RetryDelay};
+pub use session::{LoginError, Session, login, logout};

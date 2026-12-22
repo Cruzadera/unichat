@@ -1,0 +1,337 @@
+//! Turns Matrix room events into domain values.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use serde_json::Value;
+use unichat_core::{
+    Attachment, AttachmentId, AttachmentKind, ContactId, Conversation, ConversationId, Message,
+    MessageId, MessagePreview, Network, Timestamp,
+};
+
+use crate::api::JoinedRoom;
+
+/// What is known about a joined room.
+#[derive(Default)]
+pub(crate) struct Room {
+    name: String,
+    alias: String,
+    /// Display names, by user ID.
+    members: BTreeMap<String, String>,
+    heroes: Vec<String>,
+    /// The network each bridge event names, by event type and state key.
+    bridges: BTreeMap<(String, String), Network>,
+    is_space: bool,
+    last_message: Option<MessagePreview>,
+}
+
+/// What one sync response brought for a room.
+pub(crate) struct Received {
+    pub(crate) messages: Vec<Message>,
+    /// The server sent the room from its beginning, so old messages may be
+    /// among the received ones.
+    pub(crate) is_whole_room: bool,
+}
+
+#[derive(Deserialize)]
+struct Event {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    event_id: String,
+    #[serde(default)]
+    sender: String,
+    #[serde(default)]
+    origin_server_ts: i64,
+    state_key: Option<String>,
+    #[serde(default)]
+    content: Value,
+}
+
+impl Room {
+    pub(crate) fn receive(&mut self, id: &str, update: JoinedRoom, owner: &str) -> Received {
+        if let Some(heroes) = update.summary.heroes {
+            self.heroes = heroes;
+        }
+        let mut received = Received {
+            messages: Vec::new(),
+            is_whole_room: false,
+        };
+        for event in update
+            .state
+            .events
+            .into_iter()
+            .chain(update.timeline.events)
+        {
+            let Ok(event) = serde_json::from_value::<Event>(event) else {
+                continue;
+            };
+            if let Some(key) = &event.state_key {
+                received.is_whole_room |= event.kind == "m.room.create";
+                self.set_state(&event.kind, key, &event.content);
+            } else if let Some(message) = message(id, &event, owner) {
+                let is_latest = self
+                    .last_message
+                    .as_ref()
+                    .is_none_or(|last| last.sent_at <= message.sent_at);
+                if is_latest {
+                    self.last_message = Some(message.preview());
+                }
+                received.messages.push(message);
+            }
+        }
+        received
+    }
+
+    fn set_state(&mut self, kind: &str, key: &str, content: &Value) {
+        let text = |field: &str| {
+            content[field]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        };
+        match kind {
+            "m.room.create" => self.is_space = content["type"] == "m.space",
+            "m.room.name" => self.name = text("name"),
+            "m.room.canonical_alias" => self.alias = text("alias"),
+            "m.room.member" => {
+                self.members.insert(key.into(), text("displayname"));
+            }
+            // The second is the older name, which bridges still send.
+            "m.bridge" | "uk.half-shot.bridge" => {
+                let bridge = (kind.to_owned(), key.to_owned());
+                match content["protocol"]["id"].as_str() {
+                    Some(protocol) => self.bridges.insert(bridge, network(protocol)),
+                    // Emptied when the bridge leaves the room.
+                    None => self.bridges.remove(&bridge),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn last_message_at(&self) -> Option<Timestamp> {
+        self.last_message.as_ref().map(|last| last.sent_at)
+    }
+
+    /// `None` for spaces, which group rooms and hold no messages.
+    pub(crate) fn conversation(&self, id: &str) -> Option<Conversation> {
+        (!self.is_space).then(|| Conversation {
+            id: ConversationId::new(id),
+            network: self.network(),
+            name: self.display_name(),
+            last_message: self.last_message.clone(),
+            unread_count: 0,
+            muted: false,
+        })
+    }
+
+    /// The one network that all bridge events agree on.
+    fn network(&self) -> Network {
+        let mut networks = self.bridges.values().copied();
+        match networks.next() {
+            Some(first) if networks.all(|other| other == first) => first,
+            _ => Network::Unknown,
+        }
+    }
+
+    fn display_name(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        if !self.alias.is_empty() {
+            return self.alias.clone();
+        }
+        let heroes: Vec<&str> = self
+            .heroes
+            .iter()
+            .map(|hero| match self.members.get(hero) {
+                Some(name) if !name.is_empty() => name.as_str(),
+                _ => hero.as_str(),
+            })
+            .collect();
+        if heroes.is_empty() {
+            "Unnamed conversation".into()
+        } else {
+            heroes.join(", ")
+        }
+    }
+}
+
+fn network(protocol: &str) -> Network {
+    match protocol {
+        "whatsapp" => Network::WhatsApp,
+        "telegram" => Network::Telegram,
+        _ => Network::Unknown,
+    }
+}
+
+/// `None` for anything but a new, readable message.
+fn message(room: &str, event: &Event, owner: &str) -> Option<Message> {
+    #[derive(Deserialize)]
+    struct Content {
+        msgtype: String,
+        body: String,
+        filename: Option<String>,
+        url: Option<String>,
+        #[serde(default)]
+        info: Value,
+    }
+
+    // An edit repeats a message that already arrived.
+    let is_edit = event.content["m.relates_to"]["rel_type"] == "m.replace";
+    if event.kind != "m.room.message" || is_edit {
+        return None;
+    }
+    let content = Content::deserialize(&event.content).ok()?;
+    let kind = match content.msgtype.as_str() {
+        "m.image" => Some(AttachmentKind::Image),
+        "m.video" => Some(AttachmentKind::Video),
+        "m.audio" => Some(AttachmentKind::Audio),
+        "m.file" => Some(AttachmentKind::File),
+        _ => None,
+    };
+    let (body, attachments) = match (kind, content.url) {
+        (Some(kind), Some(url)) => {
+            // The body is a caption only when it differs from the file name.
+            let file_name = content.filename.unwrap_or_else(|| content.body.clone());
+            let caption = if content.body == file_name {
+                String::new()
+            } else {
+                content.body
+            };
+            let attachment = Attachment {
+                id: AttachmentId::new(url),
+                kind,
+                file_name,
+                size_bytes: content.info["size"].as_u64(),
+            };
+            (caption, vec![attachment])
+        }
+        _ => (content.body, Vec::new()),
+    };
+    Some(Message {
+        id: MessageId::new(&event.event_id),
+        conversation_id: ConversationId::new(room),
+        sender: ContactId::new(&event.sender),
+        outgoing: event.sender == owner,
+        sent_at: Timestamp::from_millis(event.origin_server_ts),
+        body,
+        attachments,
+        reactions: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn room(events: Value) -> Room {
+        update(Room::default(), events)
+    }
+
+    fn update(mut room: Room, events: Value) -> Room {
+        let update = serde_json::from_value(json!({"state": {"events": events}})).unwrap();
+        room.receive("!r:synthetic.test", update, "@owner:synthetic.test");
+        room
+    }
+
+    fn bridge(kind: &str, key: &str, protocol: &str) -> Value {
+        json!({"type": kind, "state_key": key, "content": {"protocol": {"id": protocol}}})
+    }
+
+    #[test]
+    fn the_bridge_protocol_names_the_network() {
+        for (protocol, expected) in [
+            ("whatsapp", Network::WhatsApp),
+            ("telegram", Network::Telegram),
+            ("signal", Network::Unknown),
+        ] {
+            for kind in ["m.bridge", "uk.half-shot.bridge"] {
+                let room = room(json!([bridge(kind, "synthetic", protocol)]));
+                assert_eq!(room.network(), expected, "{kind} {protocol}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_clear_answer_the_network_is_unknown() {
+        assert_eq!(room(json!([])).network(), Network::Unknown);
+        let undecided = room(json!([
+            bridge("m.bridge", "a", "whatsapp"),
+            bridge("m.bridge", "b", "telegram"),
+        ]));
+        assert_eq!(undecided.network(), Network::Unknown);
+        // Names and members are no evidence.
+        let named = room(json!([
+            {"type": "m.room.name", "state_key": "", "content": {"name": "WhatsApp"}},
+            {"type": "m.room.member", "state_key": "@whatsapp_1:synthetic.test", "content": {}},
+        ]));
+        assert_eq!(named.network(), Network::Unknown);
+    }
+
+    #[test]
+    fn a_removed_bridge_no_longer_counts() {
+        let before = room(json!([bridge("m.bridge", "a", "whatsapp")]));
+        let after = update(
+            before,
+            json!([{"type": "m.bridge", "state_key": "a", "content": {}}]),
+        );
+        assert_eq!(after.network(), Network::Unknown);
+    }
+
+    #[test]
+    fn a_nameless_room_is_named_after_its_alias_or_people() {
+        let update = json!({
+            "summary": {"m.heroes": ["@a:synthetic.test", "@b:synthetic.test"]},
+            "state": {"events": [
+                {"type": "m.room.member", "state_key": "@a:synthetic.test", "content": {"displayname": "Noor"}},
+            ]},
+        });
+        let mut room = Room::default();
+        room.receive("!r", serde_json::from_value(update).unwrap(), "@owner");
+        assert_eq!(room.display_name(), "Noor, @b:synthetic.test");
+        room.set_state("m.room.canonical_alias", "", &json!({"alias": "#club"}));
+        assert_eq!(room.display_name(), "#club");
+        assert_eq!(Room::default().display_name(), "Unnamed conversation");
+    }
+
+    #[test]
+    fn spaces_are_not_conversations() {
+        let space = room(json!([
+            {"type": "m.room.create", "state_key": "", "content": {"type": "m.space"}},
+        ]));
+        assert_eq!(space.conversation("!r"), None);
+    }
+
+    #[test]
+    fn edits_deleted_messages_and_other_events_are_not_new_messages() {
+        let events = json!({"timeline": {"events": [
+            {"type": "m.room.message", "event_id": "$1", "sender": "@a", "origin_server_ts": 1,
+             "content": {"msgtype": "m.text", "body": "Original"}},
+            {"type": "m.room.message", "event_id": "$2", "sender": "@a", "origin_server_ts": 2,
+             "content": {"msgtype": "m.text", "body": "* Fixed", "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"}}},
+            {"type": "m.room.message", "event_id": "$3", "sender": "@a", "origin_server_ts": 3, "content": {}},
+            {"type": "m.reaction", "event_id": "$4", "sender": "@a", "origin_server_ts": 4, "content": {}},
+        ]}});
+        let mut room = Room::default();
+        let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
+        assert_eq!(received.messages.len(), 1);
+        assert_eq!(room.last_message.unwrap().text, "Original");
+    }
+
+    #[test]
+    fn a_file_without_a_caption_has_an_empty_body() {
+        let events = json!({"timeline": {"events": [
+            {"type": "m.room.message", "event_id": "$1", "sender": "@a", "origin_server_ts": 1,
+             "content": {"msgtype": "m.file", "body": "notes.pdf", "url": "mxc://synthetic.test/1"}},
+        ]}});
+        let mut room = Room::default();
+        let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
+        assert_eq!(received.messages[0].body, "");
+        assert_eq!(room.last_message.unwrap().text, "notes.pdf");
+    }
+}
