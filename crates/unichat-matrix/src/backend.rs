@@ -391,6 +391,9 @@ impl Sync {
             };
             let missed = update.timeline.limited && !is_first;
             let received = room.receive(&id, update, &self.owner);
+            if is_first {
+                room.unread.assume_read();
+            }
             let Some(conversation) = room.conversation(&id) else {
                 continue;
             };

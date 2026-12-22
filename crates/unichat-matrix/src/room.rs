@@ -9,7 +9,11 @@ use unichat_core::{
     MessageId, MessagePreview, Network, Timestamp,
 };
 
-use crate::{api::JoinedRoom, html};
+use crate::{
+    api::JoinedRoom,
+    html,
+    unread::{Kind, Unread},
+};
 
 /// What is known about a joined room.
 #[derive(Default)]
@@ -23,6 +27,7 @@ pub(crate) struct Room {
     bridges: BTreeMap<(String, String), Network>,
     is_space: bool,
     last_message: Option<MessagePreview>,
+    pub(crate) unread: Unread,
 }
 
 /// What one sync response brought for a room.
@@ -62,7 +67,17 @@ impl Room {
             if let Some(key) = &event.state_key {
                 received.is_whole_room |= event.kind == "m.room.create";
                 self.set_state(&event.kind, key, &event.content);
-            } else if let Some(message) = message(id, &event, owner, &self.members) {
+                continue;
+            }
+            let message = message(id, &event, owner, &self.members);
+            let kind = match &message {
+                Some(message) if message.outgoing => Kind::Own,
+                Some(_) => Kind::Message,
+                None => Kind::Other,
+            };
+            self.unread
+                .event(&event.event_id, event.origin_server_ts, kind);
+            if let Some(message) = message {
                 let is_latest = self
                     .last_message
                     .as_ref()
@@ -72,6 +87,15 @@ impl Room {
                 }
                 received.messages.push(message);
             }
+        }
+        for event in update.ephemeral.events {
+            if event["type"] == "m.receipt" {
+                self.unread.receipt(&event["content"], owner);
+            }
+        }
+        for event in update.account_data.events {
+            let kind = event["type"].as_str().unwrap_or_default();
+            self.unread.account_data(kind, &event["content"]);
         }
         received
     }
@@ -115,7 +139,7 @@ impl Room {
             network: self.network(),
             name: self.display_name(),
             last_message: self.last_message.clone(),
-            unread_count: 0,
+            unread_count: self.unread.count(),
             muted: false,
         })
     }

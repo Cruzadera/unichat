@@ -853,3 +853,147 @@ fn loading_needs_a_running_backend_and_a_known_conversation() {
         Err(BackendError::Unavailable(_))
     ));
 }
+
+// Unread counts
+
+fn incoming(id: &str, at: i64) -> Value {
+    text(id, "@maria:synthetic.test", at, "Incoming")
+}
+
+fn receipt(kind: &str, event: &str, user: &str, at: i64) -> Value {
+    json!({"ephemeral": {"events": [
+        {"type": "m.receipt", "content": {event: {kind: {user: {"ts": at}}}}},
+    ]}})
+}
+
+fn account_data(kind: &str, content: Value) -> Value {
+    json!({"account_data": {"events": [{"type": kind, "content": content}]}})
+}
+
+impl Client {
+    /// The unread count of the next update, skipping the messages.
+    fn next_unread(&self) -> u32 {
+        loop {
+            match self.next() {
+                DomainEvent::ConversationUpdated(conversation) => {
+                    return conversation.unread_count;
+                }
+                DomainEvent::MessageReceived(_) => {}
+                other => panic!("expected an update, got {other:?}"),
+            }
+        }
+    }
+}
+
+/// Queues what the next sync brings for the WhatsApp room.
+fn update(server: &Homeserver, next: &str, content: Value) {
+    server.queue_sync(joined(next, WA, content));
+}
+
+#[test]
+fn new_messages_count_until_the_owner_reads_them() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let messages = json!({"timeline": {"events": [incoming("$a", 300), incoming("$b", 400)]}});
+    update(&server, "s2", messages);
+    assert_eq!(client.next_unread(), 2);
+
+    update(&server, "s3", receipt("m.read", "$a", USER, 500));
+    assert_eq!(client.next_unread(), 1);
+    update(&server, "s4", receipt("m.read.private", "$b", USER, 600));
+    assert_eq!(client.next_unread(), 0);
+}
+
+#[test]
+fn the_fully_read_marker_and_own_messages_read_what_came_before() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let messages = json!({"timeline": {"events": [incoming("$a", 300), incoming("$b", 400)]}});
+    update(&server, "s2", messages);
+    assert_eq!(client.next_unread(), 2);
+
+    let marker = account_data("m.fully_read", json!({"event_id": "$a"}));
+    update(&server, "s3", marker);
+    assert_eq!(client.next_unread(), 1);
+    // Answering from the phone reads the conversation.
+    let answer = text("$c", USER, 500, "On my way");
+    update(&server, "s4", json!({"timeline": {"events": [answer]}}));
+    assert_eq!(client.next_unread(), 0);
+    update(
+        &server,
+        "s5",
+        json!({"timeline": {"events": [incoming("$d", 600)]}}),
+    );
+    assert_eq!(client.next_unread(), 1);
+}
+
+#[test]
+fn the_first_sync_counts_what_is_after_the_receipt_and_nothing_without_one() {
+    let server = Homeserver::start();
+    let mut sync = first_sync();
+    let room = &mut sync["rooms"]["join"][WA];
+    room["timeline"]["events"] = json!([
+        incoming("$a", 100),
+        incoming("$b", 200),
+        incoming("$c", 300)
+    ]);
+    room["ephemeral"] = receipt("m.read", "$a", USER, 150)["ephemeral"].clone();
+    server.queue_sync(sync);
+    let client = Client::start(&server);
+    client.next();
+    client.next();
+    let DomainEvent::ConversationsReplaced(conversations) = client.next() else {
+        panic!("expected the list");
+    };
+    let mut counts: Vec<_> = conversations
+        .iter()
+        .map(|c| (c.name.as_str(), c.unread_count))
+        .collect();
+    counts.sort();
+    assert_eq!(counts, [("María Sample", 2), ("Rust Study Group", 0)]);
+}
+
+#[test]
+fn a_receipt_for_an_unknown_event_counts_from_its_time() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let messages = json!({"timeline": {"events": [incoming("$a", 300), incoming("$b", 400)]}});
+    update(&server, "s2", messages);
+    assert_eq!(client.next_unread(), 2);
+    // Its event was never seen, such as a reaction from long ago.
+    update(&server, "s3", receipt("m.read", "$gone", USER, 350));
+    assert_eq!(client.next_unread(), 1);
+}
+
+#[test]
+fn other_peoples_receipts_and_repeated_events_change_nothing() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    update(
+        &server,
+        "s2",
+        json!({"timeline": {"events": [incoming("$a", 300)]}}),
+    );
+    assert_eq!(client.next_unread(), 1);
+    let mut theirs = receipt("m.read", "$a", "@maria:synthetic.test", 500);
+    theirs["timeline"] = json!({"events": [incoming("$a", 300)]});
+    update(&server, "s3", theirs);
+    update(
+        &server,
+        "s4",
+        json!({"timeline": {"events": [incoming("$b", 400)]}}),
+    );
+    // The next update is the one for the new message.
+    assert_eq!(client.next_unread(), 2);
+}
+
+#[test]
+fn marking_as_unread_shows_one_until_it_is_taken_back() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let mark = |unread: bool| account_data("m.marked_unread", json!({"unread": unread}));
+    update(&server, "s2", mark(true));
+    assert_eq!(client.next_unread(), 1);
+    update(&server, "s3", mark(false));
+    assert_eq!(client.next_unread(), 0);
+}

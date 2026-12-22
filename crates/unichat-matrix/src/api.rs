@@ -92,6 +92,11 @@ pub(crate) struct JoinedRoom {
     pub(crate) timeline: Events,
     #[serde(deserialize_with = "or_default")]
     pub(crate) summary: Summary,
+    /// Read receipts and the like.
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) ephemeral: Events,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) account_data: Events,
 }
 
 /// A page of history, newest first.

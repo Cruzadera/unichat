@@ -7,7 +7,7 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 UniChat cannot be used with real accounts yet.
 
 - **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name, each conversation's messages, with older ones loaded on scrolling up, and writing and sending text with an emoji picker.
-- **Missing:** replies, edits, reactions, media previews, and unread counts from the backend.
+- **Missing:** replies, edits, reactions, media previews, and marking conversations as read from UniChat.
 - **Not tried yet:** a real TuiMessenger backend.
 
 ## Development
