@@ -188,8 +188,19 @@ pub(crate) fn show(
     } else {
         theme::INCOMING
     };
-    ui.painter()
-        .rect_filled(bubble, CornerRadius::same(10), fill);
+    // A sticker on its own floats on the background, as in ZapFast.
+    let bare = quote.is_none()
+        && message.body.is_empty()
+        && message
+            .attachments
+            .iter()
+            .all(|a| a.kind == AttachmentKind::Sticker)
+        && !message.attachments.is_empty()
+        && !message.deleted;
+    if !bare {
+        ui.painter()
+            .rect_filled(bubble, CornerRadius::same(10), fill);
+    }
     if let (Some(quote), Some(area)) = (quote, quote_at) {
         quote.paint(ui, area);
     }
@@ -242,12 +253,12 @@ fn photos(message: &Message) -> impl Iterator<Item = &Attachment> {
 /// Whether an attachment is shown as a picture.
 fn drawn(attachment: &Attachment) -> bool {
     match attachment.kind {
-        AttachmentKind::Image => true,
+        AttachmentKind::Image | AttachmentKind::Sticker => true,
         // Only what is really a video hides its name behind a picture.
         AttachmentKind::Video => {
             attachment.preview.is_some() && files::is_video(&attachment.file_name)
         }
-        AttachmentKind::Audio | AttachmentKind::File => false,
+        AttachmentKind::Audio | AttachmentKind::File | AttachmentKind::Voice(_) => false,
     }
 }
 
@@ -263,14 +274,19 @@ const fn kind_name(kind: AttachmentKind) -> &'static str {
         AttachmentKind::Video => "Video",
         AttachmentKind::Audio => "Audio",
         AttachmentKind::File => "File",
+        AttachmentKind::Sticker => "Sticker",
+        AttachmentKind::Voice(_) => "Voice message",
     }
 }
 
 /// The kind of an attachment and, when known, its size.
 fn detail(attachment: &Attachment) -> String {
-    let kind = kind_name(attachment.kind);
+    let mut kind = kind_name(attachment.kind).to_owned();
+    if let AttachmentKind::Voice(seconds) = attachment.kind {
+        kind = format!("{kind} · {}:{:02}", seconds / 60, seconds % 60);
+    }
     match attachment.size_bytes {
-        None => kind.into(),
+        None => kind,
         Some(bytes) if bytes < 1024 => format!("{kind} · {bytes} B"),
         Some(bytes) if bytes < 1024 * 1024 => format!("{kind} · {} KB", bytes / 1024),
         Some(bytes) => format!("{kind} · {:.1} MB", bytes as f64 / (1024.0 * 1024.0)),

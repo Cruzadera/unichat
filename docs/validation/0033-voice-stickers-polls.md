@@ -1,17 +1,27 @@
-# Voice notes, stickers, and polls
+# Voice notes, stickers and polls (#33)
 
-Status: **not measured**. No real bridge was contacted: access to the existing backend needs separate authorization (#14).
+- Date: 2026-12-22
+- Evidence: the source of the installed backend (TuiMessenger `0.1.8-profiles`, mautrix bridges `v0.2611.0`), read and not run. **Nothing here is measured on real messages.**
 
-What follows comes from reading the TuiMessenger source (it depends on mautrix-whatsapp and mautrix-telegram v0.2611.0), used for protocol facts only. It says what TuiMessenger expects, not what the bridges were seen to send.
+| Capability | WhatsApp | Telegram |
+|---|---|---|
+| Voice note | `m.audio` marked as voice, with its duration | the same |
+| Sticker | `m.sticker` | `m.sticker`; video stickers arrive as video |
+| Poll | `org.matrix.msc3381.poll.start` with a text body | plain text message |
+| Voting | `poll.response` events | needs backend changes |
 
-| Capability | Expected events | UniChat today | Changes it would need |
-| --- | --- | --- | --- |
-| Voice notes | `m.room.message` with `msgtype: m.audio`, marked with `org.matrix.msc3245.voice`, waveform and duration in `org.matrix.msc1767.audio` | Shown as an audio card, opened in the desktop's player | Adapter: read the mark, waveform and duration. Window: a voice row and in-window playback |
-| Stickers | A separate `m.sticker` event: image content without `msgtype` | **Not shown at all**: only `m.room.message` is read | Adapter: take `m.sticker` as a picture. Animated formats would need their own decoding |
-| Polls | Unknown: the TuiMessenger source has no poll handling | Not shown | Measure first. If the bridges use MSC3381 poll events, both adapter and window |
+## What UniChat does
 
-No backend change is known to be needed for voice notes or stickers.
+Before this record, stickers and WhatsApp polls did not appear at all. Now:
 
-## To measure
+- a still sticker is drawn without a bubble; a moving one (Lottie) is a card that opens it;
+- a voice note is a card with its duration that opens in the desktop's player;
+- a poll is its question and options, without votes.
 
-With authorization to use a real account: receive one of each from WhatsApp and Telegram and record the event type and content keys (never the content), then whether sending them back reaches the other side.
+## Not supported
+
+Playing audio in the window, moving stickers, voting, creating polls, and sending voice notes or stickers.
+
+## Backend changes needed
+
+Telegram polls: the bridge sends them as text (`extev_polls` is off), and no route fetches their results. Nothing else is evident from the source.

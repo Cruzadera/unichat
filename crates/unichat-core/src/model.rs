@@ -160,7 +160,11 @@ impl Message {
         let text = if self.body.trim().is_empty() {
             self.attachments
                 .first()
-                .map(|attachment| attachment.file_name.clone())
+                .map(|attachment| match attachment.kind {
+                    AttachmentKind::Sticker => "Sticker".into(),
+                    AttachmentKind::Voice(_) => "Voice message".into(),
+                    _ => attachment.file_name.clone(),
+                })
                 .unwrap_or_default()
         } else {
             self.body.clone()
@@ -195,6 +199,10 @@ pub enum AttachmentKind {
     Video,
     Audio,
     File,
+    /// A picture sent on its own, without a bubble.
+    Sticker,
+    /// A recording made to be listened to, with its length in seconds.
+    Voice(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

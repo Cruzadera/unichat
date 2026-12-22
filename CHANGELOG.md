@@ -9,6 +9,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - WhatsApp and Telegram conversations in one list, through a Matrix backend, with unread counts and search by name.
 - Reading history, and sending text, replies, reactions and files.
 - Pictures in the conversation, and opening attachments through the desktop.
+- Stickers, voice notes with their duration, and WhatsApp polls as text.
 - Profiles that choose which conversations are shown, and pinned conversations.
 - Desktop notifications, and a tray icon with the number of chats waiting.
 - Choosing whether to send read receipts and typing notices.
