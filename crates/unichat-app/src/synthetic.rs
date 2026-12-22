@@ -8,7 +8,7 @@ use std::sync::{
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, ConnectionState, ContactId,
     Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId, MessagePreview,
-    MessagingBackend, Network, PageToken, Span, SpanStyle, Timestamp,
+    MessagingBackend, Network, PageToken, Reaction, Reply, Span, SpanStyle, Timestamp,
 };
 
 const OWNER: &str = "synthetic-owner";
@@ -235,6 +235,9 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                 ),
                 8 => message.body = "This invented message goes on. ".repeat(30),
                 11 => attach(&mut message, AttachmentKind::File, "notes.pdf", ""),
+                1 => message.reply = Some(reply_to(conversation, 2)),
+                2 => message.edited = true,
+                4 => message.reactions = reactions(&conversation.name),
                 _ => {}
             }
             message
@@ -291,6 +294,30 @@ fn attach(message: &mut Message, kind: AttachmentKind, file_name: &str, caption:
 
 fn now() -> Timestamp {
     Timestamp::from_millis(jiff::Timestamp::now().as_millisecond())
+}
+
+/// An answer to the message `age` places back from the newest.
+fn reply_to(conversation: &Conversation, age: usize) -> Reply {
+    Reply {
+        to: MessageId::new(format!("{}-{age}", conversation.id)),
+        quote: None,
+    }
+}
+
+/// Invented reactions, one of them the owner's.
+fn reactions(name: &str) -> Vec<Reaction> {
+    [
+        (OWNER, "👍", true),
+        (name, "👍", false),
+        (name, "🎉", false),
+    ]
+    .map(|(sender, emoji, outgoing)| Reaction {
+        sender: ContactId::new(sender),
+        sender_name: sender.into(),
+        outgoing,
+        emoji: emoji.into(),
+    })
+    .into()
 }
 
 impl MessagingBackend for SyntheticBackend {

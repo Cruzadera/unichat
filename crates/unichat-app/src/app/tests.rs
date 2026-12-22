@@ -9,8 +9,9 @@ use egui_kittest::{
     kittest::{NodeT, Queryable},
 };
 use unichat_core::{
-    Attachment, AttachmentId, AttachmentKind, ContactId, Conversation, EventSink, Message,
-    MessageId, MessagePreview, MessagingBackend, Network, PageToken, Span, Timestamp,
+    Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
+    EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, PageToken, Reply,
+    Span, Timestamp,
 };
 
 use super::*;
@@ -1166,4 +1167,94 @@ fn a_removed_conversation_forgets_who_was_typing() {
     let back = conversation(2, Network::Telegram, "Rust Study Group", 0);
     backend.emit(&mut window, DomainEvent::ConversationUpdated(back));
     window.get_by_label("Rust Study Group, Telegram");
+}
+
+// Replies, edits, and reactions
+
+fn changed(target: i64, id: &str, kind: ChangeKind) -> DomainEvent {
+    DomainEvent::MessageChanged {
+        conversation_id: ConversationId::new("1"),
+        change: Change {
+            id: MessageId::new(id),
+            target: MessageId::new(format!("1-{target}")),
+            sender: ContactId::new("sam"),
+            sent_at: Timestamp::from_millis(1_000_000),
+            kind,
+        },
+    }
+}
+
+fn reacted(target: i64, id: &str, emoji: &str, name: &str) -> DomainEvent {
+    let mut event = changed(
+        target,
+        id,
+        ChangeKind::Reaction {
+            emoji: emoji.into(),
+            sender_name: name.into(),
+            outgoing: name == "Me",
+        },
+    );
+    if let DomainEvent::MessageChanged { change, .. } = &mut event {
+        change.sender = ContactId::new(name);
+    }
+    event
+}
+
+fn answering(n: i64, to: i64) -> Message {
+    let mut answer = message("1", n);
+    answer.reply = Some(Reply {
+        to: MessageId::new(format!("1-{to}")),
+        quote: None,
+    });
+    answer
+}
+
+#[test]
+fn a_reply_quotes_its_original_and_leads_to_it() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..40);
+    history.push(answering(40, 1));
+    backend.answer(&mut window, "1", None, history, None);
+    let out_of_sight = top_of(&window, "Message 1.,");
+    assert!(out_of_sight < 0.0, "{out_of_sight}");
+
+    window.get_by_label("Reply to Sam: Message 1.").click();
+    window.run();
+    let now = top_of(&window, "Message 1.,");
+    assert!(now > 0.0 && now < 720.0, "{now}");
+}
+
+#[test]
+fn a_reply_to_a_message_not_loaded_says_so() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, vec![answering(40, 1)], None);
+    window.get_by_label("Reply: Original message not loaded");
+}
+
+#[test]
+fn edits_reactions_and_removals_show_on_their_message() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, messages("1", 1..3), None);
+    let edit = ChangeKind::Edit {
+        body: "Corrected.".into(),
+        spans: Vec::new(),
+    };
+    backend.emit(&mut window, changed(1, "e", edit));
+    window.get_by_label_contains("Corrected., edited");
+
+    for (id, emoji, name) in [("a", "👍", "Me"), ("b", "👍", "Ada"), ("c", "🎉", "Ada")] {
+        backend.emit(&mut window, reacted(1, id, emoji, name));
+    }
+    window.get_by_label("Reactions: 👍: You, Ada · 🎉: Ada");
+
+    let mut removal = changed(1, "r", ChangeKind::Removal);
+    if let DomainEvent::MessageChanged { change, .. } = &mut removal {
+        change.target = MessageId::new("1-2");
+    }
+    backend.emit(&mut window, removal);
+    window.get_by_label_contains("Sam: This message was deleted");
+    assert!(window.query_by_label_contains("Message 2.").is_none());
 }

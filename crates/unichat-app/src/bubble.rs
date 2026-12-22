@@ -4,10 +4,14 @@ use std::sync::Arc;
 
 use eframe::egui::{
     Color32, CornerRadius, CursorIcon, FontId, Galley, OpenUrl, Pos2, Rect, Response, Role, Sense,
-    Stroke, TextFormat, Ui, Vec2, WidgetInfo, pos2, text::LayoutJob,
-    text_selection::LabelSelectionState, vec2,
+    Stroke, StrokeKind, TextFormat, Ui, Vec2, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    text_selection::LabelSelectionState,
+    vec2,
 };
-use unichat_core::{AttachmentKind, Message, Span};
+use unichat_core::{
+    AttachmentKind, DELETED_TEXT, Message, MessageId, Reaction, Reply, Span, SpanStyle,
+};
 
 use crate::theme;
 
@@ -19,18 +23,28 @@ const LINE_HEIGHT: f32 = 17.0;
 /// Of the width of the timeline.
 const MAX_WIDTH: f32 = 0.7;
 
-/// Draws the message at the side of whoever sent it and returns where.
-pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> Rect {
-    let (job, links) = layout(&content(message), ui.available_width() * MAX_WIDTH);
+/// Draws the message at the side of whoever sent it and returns where, and
+/// the message to go to when its quote was clicked.
+pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<MessageId>) {
+    let widest = ui.available_width() * MAX_WIDTH;
+    let (job, links) = layout(&content(message), widest);
     let galley = ui.painter().layout_job(job);
-    let time_galley = ui.painter().layout_no_wrap(
-        time.to_owned(),
-        theme::regular(TIME_SIZE),
-        theme::MUTED_TEXT,
-    );
+    let quote = message
+        .reply
+        .as_ref()
+        .map(|reply| Quoted::new(ui, reply, widest));
+    let quote_size = quote.as_ref().map_or(Vec2::ZERO, Quoted::size);
+    let footer = if message.edited {
+        format!("edited  {time}")
+    } else {
+        time.to_owned()
+    };
+    let time_galley =
+        ui.painter()
+            .layout_no_wrap(footer, theme::regular(TIME_SIZE), theme::MUTED_TEXT);
     let size = vec2(
-        galley.size().x.max(time_galley.size().x),
-        galley.size().y + time_galley.size().y,
+        galley.size().x.max(time_galley.size().x).max(quote_size.x),
+        galley.size().y + time_galley.size().y + quote_size.y,
     ) + 2.0 * PADDING;
     let row = vec2(ui.available_width(), size.y);
     let (row, _) = ui.allocate_exact_size(row, Sense::hover());
@@ -41,7 +55,8 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> Rect {
     };
     let bubble = Rect::from_min_size(pos2(left, row.top()), size);
 
-    let text_at = bubble.min + PADDING;
+    let text_at = bubble.min + PADDING + vec2(0.0, quote_size.y);
+    let mut go_to = None;
     let response = ui.interact(
         Rect::from_min_size(text_at, galley.size()),
         ui.scope_id().with(("message", message.id.as_str())),
@@ -52,12 +67,23 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> Rect {
     } else {
         &message.sender_name
     };
+    let edited = if message.edited { ", edited" } else { "" };
     response.widget_info(|| {
-        let name = format!("{who}: {}, {time}", galley.text());
+        let name = format!("{who}: {}{edited}, {time}", galley.text());
         WidgetInfo::labeled(Role::Label, true, name)
     });
+    let quote_at = quote.as_ref().map(|quote| {
+        let width = size.x - 2.0 * PADDING.x;
+        let area = Rect::from_min_size(bubble.min + PADDING, vec2(width, quote.height()));
+        if quote.sense(ui, message, area) {
+            go_to = message.reply.as_ref().map(|reply| reply.to.clone());
+        }
+        area
+    });
+    let pill = reactions(ui, message, bubble);
+    let drawn = pill.map_or(bubble, |pill| bubble.union(pill));
     if !ui.is_rect_visible(bubble) {
-        return bubble;
+        return (drawn, go_to);
     }
     let fill = if message.outgoing {
         theme::OUTGOING
@@ -66,6 +92,12 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> Rect {
     };
     ui.painter()
         .rect_filled(bubble, CornerRadius::same(10), fill);
+    if let (Some(quote), Some(area)) = (quote, quote_at) {
+        quote.paint(ui, area);
+    }
+    if let Some(pill) = pill {
+        paint_reactions(ui, message, pill);
+    }
     ui.painter().galley(
         bubble.max - PADDING - time_galley.size(),
         time_galley,
@@ -80,7 +112,168 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> Rect {
         Stroke::NONE,
     );
     follow_link(ui, response, &galley, &links, text_at.to_vec2());
-    bubble
+    (drawn, go_to)
+}
+
+const QUOTE_SIZE: f32 = 12.5;
+/// The bar on the left of a quote and the room around its two lines.
+const QUOTE_INSET: f32 = 10.0;
+const QUOTE_GAP: f32 = 4.0;
+
+/// The block above a reply that shows what it answers.
+struct Quoted {
+    who: Option<Arc<Galley>>,
+    text: Arc<Galley>,
+}
+
+impl Quoted {
+    fn new(ui: &Ui, reply: &Reply, widest: f32) -> Self {
+        let width = (widest - 2.0 * PADDING.x - 2.0 * QUOTE_INSET).max(0.0);
+        let line = |text: &str, font: FontId, color: Color32| {
+            let mut job = LayoutJob::simple_singleline(text.replace('\n', " "), font, color);
+            job.wrap = TextWrapping::truncate_at_width(width);
+            ui.painter().layout_job(job)
+        };
+        let quote = reply.quote.as_ref();
+        let who = quote.map(|quote| {
+            let who = if quote.outgoing {
+                "You"
+            } else {
+                &quote.sender_name
+            };
+            line(who, theme::semibold(QUOTE_SIZE), theme::ACCENT)
+        });
+        let text = quote.map_or("Original message not loaded", |quote| &quote.text);
+        let text = line(text, theme::regular(QUOTE_SIZE), theme::MUTED_TEXT);
+        Self { who, text }
+    }
+
+    fn height(&self) -> f32 {
+        self.who.as_ref().map_or(0.0, |who| who.size().y) + self.text.size().y + 8.0
+    }
+
+    /// The room it takes in a bubble.
+    fn size(&self) -> Vec2 {
+        let who = self.who.as_ref().map_or(0.0, |who| who.size().x);
+        let width = who.max(self.text.size().x) + 2.0 * QUOTE_INSET;
+        vec2(width, self.height() + QUOTE_GAP)
+    }
+
+    /// Whether it was clicked.
+    fn sense(&self, ui: &Ui, message: &Message, area: Rect) -> bool {
+        let id = ui.scope_id().with(("quote", message.id.as_str()));
+        let response = ui.interact(area, id, Sense::click());
+        response.widget_info(|| {
+            let who = self.who.as_ref();
+            let name = who.map_or_else(
+                || format!("Reply: {}", self.text.text()),
+                |who| format!("Reply to {}: {}", who.text(), self.text.text()),
+            );
+            WidgetInfo::labeled(Role::Button, true, name)
+        });
+        response.on_hover_cursor(CursorIcon::PointingHand).clicked()
+    }
+
+    fn paint(self, ui: &Ui, area: Rect) {
+        let painter = ui.painter();
+        painter.rect_filled(area, CornerRadius::same(6), theme::FIELD);
+        let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+        painter.rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+        let mut at = area.min + vec2(QUOTE_INSET, 4.0);
+        if let Some(who) = self.who {
+            let height = who.size().y;
+            painter.galley(at, who, theme::ACCENT);
+            at.y += height;
+        }
+        painter.galley(at, self.text, theme::MUTED_TEXT);
+    }
+}
+
+/// The emoji of `reactions`, most used first, each with who used it.
+fn grouped(reactions: &[Reaction]) -> Vec<(&str, Vec<&str>)> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for reaction in reactions {
+        let who = if reaction.outgoing {
+            "You"
+        } else {
+            &reaction.sender_name
+        };
+        match groups
+            .iter_mut()
+            .find(|(emoji, _)| *emoji == reaction.emoji)
+        {
+            Some((_, names)) => names.push(who),
+            None => groups.push((&reaction.emoji, vec![who])),
+        }
+    }
+    groups.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
+    groups
+}
+
+/// Up to three emoji and how many reactions there are.
+fn pill_text(reactions: &[Reaction]) -> String {
+    let emoji: String = grouped(reactions)
+        .iter()
+        .take(3)
+        .map(|(emoji, _)| *emoji)
+        .collect();
+    format!("{emoji} {}", reactions.len())
+}
+
+/// How far the pill of reactions overlaps its bubble.
+const OVERLAP: f32 = 7.0;
+
+/// Makes room below `bubble` for the pill, and says who reacted on hovering it.
+fn reactions(ui: &mut Ui, message: &Message, bubble: Rect) -> Option<Rect> {
+    if message.reactions.is_empty() {
+        return None;
+    }
+    let text = ui.painter().layout_no_wrap(
+        pill_text(&message.reactions),
+        theme::regular(12.0),
+        theme::TEXT,
+    );
+    let size = text.size() + vec2(14.0, 6.0);
+    let left = if message.outgoing {
+        bubble.right() - size.x - 8.0
+    } else {
+        bubble.left() + 8.0
+    };
+    let pill = Rect::from_min_size(pos2(left, bubble.bottom() - OVERLAP), size);
+    // The row of the bubble is already taken; take what hangs below it.
+    ui.allocate_space(vec2(0.0, size.y - OVERLAP));
+    let id = ui.scope_id().with(("reactions", message.id.as_str()));
+    let response = ui.interact(pill, id, Sense::hover());
+    let groups = grouped(&message.reactions);
+    let lines: Vec<String> = groups
+        .iter()
+        .map(|(emoji, names)| format!("{emoji}: {}", names.join(", ")))
+        .collect();
+    response.widget_info(|| {
+        let name = format!("Reactions: {}", lines.join(" · "));
+        WidgetInfo::labeled(Role::Label, true, name)
+    });
+    response.on_hover_text(lines.join("\n"));
+    Some(pill)
+}
+
+fn paint_reactions(ui: &Ui, message: &Message, pill: Rect) {
+    let own = message.reactions.iter().any(|reaction| reaction.outgoing);
+    let border = if own { theme::ACCENT } else { theme::CONTENT };
+    ui.painter().rect(
+        pill,
+        CornerRadius::same(10),
+        theme::SELECTED,
+        Stroke::new(1.5, border),
+        StrokeKind::Inside,
+    );
+    let text = ui.painter().layout_no_wrap(
+        pill_text(&message.reactions),
+        theme::regular(12.0),
+        theme::TEXT,
+    );
+    let at = pill.center() - text.size() / 2.0;
+    ui.painter().galley(at, text, theme::TEXT);
 }
 
 /// Shows the address of the link under the pointer and opens it on a click.
@@ -118,6 +311,16 @@ fn link_at<'a>(galley: &Galley, links: &'a [Arc<str>], position: Pos2) -> Option
 
 /// The attachments as lines of their own, then the text.
 fn content(message: &Message) -> Vec<Span> {
+    if message.deleted {
+        return vec![Span {
+            text: DELETED_TEXT.into(),
+            style: SpanStyle {
+                italic: true,
+                ..SpanStyle::default()
+            },
+            link: None,
+        }];
+    }
     let plain = |text: String| Span {
         text,
         ..Span::default()
