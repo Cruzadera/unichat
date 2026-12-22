@@ -58,9 +58,12 @@ pub(crate) fn conversations(
                 let writing = writing.as_deref();
                 // Asked for only here, where the row is on screen.
                 let avatar = conversation.avatar.as_ref();
-                let face = avatar.and_then(|id| match images.see(id) {
-                    Picture::Ready(texture) => Some(texture.clone()),
-                    Picture::Loading | Picture::Failed => None,
+                let face = avatar.and_then(|id| {
+                    images.portrait(id, &conversation.id);
+                    match images.see(id) {
+                        Picture::Ready(texture) => Some(texture.clone()),
+                        Picture::Loading | Picture::Failed => None,
+                    }
                 });
                 let face = face.as_ref();
                 let response = row(ui, conversation, face, is_selected, pinned, now, writing);
