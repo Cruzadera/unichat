@@ -1153,3 +1153,14 @@ fn nothing_is_told_with_typing_turned_off() {
     write(&mut window, "Hello");
     assert!(backend.typed().is_empty());
 }
+
+#[test]
+fn a_removed_conversation_forgets_who_was_typing() {
+    let (mut window, backend) = scripted();
+    backend.emit(&mut window, typing("2", &["Ada"]));
+    let id = ConversationId::new("2");
+    backend.emit(&mut window, DomainEvent::ConversationRemoved(id));
+    let back = conversation(2, Network::Telegram, "Rust Study Group", 0);
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(back));
+    window.get_by_label("Rust Study Group, Telegram");
+}

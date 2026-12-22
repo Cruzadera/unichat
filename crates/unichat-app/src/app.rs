@@ -140,9 +140,12 @@ impl UniChatApp {
                     self.composer
                         .failed(conversation_id.clone(), body.clone(), error.clone());
                 }
-                DomainEvent::ConversationRemoved(id) if self.selected.as_ref() == Some(id) => {
-                    self.selected = None;
-                    self.open = None;
+                DomainEvent::ConversationRemoved(id) => {
+                    self.typing.remove(id);
+                    if self.selected.as_ref() == Some(id) {
+                        self.selected = None;
+                        self.open = None;
+                    }
                 }
                 DomainEvent::HistoryLoaded {
                     conversation_id,
