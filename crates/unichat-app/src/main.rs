@@ -21,6 +21,7 @@ mod synthetic;
 mod theme;
 mod time;
 mod timeline_view;
+mod tray;
 mod typing;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
@@ -116,6 +117,7 @@ fn run(
             Ok(Box::new(
                 shell
                     .notifying(Arc::new(notify::Desktop::default()))
+                    .with_tray(tray::Desktop::spawn(&cc.egui_ctx))
                     .caching_in(cache),
             ))
         }),

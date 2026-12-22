@@ -9,7 +9,7 @@ use std::{
     thread,
 };
 
-use eframe::egui::{CentralPanel, Context, Frame, Margin, RichText, Ui};
+use eframe::egui::{CentralPanel, Context, Frame, Margin, RichText, Ui, ViewportCommand};
 
 use unichat_store::{Downloads, Thumbnails};
 
@@ -20,6 +20,7 @@ use crate::{
     notify::{Notifier, Silent},
     settings::Settings,
     theme,
+    tray::{Asked, Tray},
 };
 
 pub(crate) struct Shell {
@@ -29,6 +30,9 @@ pub(crate) struct Shell {
     settings: Option<PathBuf>,
     screen: Screen,
     notifier: Arc<dyn Notifier>,
+    pub(crate) tray: Option<Box<dyn Tray>>,
+    /// What the tray was last told.
+    badge: usize,
     /// UniChat's cache: thumbnails and the files opened.
     cache: Option<PathBuf>,
     form: LoginForm,
@@ -63,6 +67,8 @@ impl Shell {
             settings,
             screen: Screen::Waiting("Opening your session…"),
             notifier: Arc::new(Silent),
+            tray: None,
+            badge: 0,
             cache: None,
             form: LoginForm::default(),
             outcomes,
@@ -79,6 +85,12 @@ impl Shell {
     /// Announces new messages through `notifier`.
     pub(crate) fn notifying(mut self, notifier: Arc<dyn Notifier>) -> Self {
         self.notifier = notifier;
+        self
+    }
+
+    /// Puts the unread count on `tray`.
+    pub(crate) fn with_tray(mut self, tray: Option<impl Tray + 'static>) -> Self {
+        self.tray = tray.map(|tray| Box::new(tray) as Box<dyn Tray>);
         self
     }
 
@@ -148,6 +160,26 @@ impl Shell {
         Screen::LogIn
     }
 
+    /// Keeps the tray's count and does what was asked there.
+    fn tend_tray(&mut self) {
+        let unread = match &self.screen {
+            Screen::Conversations(app) => app.unread_chats(),
+            _ => 0,
+        };
+        let Some(tray) = &mut self.tray else {
+            return;
+        };
+        if std::mem::replace(&mut self.badge, unread) != unread {
+            tray.show_unread(unread);
+        }
+        for asked in tray.asked() {
+            match asked {
+                Asked::Show => crate::instance::show(&self.ctx),
+                Asked::Quit => self.ctx.send_viewport_cmd(ViewportCommand::Close),
+            }
+        }
+    }
+
     fn show(&mut self, ui: &mut Ui) {
         let content = CentralPanel::default().frame(
             Frame::new()
@@ -186,6 +218,7 @@ impl Shell {
 impl eframe::App for Shell {
     fn logic(&mut self, _ctx: &Context, _frame: &mut eframe::Frame) {
         self.receive();
+        self.tend_tray();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
