@@ -1117,3 +1117,68 @@ fn a_conversation_that_is_only_marked_unread_says_so() {
         (1, false)
     );
 }
+
+// Typing
+
+fn typing(users: &[&str]) -> Value {
+    json!({"ephemeral": {"events": [
+        {"type": "m.typing", "content": {"user_ids": users}},
+    ]}})
+}
+
+impl Client {
+    fn next_typing(&self) -> (ConversationId, Vec<String>) {
+        match self.next() {
+            DomainEvent::TypingChanged {
+                conversation_id,
+                names,
+            } => (conversation_id, names),
+            other => panic!("expected who is typing, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn others_typing_is_reported_by_name_without_the_owner() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let name = member("@ada:synthetic.test", "Ada");
+    update(&server, "s2", json!({"state": {"events": [name]}}));
+    update(&server, "s3", typing(&["@ada:synthetic.test", USER]));
+    assert_eq!(client.next_typing(), (room(WA), vec!["Ada".to_owned()]));
+    update(&server, "s4", typing(&[]));
+    assert_eq!(client.next_typing(), (room(WA), Vec::new()));
+}
+
+#[test]
+fn who_was_already_typing_follows_the_first_snapshot() {
+    let server = Homeserver::start();
+    let mut first = first_sync();
+    first["rooms"]["join"][WA]["ephemeral"] = typing(&["@ada:synthetic.test"])["ephemeral"].clone();
+    server.queue_sync(first);
+    let client = Client::start(&server);
+    client.next();
+    client.next();
+    assert!(matches!(
+        client.next(),
+        DomainEvent::ConversationsReplaced(_)
+    ));
+    assert_eq!(client.next_typing().0, room(WA));
+}
+
+#[test]
+fn the_owners_typing_is_told_and_taken_back() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    client.backend.set_typing(&room(WA), true).unwrap();
+    client.backend.set_typing(&room(WA), false).unwrap();
+    assert_eq!(
+        marks(&server, 2),
+        [
+            mark("typing", json!({"typing": true, "timeout": 30000})),
+            mark("typing", json!({"typing": false})),
+        ]
+    );
+    let unknown = room("!nope:synthetic.test");
+    assert!(client.backend.set_typing(&unknown, true).is_err());
+}

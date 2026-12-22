@@ -330,6 +330,10 @@ impl MessagingBackend for SyntheticBackend {
         Ok(())
     }
 
+    fn set_typing(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     fn load_messages(
         &self,
         id: &ConversationId,

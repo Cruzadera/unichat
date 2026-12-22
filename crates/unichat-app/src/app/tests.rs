@@ -50,6 +50,10 @@ impl MessagingBackend for Recording {
         self.inner.mark_unread(id)
     }
 
+    fn set_typing(&self, id: &ConversationId, typing: bool) -> Result<(), BackendError> {
+        self.inner.set_typing(id, typing)
+    }
+
     fn stop(&self) {
         self.calls.lock().unwrap().push("stop");
         self.inner.stop();
@@ -234,6 +238,7 @@ struct Scripted {
     refuses: Arc<Mutex<bool>>,
     /// The conversations marked, and how.
     marked: Arc<Mutex<Vec<(String, String)>>>,
+    typed: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 /// A conversation and the `before` token of a page asked for.
@@ -270,6 +275,13 @@ impl MessagingBackend for Scripted {
     fn mark_unread(&self, id: &ConversationId) -> Result<(), BackendError> {
         let mark = (id.to_string(), "unread".into());
         self.marked.lock().unwrap().push(mark);
+        Ok(())
+    }
+
+    fn set_typing(&self, id: &ConversationId, typing: bool) -> Result<(), BackendError> {
+        let notice = if typing { "writing" } else { "stopped" };
+        let notice = (id.to_string(), notice.into());
+        self.typed.lock().unwrap().push(notice);
         Ok(())
     }
 
@@ -1020,4 +1032,135 @@ fn a_mark_made_on_the_phone_is_not_undone_by_the_open_conversation() {
     window.get_by_label("María Sample, WhatsApp, 1 unread");
     open(&mut window, MARIA);
     assert_eq!(backend.marked()[1..], [text("1", "read")]);
+}
+
+// Typing
+
+impl Scripted {
+    fn typed(&self) -> Vec<(String, String)> {
+        self.typed.lock().unwrap().clone()
+    }
+}
+
+fn typing(conversation: &str, names: &[&str]) -> DomainEvent {
+    DomainEvent::TypingChanged {
+        conversation_id: ConversationId::new(conversation),
+        names: names.iter().map(|name| (*name).to_owned()).collect(),
+    }
+}
+
+/// Lets `seconds` of the window's own time pass.
+fn wait(window: &mut Window, seconds: f64) {
+    let until = window.ctx.input(|input| input.time) + seconds;
+    while window.ctx.input(|input| input.time) < until {
+        window.step();
+    }
+}
+
+#[test]
+fn someone_typing_shows_in_the_list_the_header_and_below_the_messages() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, messages("1", 1..2), None);
+    backend.emit(&mut window, typing("1", &["María Sample"]));
+    window.get_by_label("María Sample, WhatsApp, typing…");
+    window.get_by_label("typing…");
+    window.get_by_label("Typing indicator");
+
+    backend.emit(&mut window, typing("1", &[]));
+    window.get_by_label("María Sample, WhatsApp");
+    assert!(window.query_by_label("typing…").is_none());
+    assert!(window.query_by_label("Typing indicator").is_none());
+}
+
+#[test]
+fn in_a_group_the_typers_are_named() {
+    let (mut window, backend) = scripted();
+    open(&mut window, RUST);
+    backend.emit(&mut window, typing("2", &["Ada"]));
+    window.get_by_label("Rust Study Group, Telegram, Ada is typing…");
+    window.get_by_label("Ada is typing…");
+    backend.emit(&mut window, typing("2", &["Ada", "Grace", "Linus"]));
+    window.get_by_label("Ada, Grace and Linus are typing…");
+}
+
+#[test]
+fn a_message_from_who_was_typing_or_a_lost_connection_ends_the_typing() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.emit(&mut window, typing("1", &["Sam"]));
+    window.get_by_label("Sam is typing…");
+    let received = DomainEvent::MessageReceived(message("1", 10));
+    backend.emit(&mut window, received);
+    assert!(window.query_by_label("Sam is typing…").is_none());
+
+    backend.emit(&mut window, typing("1", &["Sam"]));
+    let lost = DomainEvent::ConnectionChanged(ConnectionState::Disconnected);
+    backend.emit(&mut window, lost);
+    assert!(window.query_by_label("Sam is typing…").is_none());
+}
+
+#[test]
+fn writing_is_told_once_until_it_pauses() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "Hel");
+    write(&mut window, "lo");
+    assert_eq!(backend.typed(), [text("1", "writing")]);
+    wait(&mut window, 5.0);
+    assert_eq!(backend.typed()[1..], [text("1", "stopped")]);
+}
+
+#[test]
+fn writing_that_goes_on_is_told_again_before_the_notice_runs_out() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    for _ in 0..12 {
+        write(&mut window, "a");
+        wait(&mut window, 2.0);
+    }
+    assert_eq!(
+        backend.typed(),
+        [text("1", "writing"), text("1", "writing")]
+    );
+}
+
+#[test]
+fn sending_and_leaving_the_conversation_stop_the_notice() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "Hello");
+    window.get_by_label("Send").click();
+    window.run();
+    assert_eq!(backend.typed()[1..], [text("1", "stopped")]);
+
+    write(&mut window, "Again");
+    open(&mut window, RUST);
+    assert_eq!(
+        backend.typed()[2..],
+        [text("1", "writing"), text("1", "stopped")]
+    );
+}
+
+#[test]
+fn nothing_is_told_with_typing_turned_off() {
+    let (mut window, backend) = scripted();
+    window.get_by_label("Settings").click();
+    window.run();
+    window.get_by_label("Show when you are typing").click();
+    window.run();
+    open(&mut window, MARIA);
+    write(&mut window, "Hello");
+    assert!(backend.typed().is_empty());
+}
+
+#[test]
+fn a_removed_conversation_forgets_who_was_typing() {
+    let (mut window, backend) = scripted();
+    backend.emit(&mut window, typing("2", &["Ada"]));
+    let id = ConversationId::new("2");
+    backend.emit(&mut window, DomainEvent::ConversationRemoved(id));
+    let back = conversation(2, Network::Telegram, "Rust Study Group", 0);
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(back));
+    window.get_by_label("Rust Study Group, Telegram");
 }

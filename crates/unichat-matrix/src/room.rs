@@ -36,6 +36,8 @@ pub(crate) struct Received {
     /// The server sent the room from its beginning, so old messages may be
     /// among the received ones.
     pub(crate) is_whole_room: bool,
+    /// Who else is writing now, when it changed.
+    pub(crate) typing: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,7 @@ impl Room {
         let mut received = Received {
             messages: Vec::new(),
             is_whole_room: false,
+            typing: None,
         };
         let raw = update.state.events.into_iter();
         for event in events(raw.chain(update.timeline.events).collect()) {
@@ -91,6 +94,15 @@ impl Room {
         for event in update.ephemeral.events {
             if event["type"] == "m.receipt" {
                 self.unread.receipt(&event["content"], owner);
+            }
+            if event["type"] == "m.typing"
+                && let Some(users) = event["content"]["user_ids"].as_array()
+            {
+                let others = users.iter().filter_map(Value::as_str);
+                let names = others
+                    .filter(|user| *user != owner)
+                    .map(|user| sender_name(&self.members, user));
+                received.typing = Some(names.collect());
             }
         }
         for event in update.account_data.events {

@@ -7,11 +7,32 @@ use eframe::egui::{RichText, Ui};
 use crate::theme;
 
 const RECEIPTS: &str = "send_read_receipts";
+const TYPING: &str = "send_typing";
+
+/// What a saved file says about telling others. A file from a version that did
+/// not have the setting keeps the default; a damaged one tells nobody.
+fn allowed(text: &str, name: &str) -> bool {
+    let mut chosen = None;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let Some((key, value)) = line.split_once('=') else {
+            return false;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        if ![RECEIPTS, TYPING].contains(&key) || !["true", "false"].contains(&value) {
+            return false;
+        }
+        if key == name {
+            chosen = Some(value == "true");
+        }
+    }
+    chosen.unwrap_or(!text.trim().is_empty())
+}
 
 pub(crate) struct Settings {
     /// `None` keeps them for this run only.
     path: Option<PathBuf>,
     pub(crate) send_read_receipts: bool,
+    pub(crate) send_typing: bool,
     /// Why the last change could not be saved.
     error: Option<String>,
 }
@@ -28,19 +49,17 @@ impl Settings {
 
     pub(crate) fn load(path: Option<PathBuf>) -> Self {
         let saved = path.as_ref().map(fs::read_to_string);
-        let send_read_receipts = match saved {
-            // Anything but a clear yes in an existing file tells nobody.
-            Some(Ok(text)) => text.lines().any(|line| {
-                line.split_once('=')
-                    .is_some_and(|(key, value)| key.trim() == RECEIPTS && value.trim() == "true")
-            }),
+        let allows = |name: &str| match &saved {
+            Some(Ok(text)) => allowed(text, name),
             // When what was chosen cannot be read, nobody is told anything.
             Some(Err(error)) => error.kind() == io::ErrorKind::NotFound,
             None => true,
         };
+        let (send_read_receipts, send_typing) = (allows(RECEIPTS), allows(TYPING));
         Self {
             path,
             send_read_receipts,
+            send_typing,
             error: None,
         }
     }
@@ -49,7 +68,10 @@ impl Settings {
         let Some(path) = &self.path else {
             return;
         };
-        let text = format!("{RECEIPTS}={}\n", self.send_read_receipts);
+        let text = format!(
+            "{RECEIPTS}={}\n{TYPING}={}\n",
+            self.send_read_receipts, self.send_typing
+        );
         let saved = path
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
@@ -91,7 +113,9 @@ impl Settings {
                     .color(theme::MUTED_TEXT),
             );
         }
-        if receipts.changed() {
+        ui.add_space(8.0);
+        let typing = ui.checkbox(&mut self.send_typing, "Show when you are typing");
+        if receipts.changed() || typing.changed() {
             self.save();
         }
         if let Some(error) = &self.error {
@@ -103,6 +127,18 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_the_file_does_not_know_yet_keeps_its_default() {
+        let directory = env::temp_dir().join(format!("unichat-older-{}", std::process::id()));
+        let path = directory.join("settings.conf");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(&path, "send_read_receipts=false\n").unwrap();
+        let settings = Settings::load(Some(path));
+        assert!(!settings.send_read_receipts);
+        assert!(settings.send_typing);
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn a_damaged_file_tells_nobody_anything() {
