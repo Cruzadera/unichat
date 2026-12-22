@@ -10,6 +10,7 @@ mod history;
 mod html;
 mod room;
 mod session;
+mod unread;
 
 pub use backend::{MatrixBackend, RetryDelay};
 pub use session::{LoginError, Session, login, logout};
