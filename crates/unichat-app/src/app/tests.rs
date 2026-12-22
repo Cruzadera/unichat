@@ -1656,3 +1656,41 @@ fn a_damaged_profile_file_is_reported_and_left_alone() {
     assert_eq!(listed(&window).len(), both_networks().len());
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+// Pins
+
+fn row_menu(window: &mut Window, name: &str, item: &str) {
+    let row = window
+        .query_all_by_role(Role::Button)
+        .find(|node| {
+            let label = node.accesskit_node().label();
+            label.is_some_and(|label| label.starts_with(name))
+        })
+        .unwrap_or_else(|| panic!("no row {name}"));
+    row.click_secondary();
+    window.run();
+    press(window, item);
+}
+
+#[test]
+fn pinned_conversations_stay_on_top_the_latest_first_and_after_a_reload() {
+    let directory = scratch("pins");
+    let mut window = kept_in(&directory);
+    let [first, second, third] = <[String; 3]>::try_from(listed(&window)).unwrap();
+
+    row_menu(&mut window, &second, "Pin");
+    row_menu(&mut window, &third, "Pin");
+    let pinned = [third.clone(), second.clone(), first.clone()];
+    assert_eq!(listed(&window), pinned);
+    assert!(
+        rows(&window)[0].ends_with(", pinned"),
+        "{:?}",
+        rows(&window)
+    );
+
+    let mut window = kept_in(&directory);
+    assert_eq!(listed(&window), pinned);
+    row_menu(&mut window, &third, "Unpin");
+    assert_eq!(listed(&window), [second, first, third]);
+    std::fs::remove_dir_all(directory).unwrap();
+}

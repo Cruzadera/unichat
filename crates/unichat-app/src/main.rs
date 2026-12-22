@@ -7,6 +7,7 @@ mod bubble;
 mod composer;
 mod emoji;
 mod login;
+mod pins;
 mod profiles;
 mod settings;
 mod shell;

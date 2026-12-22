@@ -54,6 +54,13 @@ impl Settings {
             .map(|path| path.with_file_name("profiles.conf"))
     }
 
+    /// Where the pinned conversations are kept: beside the settings.
+    pub(crate) fn pins_path(&self) -> Option<PathBuf> {
+        self.path
+            .as_ref()
+            .map(|path| path.with_file_name("pins.conf"))
+    }
+
     pub(crate) fn load(path: Option<PathBuf>) -> Self {
         let saved = path.as_ref().map(fs::read_to_string);
         let allows = |name: &str| match &saved {

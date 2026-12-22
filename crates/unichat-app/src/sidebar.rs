@@ -12,7 +12,7 @@ use eframe::egui::{
 use jiff::Zoned;
 use unichat_core::{Conversation, ConversationId, Network};
 
-use crate::{theme, time, typing};
+use crate::{pins::Pins, theme, time, typing};
 
 const ROW_HEIGHT: f32 = 64.0;
 const AVATAR_RADIUS: f32 = 21.0;
@@ -25,6 +25,7 @@ pub(crate) enum RowAction {
     Open,
     MarkRead,
     MarkUnread,
+    Pin(bool),
 }
 
 pub(crate) fn conversations(
@@ -33,6 +34,7 @@ pub(crate) fn conversations(
     selected: Option<&ConversationId>,
     now: &Zoned,
     typing: &HashMap<ConversationId, Vec<String>>,
+    pins: &Pins,
 ) -> Option<(ConversationId, RowAction)> {
     let mut chosen = None;
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -45,9 +47,15 @@ pub(crate) fn conversations(
                 let is_selected = selected == Some(&conversation.id);
                 let writing = typing.get(&conversation.id);
                 let writing = writing.and_then(|names| typing::line(names, &conversation.name));
-                let response = row(ui, conversation, is_selected, now, writing.as_deref());
+                let pinned = pins.contains(&conversation.id);
+                let writing = writing.as_deref();
+                let response = row(ui, conversation, is_selected, pinned, now, writing);
                 let mut action = response.clicked().then_some(RowAction::Open);
                 response.context_menu(|ui| {
+                    if ui.button(if pinned { "Unpin" } else { "Pin" }).clicked() {
+                        action = Some(RowAction::Pin(!pinned));
+                        ui.close();
+                    }
                     if conversation.unread_count > 0 {
                         if ui.button("Mark as read").clicked() {
                             action = Some(RowAction::MarkRead);
@@ -69,6 +77,7 @@ fn row(
     ui: &mut Ui,
     conversation: &Conversation,
     selected: bool,
+    pinned: bool,
     now: &Zoned,
     writing: Option<&str>,
 ) -> Response {
@@ -79,7 +88,7 @@ fn row(
             Role::Button,
             ui.is_enabled(),
             selected,
-            accessible_name(conversation, writing),
+            accessible_name(conversation, pinned, writing),
         )
     });
 
@@ -125,6 +134,11 @@ fn row(
         preview_right = paint_unread(&painter, pos2(right, preview_y), conversation).left() - 8.0;
     }
 
+    if pinned {
+        let area = Rect::from_center_size(pos2(preview_right - 7.0, preview_y), vec2(13.0, 13.0));
+        fastframe_emoji::paint_cluster(ui, "📌", area);
+        preview_right = area.left() - 8.0;
+    }
     paint_line(
         &painter,
         pos2(left, name_y),
@@ -150,7 +164,7 @@ fn row(
 }
 
 /// What a screen reader says for a row; the row itself is only painted.
-fn accessible_name(conversation: &Conversation, writing: Option<&str>) -> String {
+fn accessible_name(conversation: &Conversation, pinned: bool, writing: Option<&str>) -> String {
     let mut name = conversation.name.clone();
     match conversation.network {
         Network::WhatsApp => name.push_str(", WhatsApp"),
@@ -162,6 +176,9 @@ fn accessible_name(conversation: &Conversation, writing: Option<&str>) -> String
     }
     if conversation.muted {
         name.push_str(", muted");
+    }
+    if pinned {
+        name.push_str(", pinned");
     }
     if let Some(line) = writing {
         name.push_str(", ");
