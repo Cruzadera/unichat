@@ -22,9 +22,11 @@ fn message(conversation: &str, body: &str, sent_at: i64) -> Message {
         id: MessageId::new("m1"),
         conversation_id: ConversationId::new(conversation),
         sender: ContactId::new("c1"),
+        sender_name: "Sam".into(),
         outgoing: false,
         sent_at: Timestamp::from_millis(sent_at),
         body: body.into(),
+        spans: vec![],
         attachments: vec![],
         reactions: vec![],
     }
@@ -131,4 +133,20 @@ fn a_blank_search_returns_everything_in_order() {
 #[test]
 fn search_ignores_message_content() {
     assert!(sample().search("Synthetic").is_empty());
+}
+
+#[test]
+fn history_changes_neither_the_list_nor_its_order() {
+    let mut list = sample();
+    let before = list.conversations().to_vec();
+    let mut old = message("w1", "From history", 99);
+    old.outgoing = true;
+    list.apply(&DomainEvent::HistoryLoaded {
+        conversation_id: ConversationId::new("w1"),
+        before: None,
+        messages: vec![old],
+        older: None,
+    });
+    list.apply(&DomainEvent::MessagesMissed(ConversationId::new("w1")));
+    assert_eq!(list.conversations(), before);
 }

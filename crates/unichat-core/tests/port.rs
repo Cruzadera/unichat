@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use unichat_core::{
     BackendError, ContactId, Conversation, ConversationId, ConversationList, DomainEvent,
-    EventSink, Message, MessageId, MessagingBackend, Network, Notification, Timestamp,
+    EventSink, Message, MessageId, MessagingBackend, Network, Notification, PageToken, Timestamp,
 };
 
 #[derive(Default)]
@@ -28,9 +28,11 @@ fn message(body: &str, outgoing: bool) -> Message {
         id: MessageId::new("m1"),
         conversation_id: ConversationId::new("t1"),
         sender: ContactId::new("c1"),
+        sender_name: "Sam".into(),
         outgoing,
         sent_at: Timestamp::from_millis(1),
         body: body.into(),
+        spans: vec![],
         attachments: vec![],
         reactions: vec![],
     }
@@ -52,6 +54,24 @@ impl MessagingBackend for FakeBackend {
             return Err(BackendError::UnknownConversation(id.clone()));
         }
         sink.emit(DomainEvent::MessageReceived(message(body, true)));
+        Ok(())
+    }
+
+    fn load_messages(
+        &self,
+        id: &ConversationId,
+        before: Option<&PageToken>,
+    ) -> Result<(), BackendError> {
+        let sink = self.sink.lock().unwrap();
+        let sink = sink
+            .as_ref()
+            .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        sink.emit(DomainEvent::HistoryLoaded {
+            conversation_id: id.clone(),
+            before: before.cloned(),
+            messages: vec![message("Earlier", false)],
+            older: None,
+        });
         Ok(())
     }
 

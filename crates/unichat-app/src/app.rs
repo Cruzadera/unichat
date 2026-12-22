@@ -1,9 +1,12 @@
 //! The conversations of an open account. It talks to messaging networks only
 //! through [`MessagingBackend`].
 
-use std::sync::{
-    Arc,
-    mpsc::{self, Receiver},
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
 };
 
 use eframe::egui::{
@@ -14,7 +17,7 @@ use unichat_core::{
     BackendError, ConnectionState, ConversationId, ConversationList, DomainEvent, MessagingBackend,
 };
 
-use crate::{accounts::Account, sidebar, theme};
+use crate::{accounts::Account, sidebar, theme, timeline_view::TimelineView};
 
 pub(crate) struct UniChatApp {
     user: String,
@@ -25,6 +28,11 @@ pub(crate) struct UniChatApp {
     connection: ConnectionState,
     conversations: ConversationList,
     query: String,
+    /// The open conversation; only its messages are kept.
+    open: Option<TimelineView>,
+    openings: u64,
+    /// Conversations whose newest page was asked for and not answered.
+    awaiting_latest: HashSet<ConversationId>,
     selected: Option<ConversationId>,
     log_out_requested: bool,
 }
@@ -55,6 +63,9 @@ impl UniChatApp {
             connection: ConnectionState::Connecting,
             conversations: ConversationList::default(),
             query: String::new(),
+            open: None,
+            openings: 0,
+            awaiting_latest: HashSet::new(),
             selected: None,
             log_out_requested: false,
         })
@@ -71,10 +82,53 @@ impl UniChatApp {
 
     pub(crate) fn receive_events(&mut self) {
         for event in self.events.try_iter() {
-            if let DomainEvent::ConnectionChanged(state) = event {
-                self.connection = state;
+            match &event {
+                DomainEvent::ConnectionChanged(state) => self.connection = *state,
+                DomainEvent::ConversationRemoved(id) if self.selected.as_ref() == Some(id) => {
+                    self.selected = None;
+                    self.open = None;
+                }
+                DomainEvent::HistoryLoaded {
+                    conversation_id,
+                    before: None,
+                    ..
+                }
+                | DomainEvent::HistoryFailed {
+                    conversation_id,
+                    before: None,
+                    ..
+                } => {
+                    self.awaiting_latest.remove(conversation_id);
+                }
+                _ => {}
             }
             self.conversations.apply(&event);
+            if let Some(view) = &mut self.open {
+                view.timeline.apply(&event);
+            }
+        }
+    }
+
+    /// Sends the backend the request for history that the open view has.
+    fn request_history(&mut self, ctx: &Context) {
+        let Some(view) = &mut self.open else {
+            return;
+        };
+        while let Some(before) = view.timeline.take_request() {
+            let id = view.timeline.conversation().clone();
+            if before.is_none() && !self.awaiting_latest.insert(id.clone()) {
+                // The answer under way may be older than this view: take it,
+                // then ask again.
+                view.timeline.apply(&DomainEvent::MessagesMissed(id));
+            } else if let Err(error) = self.backend.load_messages(&id, before.as_ref()) {
+                self.awaiting_latest.remove(&id);
+                view.timeline.apply(&DomainEvent::HistoryFailed {
+                    conversation_id: id,
+                    before,
+                    error,
+                });
+                ctx.request_repaint();
+            }
         }
     }
 
@@ -100,6 +154,7 @@ impl UniChatApp {
                     .inner_margin(Margin::same(16)),
             )
             .show(ui, |ui| self.show_conversation(ui));
+        self.request_history(ui.ctx());
     }
 
     fn show_account(&mut self, ui: &mut Ui) {
@@ -161,12 +216,15 @@ impl UniChatApp {
         }
         if let Some(clicked) =
             sidebar::conversations(ui, &shown, self.selected.as_ref(), &Zoned::now())
+            && self.selected.as_ref() != Some(&clicked)
         {
+            self.openings += 1;
+            self.open = Some(TimelineView::new(clicked.clone(), self.openings));
             self.selected = Some(clicked);
         }
     }
 
-    fn show_conversation(&self, ui: &mut Ui) {
+    fn show_conversation(&mut self, ui: &mut Ui) {
         let selected = self
             .conversations
             .conversations()
@@ -180,12 +238,9 @@ impl UniChatApp {
                         .color(theme::TEXT),
                 );
                 ui.separator();
-                ui.centered_and_justified(|ui| {
-                    ui.label(
-                        RichText::new("Message history is not available yet")
-                            .color(theme::MUTED_TEXT),
-                    );
-                });
+                if let Some(view) = &mut self.open {
+                    view.show(ui, &conversation.name);
+                }
             }
             None => {
                 ui.centered_and_justified(|ui| {

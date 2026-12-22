@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 macro_rules! string_id {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
@@ -33,6 +33,9 @@ string_id! {
     ContactId,
     /// Opaque attachment identifier, assigned by the backend.
     AttachmentId,
+    /// Where an older page of a conversation's history starts, assigned by the
+    /// backend.
+    PageToken,
 }
 
 /// The messaging network a conversation comes from.
@@ -87,10 +90,15 @@ pub struct Message {
     pub id: MessageId,
     pub conversation_id: ConversationId,
     pub sender: ContactId,
+    /// The sender's name, as the backend knows it.
+    pub sender_name: String,
     /// Whether the account owner sent it, from any device.
     pub outgoing: bool,
     pub sent_at: Timestamp,
+    /// The text as readable plain text.
     pub body: String,
+    /// The text with its formatting. Empty for unformatted messages.
+    pub spans: Vec<Span>,
     pub attachments: Vec<Attachment>,
     pub reactions: Vec<Reaction>,
 }
@@ -111,6 +119,23 @@ impl Message {
             sent_at: self.sent_at,
         }
     }
+}
+
+/// A run of text with one style.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub style: SpanStyle,
+    /// The address the text leads to.
+    pub link: Option<Arc<str>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpanStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub strikethrough: bool,
+    pub code: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

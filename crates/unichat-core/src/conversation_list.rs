@@ -37,7 +37,11 @@ impl ConversationList {
                     conversation.last_message = Some(message.preview());
                 }
             }
-            DomainEvent::ConnectionChanged(_) | DomainEvent::SendFailed { .. } => return,
+            DomainEvent::ConnectionChanged(_)
+            | DomainEvent::SendFailed { .. }
+            | DomainEvent::HistoryLoaded { .. }
+            | DomainEvent::HistoryFailed { .. }
+            | DomainEvent::MessagesMissed(_) => return,
         }
         // Stable, so conversations with equal times keep their places.
         self.conversations

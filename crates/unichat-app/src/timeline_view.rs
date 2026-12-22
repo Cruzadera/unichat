@@ -1,0 +1,184 @@
+//! The messages of the open conversation, newest at the bottom.
+
+use eframe::egui::{Align, Frame, Label, Layout, Panel, RichText, ScrollArea, Ui, vec2};
+use jiff::Zoned;
+use unichat_core::{ConversationId, Load, Message, MessageId, Timeline};
+
+use crate::{bubble, theme, time};
+
+/// How close to the top of the history the view asks for older messages.
+const NEAR_TOP: f32 = 300.0;
+/// Keeps the scroll bar off the outgoing messages.
+const SCROLL_BAR_ROOM: f32 = 10.0;
+
+pub(crate) struct TimelineView {
+    pub(crate) timeline: Timeline,
+    /// With `jumps`, numbers the scroll area: a new one starts at the bottom.
+    opening: u64,
+    /// Times the owner asked for the latest messages again.
+    jumps: u32,
+    /// The first visible message and its place among the others.
+    anchor: Option<(MessageId, f32)>,
+    at_bottom: bool,
+    /// The height of the history as last drawn.
+    height: f32,
+}
+
+impl TimelineView {
+    /// `opening` must differ from that of every earlier view.
+    pub(crate) fn new(conversation: ConversationId, opening: u64) -> Self {
+        Self {
+            timeline: Timeline::new(conversation),
+            opening,
+            jumps: 0,
+            anchor: None,
+            at_bottom: true,
+            height: 0.0,
+        }
+    }
+
+    /// `name` is the conversation's, which its own messages need not repeat.
+    pub(crate) fn show(&mut self, ui: &mut Ui, name: &str) {
+        if self.timeline.messages().next().is_none() {
+            self.show_without_messages(ui);
+            return;
+        }
+        self.show_latest(ui);
+        let output = ScrollArea::vertical()
+            .id_salt(("timeline", self.opening, self.jumps))
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .animated(false)
+            .show(ui, |ui| {
+                let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
+                ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
+                self.show_messages(ui, name);
+                drawn_at
+            });
+        let offset = output.state.clamped_offset().y;
+        // The scroll area moves after drawing, to stay at the bottom or on the
+        // same messages; draw again where it moved to.
+        if (output.content_size.y - self.height).abs() > 0.5 && (offset - output.inner).abs() > 1.0
+        {
+            ui.ctx().request_discard("the history changed");
+        }
+        self.height = output.content_size.y;
+        self.at_bottom = offset + output.inner_rect.height() >= output.content_size.y - 1.0;
+        if offset < NEAR_TOP {
+            self.timeline.load_older();
+        }
+    }
+
+    fn show_without_messages(&mut self, ui: &mut Ui) {
+        if matches!(self.timeline.load(), Load::Idle) && self.timeline.has_older() {
+            self.timeline.load_older();
+        }
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.4);
+            match self.timeline.load() {
+                Load::Idle => muted(ui, "No messages"),
+                Load::Loading { .. } => muted(ui, "Loading messages…"),
+                Load::Failed { error, .. } => {
+                    let reason = error.to_string();
+                    self.show_failure(ui, &reason);
+                }
+            }
+        });
+    }
+
+    fn show_failure(&mut self, ui: &mut Ui, reason: &str) {
+        let text = format!("Could not load messages: {reason}");
+        ui.add(Label::new(RichText::new(text).color(theme::WARNING)).wrap());
+        if ui.button("Try again").clicked() {
+            self.timeline.retry();
+        }
+    }
+
+    /// Below the messages: what keeps them from reaching the newest one.
+    fn show_latest(&mut self, ui: &mut Ui) {
+        let failed = match self.timeline.load() {
+            Load::Failed {
+                older: false,
+                error,
+            } => Some(error.to_string()),
+            _ => None,
+        };
+        if failed.is_none() && self.timeline.is_at_latest() {
+            return;
+        }
+        Panel::bottom("latest").frame(Frame::new()).show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                if let Some(reason) = failed {
+                    self.show_failure(ui, &reason);
+                } else if matches!(self.timeline.load(), Load::Loading { older: false }) {
+                    muted(ui, "Loading messages…");
+                } else if ui.button("Show latest messages").clicked() {
+                    self.timeline.load_latest();
+                    // They are wanted from their end.
+                    self.jumps += 1;
+                    self.anchor = None;
+                }
+            });
+        });
+    }
+
+    fn show_messages(&mut self, ui: &mut Ui, name: &str) {
+        let top = ui.min_rect().top();
+        let viewport_top = ui.clip_rect().top();
+        match self.timeline.load() {
+            Load::Loading { older: true } => {
+                ui.vertical_centered(|ui| muted(ui, "Loading older messages…"));
+            }
+            Load::Failed { older: true, error } => {
+                let reason = error.to_string();
+                ui.vertical_centered(|ui| self.show_failure(ui, &reason));
+            }
+            _ => {}
+        }
+        let now = Zoned::now();
+        let mut previous: Option<&Message> = None;
+        let mut first_visible = None;
+        let mut moved = None;
+        for message in self.timeline.messages() {
+            let date = time::date(message.sent_at, &now);
+            let new_day = previous.is_none_or(|p| time::date(p.sent_at, &now) != date);
+            if new_day && let Some(date) = date {
+                ui.vertical_centered(|ui| muted(ui, &time::day(date, &now)));
+            }
+            let first_of_sender =
+                new_day || previous.is_none_or(|p| p.outgoing || p.sender != message.sender);
+            if !message.outgoing && first_of_sender && message.sender_name != name {
+                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                    ui.label(
+                        RichText::new(&message.sender_name)
+                            .font(theme::semibold(12.5))
+                            .color(theme::ACCENT),
+                    );
+                });
+            }
+            let rect = bubble::show(ui, message, &time::clock(message.sent_at, &now));
+            let place = rect.top() - top;
+            if first_visible.is_none() && rect.bottom() > viewport_top {
+                first_visible = Some((message.id.clone(), place));
+            }
+            if let Some((id, before)) = &self.anchor
+                && *id == message.id
+            {
+                moved = Some(place - before);
+            }
+            previous = Some(message);
+        }
+        if let Some(moved) = moved
+            && moved.abs() > 0.5
+            && !self.at_bottom
+        {
+            // Messages were added or evicted above: keep the view on them.
+            ui.scroll_with_delta(vec2(0.0, -moved));
+        }
+        self.anchor = first_visible;
+    }
+}
+
+fn muted(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::MUTED_TEXT));
+}

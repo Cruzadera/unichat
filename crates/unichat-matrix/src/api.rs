@@ -12,6 +12,11 @@ use crate::session::{Homeserver, Session};
 /// How long the server may hold a sync open when nothing happens.
 const POLL: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Longer, because the backend may fetch history from its network first.
+const HISTORY_TIMEOUT: Duration = Duration::from_secs(60);
+const PAGE_SIZE: &str = "50";
+/// Only the members who sent something in the page.
+const PAGE_FILTER: &str = r#"{"lazy_load_members":true}"#;
 /// Recent messages per room: enough to find the latest one for the list.
 const SYNC_FILTER: &str = r#"{"room":{"timeline":{"limit":20}}}"#;
 
@@ -89,12 +94,25 @@ pub(crate) struct JoinedRoom {
     pub(crate) summary: Summary,
 }
 
+/// A page of history, newest first.
+#[derive(Deserialize)]
+pub(crate) struct MessagesResponse {
+    #[serde(default, deserialize_with = "or_default")]
+    pub(crate) chunk: Vec<Value>,
+    #[serde(default, deserialize_with = "or_default")]
+    pub(crate) state: Vec<Value>,
+    pub(crate) end: Option<String>,
+}
+
 /// Events stay raw here, so that a malformed one can be skipped on its own.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Events {
     #[serde(deserialize_with = "or_default")]
     pub(crate) events: Vec<Value>,
+    /// Events before these were left out.
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) limited: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -161,6 +179,18 @@ impl Client {
             .get(self.homeserver.endpoint(&["sync"]))
             .query(&query)
             .timeout(POLL + REQUEST_TIMEOUT);
+        call(self.authorized(request)).await
+    }
+
+    pub(crate) async fn messages(
+        &self,
+        room: &str,
+        from: Option<&str>,
+    ) -> Result<MessagesResponse, ApiError> {
+        let mut query = vec![("dir", "b"), ("limit", PAGE_SIZE), ("filter", PAGE_FILTER)];
+        query.extend(from.map(|from| ("from", from)));
+        let url = self.homeserver.endpoint(&["rooms", room, "messages"]);
+        let request = self.http.get(url).query(&query).timeout(HISTORY_TIMEOUT);
         call(self.authorized(request)).await
     }
 
