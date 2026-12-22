@@ -96,7 +96,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - [x] Build the unified conversation list on synthetic data.
 - [x] Validate login and synchronization against a fake server.
 - [x] Connect the window to the Matrix adapter, with a login screen.
-- [ ] Connect to a real TuiMessenger backend, once its operating mode is settled.
+- [x] Connect to a real TuiMessenger backend.
 - [x] Show message history in the window.
 - [x] Send messages from the window.
 - [ ] Add profiles, notifications, media, and KDE integration.

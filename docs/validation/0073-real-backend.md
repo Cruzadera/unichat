@@ -39,7 +39,7 @@ The memory figures are one sample with a real account, not the comparison of #39
 
 Found: the app icon is missing and the composer is misaligned (#81).
 
-Not checked yet: opening attachments, loading older history, notifications and the tray with real messages.
+Checked later that day, as reported by the owner: opening attachments, loading older history, and notifications and the tray with real messages all work.
 
 ## Stage 3: writing
 
