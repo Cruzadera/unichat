@@ -65,7 +65,11 @@ async fn send(
     // A server that does not say takes what UniChat allows.
     let server = client.upload_limit().await.ok().flatten();
     let limit = server.map_or(UPLOAD_LIMIT, |limit| limit.min(UPLOAD_LIMIT));
-    let bytes = read(upload, limit)?;
+    // Away from the thread that syncs: a slow disk must not stall it.
+    let asked = upload.clone();
+    let bytes = tokio::task::spawn_blocking(move || read(&asked, limit))
+        .await
+        .map_err(|error| rejected(format!("cannot be read: {error}")))??;
     let name = upload.path.file_name().map(|name| name.to_string_lossy());
     let name = name.ok_or_else(|| rejected("not a file"))?;
     let (msgtype, mime) = kind(&name);

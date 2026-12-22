@@ -2083,3 +2083,27 @@ fn chosen_files_are_sent_with_the_text_as_caption_and_failures_stay() {
     window.get_by_label("Not sent (refused): a.txt");
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn what_is_about_to_be_sent_stays_in_sight_above_the_field() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    let id = ConversationId::new("1");
+    let attach = &mut window.state_mut().composer.files;
+    for n in 0..6 {
+        let upload = Upload {
+            path: format!("/synthetic/failed-{n}").into(),
+            caption: "Kept words".into(),
+            reply_to: None,
+        };
+        attach.failed(id.clone(), upload, BackendError::Rejected("refused".into()));
+    }
+    attach.add(&id, "/synthetic/secret.txt".into());
+    attach.add(&id, "/synthetic/secret.txt".into());
+    window.run();
+    let chosen = window.get_by_label("To send: secret.txt").rect();
+    let field = window.get_by_label("Message").rect();
+    assert!(chosen.bottom() <= field.top(), "{chosen:?} under {field:?}");
+    window.get_by_label("1 file to send");
+    assert!(window.query_all_by_label("Caption: Kept words").count() > 0);
+}

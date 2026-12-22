@@ -35,9 +35,10 @@ pub trait MessagingBackend: Send + Sync {
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError>;
 
-    /// Queues a file to upload and send. The sent message comes back as
-    /// [`DomainEvent::MessageReceived`], followed by [`DomainEvent::FileSent`];
-    /// one that could not be sent, as [`DomainEvent::FileFailed`].
+    /// Queues a file to upload and send. Once the server has it,
+    /// [`DomainEvent::FileSent`] says so and the sent message comes back as
+    /// [`DomainEvent::MessageReceived`], in either order. One that could not be
+    /// sent comes back as [`DomainEvent::FileFailed`].
     fn send_file(&self, conversation: &ConversationId, upload: &Upload)
     -> Result<(), BackendError>;
 

@@ -83,9 +83,17 @@ impl Attach {
                 reply_to: None,
             };
             let error = format!("larger than {} MB", UPLOAD_LIMIT >> 20);
-            self.failed(conversation.clone(), upload, BackendError::Rejected(error));
+            // It was never on its way: one that is stays listed as such.
+            self.failed.push(Failed {
+                conversation: conversation.clone(),
+                upload,
+                error: BackendError::Rejected(error),
+            });
         } else {
-            self.chosen.push((conversation.clone(), path));
+            let chosen = (conversation.clone(), path);
+            if !self.chosen.contains(&chosen) {
+                self.chosen.push(chosen);
+            }
         }
     }
 
@@ -148,6 +156,11 @@ impl Attach {
                     let name = name(&failed.upload.path);
                     let text = format!("Not sent ({}): {name}", failed.error);
                     ui.add(Label::new(RichText::new(text).color(theme::WARNING)).truncate());
+                    // Seen before it is sent again or thrown away.
+                    if !failed.upload.caption.is_empty() {
+                        let caption = format!("Caption: {}", failed.upload.caption);
+                        ui.add(Label::new(caption).truncate());
+                    }
                     ui.horizontal(|ui| {
                         if ui.button("Try again").clicked() {
                             resend = Some(index);
@@ -163,17 +176,30 @@ impl Attach {
                         ui.label(RichText::new(text).color(theme::MUTED_TEXT));
                     }
                 }
-                let chosen = self.chosen.iter().enumerate();
-                for (index, (_, path)) in chosen.filter(|(_, (of, _))| of == conversation) {
-                    ui.horizontal(|ui| {
-                        if ui.button("Remove").clicked() {
-                            remove = Some(index);
-                        }
-                        let text = format!("To send: {}", name(path));
-                        ui.add(Label::new(text).truncate());
-                    });
-                }
             });
+        // Apart from the rest, so that nothing pushes it out of sight: it goes
+        // with the next message.
+        let chosen = self.chosen.iter().enumerate();
+        let chosen: Vec<_> = chosen.filter(|(_, (of, _))| of == conversation).collect();
+        if !chosen.is_empty() {
+            let count = chosen.len();
+            let noun = if count == 1 { "file" } else { "files" };
+            ui.label(RichText::new(format!("{count} {noun} to send")).color(theme::ACCENT));
+            ScrollArea::vertical()
+                .id_salt("chosen")
+                .max_height(MAX_HEIGHT)
+                .show(ui, |ui| {
+                    for (index, (_, path)) in chosen {
+                        ui.horizontal(|ui| {
+                            if ui.button("Remove").clicked() {
+                                remove = Some(index);
+                            }
+                            let text = format!("To send: {}", name(path));
+                            ui.add(Label::new(text).truncate());
+                        });
+                    }
+                });
+        }
         if let Some(index) = remove {
             self.chosen.remove(index);
         }
