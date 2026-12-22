@@ -20,7 +20,7 @@ Only one copy runs: launching again asks the running window to show itself. Wayl
 
 ## Running from a checkout
 
-Plasma takes the window and task bar icon from an installed desktop entry. After `cargo build --release -p unichat-app`, `scripts/install-desktop.sh` adds one for your user that runs this build; `--remove` takes it away. The RPM installs its own.
+Plasma takes the window and task bar icon from an installed desktop entry. After `cargo build --release -p unichat-app`, `scripts/install-desktop.sh` adds one for your user that runs this build; `--remove` takes it away. The RPM installs its own, which this entry hides until it is removed.
 
 ## Releases
 
