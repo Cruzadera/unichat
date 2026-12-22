@@ -43,4 +43,14 @@ Not checked yet: opening attachments, loading older history, notifications and t
 
 ## Stage 3: writing
 
-Not authorized yet.
+Authorized on 2026-12-22 for one WhatsApp chat of the owner's. The owner performed each step in UniChat and checked it on the phone; all passed, as reported by the owner.
+
+| Check | Result |
+| --- | --- |
+| Send text with an emoji | Works |
+| Reply to a message | Works |
+| React, then remove the reaction | Works |
+| Attach an image and a PDF | Works |
+| A message sent from the phone appears by itself | Works |
+
+Writing to Telegram, and marking as unread, were not tried.
