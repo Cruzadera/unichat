@@ -18,6 +18,10 @@ Starting at login is off until turned on in Settings, which also chooses the pro
 
 Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
+## RPM package
+
+`scripts/build-rpm.sh` builds a package for Fedora from the committed files into `target/rpm`, without installing or publishing it. It needs `rpmbuild`, the Rust toolchain and the network or a filled Cargo cache.
+
 ## Development
 
 Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
