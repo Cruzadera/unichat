@@ -206,7 +206,7 @@ fn paint_avatar(painter: &Painter, center: Pos2, conversation: &Conversation, be
             Align2::CENTER_CENTER,
             text,
             theme::semibold(9.0),
-            Color32::WHITE,
+            theme::ON_ACCENT,
         );
     }
 }
