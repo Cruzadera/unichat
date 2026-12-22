@@ -1451,4 +1451,9 @@ fn an_attachment_is_downloaded_and_a_missing_or_huge_one_reported() {
     assert_eq!(ask("huge"), None);
     assert_eq!(ask("missing"), None);
     assert_eq!(ask(".."), None);
+    // What a URL parser would read as a step up.
+    server.set_media("synthetic.test/x", vec![1]);
+    for sneaky in [".\t.", ".\n.", "."] {
+        assert_eq!(ask(sneaky), None, "{sneaky:?}");
+    }
 }

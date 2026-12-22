@@ -143,6 +143,9 @@ impl UniChatApp {
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;
+                    if *state == ConnectionState::Connected {
+                        self.images.retry_failed();
+                    }
                     // What ended while unreachable would never be heard of.
                     if *state != ConnectionState::Connected {
                         self.typing.clear();

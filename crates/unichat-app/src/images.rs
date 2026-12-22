@@ -2,7 +2,7 @@
 //! within limits away from the interface, and forgotten once off screen.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::Cursor,
     sync::{
         Arc,
@@ -15,6 +15,8 @@ use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::{ImageReader, Limits, imageops::FilterType};
 use unichat_core::AttachmentId;
 
+/// The most pixels a source may declare: resizing takes several bytes each.
+const MAX_SOURCE_PIXELS: u64 = 40_000_000;
 /// The longest side a source may declare.
 const MAX_SOURCE_SIDE: u32 = 16_384;
 /// The most a decoder may allocate.
@@ -47,6 +49,9 @@ pub(crate) struct Images {
     entries: HashMap<AttachmentId, Entry>,
     frame: u64,
     wanted: Vec<AttachmentId>,
+    /// Downloaded, to be decoded in turn.
+    waiting: VecDeque<(AttachmentId, Arc<[u8]>)>,
+    decoding: bool,
     budget: usize,
     decoded: Receiver<(AttachmentId, Option<ColorImage>)>,
     decoder: Sender<(AttachmentId, Option<ColorImage>)>,
@@ -59,6 +64,8 @@ impl Default for Images {
             entries: HashMap::new(),
             frame: 0,
             wanted: Vec::new(),
+            waiting: VecDeque::new(),
+            decoding: false,
             budget: BUDGET,
             decoded,
             decoder,
@@ -101,10 +108,22 @@ impl Images {
 
     /// Decodes the bytes of a picture that is still wanted.
     pub(crate) fn loaded(&mut self, ctx: &Context, id: &AttachmentId, bytes: Arc<[u8]>) {
-        if !self.entries.contains_key(id) {
+        if self.entries.contains_key(id) {
+            self.waiting.push_back((id.clone(), bytes));
+            self.decode_next(ctx);
+        }
+    }
+
+    /// Decodes one at a time, so that the memory it takes stays bounded.
+    fn decode_next(&mut self, ctx: &Context) {
+        if self.decoding {
             return;
         }
-        let (id, sender, ctx) = (id.clone(), self.decoder.clone(), ctx.clone());
+        let Some((id, bytes)) = self.waiting.pop_front() else {
+            return;
+        };
+        self.decoding = true;
+        let (sender, ctx) = (self.decoder.clone(), ctx.clone());
         thread::spawn(move || {
             if sender.send((id, decode(&bytes))).is_ok() {
                 ctx.request_repaint();
@@ -118,10 +137,17 @@ impl Images {
         }
     }
 
+    /// Asks again for what failed, once it is seen.
+    pub(crate) fn retry_failed(&mut self) {
+        self.entries
+            .retain(|_, entry| !matches!(entry.state, State::Failed));
+    }
+
     /// Takes what was decoded; call it before drawing.
     pub(crate) fn begin_frame(&mut self, ctx: &Context) {
         self.frame += 1;
-        for (id, picture) in self.decoded.try_iter() {
+        while let Ok((id, picture)) = self.decoded.try_recv() {
+            self.decoding = false;
             if let Some(entry) = self.entries.get_mut(&id) {
                 entry.state = match picture {
                     Some(picture) => {
@@ -131,11 +157,19 @@ impl Images {
                 };
             }
         }
+        self.decode_next(ctx);
     }
 
     /// Frees the pictures seen longest ago while those off screen hold more
     /// than the budget; call it after drawing.
     pub(crate) fn evict(&mut self) {
+        // What left the screen before arriving, or failed, is forgotten: it is
+        // asked for again when seen.
+        let frame = self.frame;
+        self.entries
+            .retain(|_, entry| entry.seen == frame || matches!(entry.state, State::Ready(_)));
+        let entries = &self.entries;
+        self.waiting.retain(|(id, _)| entries.contains_key(id));
         let mut hidden: Vec<(u64, AttachmentId, usize)> = self
             .entries
             .iter()
@@ -167,7 +201,19 @@ fn decode(bytes: &[u8]) -> Option<ColorImage> {
     limits.max_image_height = Some(MAX_SOURCE_SIDE);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
+    let (width, height) = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > MAX_SOURCE_PIXELS {
+        return None;
+    }
     let mut picture = reader.decode().ok()?;
+    if picture.width() == 0 || picture.height() == 0 {
+        return None;
+    }
     if picture.width().max(picture.height()) > MAX_SIDE {
         picture = picture.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
     }
@@ -244,5 +290,54 @@ mod tests {
             images.see(&id(n));
         }
         assert_eq!(images.take_wanted(), [id(1)]);
+    }
+
+    /// One frame with the pictures of `ids` on screen.
+    fn frame(images: &mut Images, ctx: &Context, ids: &[u32]) {
+        images.begin_frame(ctx);
+        for n in ids {
+            images.see(&id(*n));
+        }
+        images.evict();
+    }
+
+    #[test]
+    fn one_picture_is_decoded_at_a_time_and_none_that_left_the_screen() {
+        let ctx = Context::default();
+        let mut images = Images::default();
+        frame(&mut images, &ctx, &[1, 2, 3]);
+        for n in 1..=3 {
+            images.loaded(&ctx, &id(n), png(10, 10).into());
+        }
+        assert_eq!(images.waiting.len(), 2);
+        frame(&mut images, &ctx, &[1]);
+        assert!(images.waiting.is_empty());
+        assert_eq!(images.entries.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_picture_is_tried_again_after_leaving_the_screen_or_reconnecting() {
+        let ctx = Context::default();
+        let mut images = Images::default();
+        frame(&mut images, &ctx, &[1]);
+        images.failed(&id(1));
+        images.take_wanted();
+        frame(&mut images, &ctx, &[1]);
+        assert!(images.take_wanted().is_empty());
+        frame(&mut images, &ctx, &[]);
+        frame(&mut images, &ctx, &[1]);
+        assert_eq!(images.take_wanted(), [id(1)]);
+        images.failed(&id(1));
+        images.retry_failed();
+        frame(&mut images, &ctx, &[1]);
+        assert_eq!(images.take_wanted(), [id(1)]);
+    }
+
+    #[test]
+    fn a_picture_without_size_or_with_too_many_pixels_is_refused() {
+        // A GIF of one empty frame.
+        let empty = b"GIF89a\0\0\0\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\0\0\0\0\0\x02\x02D\x01\0;";
+        assert!(decode(empty).is_none());
+        assert!(decode(&png(8_000, 6_000)).is_none());
     }
 }

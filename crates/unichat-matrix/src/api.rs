@@ -307,8 +307,13 @@ impl Client {
             .strip_prefix("mxc://")
             .and_then(|rest| rest.split_once('/'))
             .filter(|(server, id)| {
-                let plain =
-                    |part: &str| !part.is_empty() && !part.contains(['/', '\\']) && part != "..";
+                // Nothing a URL parser would drop or read as a step.
+                let plain = |part: &str| {
+                    !matches!(part, "" | "." | "..")
+                        && part
+                            .chars()
+                            .all(|c| c.is_ascii_graphic() && !matches!(c, '/' | '\\'))
+                };
                 plain(server) && plain(id)
             })
             .ok_or_else(|| ApiError::BadResponse("not a media address".into()))?;
