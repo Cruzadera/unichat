@@ -1,6 +1,7 @@
 //! UniChat's desktop window.
 
 mod accounts;
+mod actions;
 mod app;
 mod bubble;
 mod composer;

@@ -13,7 +13,10 @@ use unichat_core::{
     AttachmentKind, DELETED_TEXT, Message, MessageId, Reaction, Reply, Span, SpanStyle,
 };
 
-use crate::theme;
+use crate::{
+    actions::{self, Action},
+    theme,
+};
 
 const PADDING: Vec2 = vec2(10.0, 7.0);
 const TEXT_SIZE: f32 = 14.5;
@@ -23,9 +26,15 @@ const LINE_HEIGHT: f32 = 17.0;
 /// Of the width of the timeline.
 const MAX_WIDTH: f32 = 0.7;
 
-/// Draws the message at the side of whoever sent it and returns where, and
-/// the message to go to when its quote was clicked.
-pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<MessageId>) {
+/// What a click on a bubble asks for.
+pub(crate) enum Clicked {
+    /// The message its quote shows.
+    Quote(MessageId),
+    Action(Action),
+}
+
+/// Draws the message at the side of whoever sent it and returns where.
+pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<Clicked>) {
     let widest = ui.available_width() * MAX_WIDTH;
     let (job, links) = layout(&content(message), widest);
     let galley = ui.painter().layout_job(job);
@@ -57,6 +66,16 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
 
     let text_at = bubble.min + PADDING + vec2(0.0, quote_size.y);
     let mut go_to = None;
+    let mut action = None;
+    // Under the text, for what is done on the rest of the bubble.
+    if !message.deleted {
+        let id = ui.scope_id().with(("bubble", message.id.as_str()));
+        let around = ui.interact(bubble, id, Sense::click());
+        if around.double_clicked() {
+            action = Some(Action::Reply);
+        }
+        actions::menu(&around, message, &mut action);
+    }
     let response = ui.interact(
         Rect::from_min_size(text_at, galley.size()),
         ui.scope_id().with(("message", message.id.as_str())),
@@ -80,10 +99,15 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
         }
         area
     });
+    if !message.deleted {
+        actions::menu(&response, message, &mut action);
+        actions::beside(ui, message, bubble, &mut action);
+    }
     let pill = reactions(ui, message, bubble);
     let drawn = pill.map_or(bubble, |pill| bubble.union(pill));
+    let clicked = go_to.map(Clicked::Quote).or(action.map(Clicked::Action));
     if !ui.is_rect_visible(bubble) {
-        return (drawn, go_to);
+        return (drawn, clicked);
     }
     let fill = if message.outgoing {
         theme::OUTGOING
@@ -112,7 +136,7 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
         Stroke::NONE,
     );
     follow_link(ui, response, &galley, &links, text_at.to_vec2());
-    (drawn, go_to)
+    (drawn, clicked)
 }
 
 const QUOTE_SIZE: f32 = 12.5;

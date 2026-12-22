@@ -1,15 +1,28 @@
 //! The messages of the open conversation, newest at the bottom.
 
-use eframe::egui::{Align, Frame, Label, Layout, Panel, RichText, ScrollArea, Ui, vec2};
+use eframe::egui::{
+    Align, Frame, Label, Layout, Panel, Popup, PopupCloseBehavior, Pos2, RichText, ScrollArea, Ui,
+    vec2,
+};
 use jiff::Zoned;
 use unichat_core::{ConversationId, Load, Message, MessageId, Timeline};
 
-use crate::{bubble, theme, time, typing};
+use crate::{
+    actions::Action,
+    bubble::{self, Clicked},
+    composer, theme, time, typing,
+};
 
 /// How close to the top of the history the view asks for older messages.
 const NEAR_TOP: f32 = 300.0;
 /// Keeps the scroll bar off the outgoing messages.
 const SCROLL_BAR_ROOM: f32 = 10.0;
+
+/// What the owner asks to do with a message.
+pub(crate) enum Request {
+    Reply(Box<Message>),
+    React(Box<Message>, &'static str),
+}
 
 pub(crate) struct TimelineView {
     pub(crate) timeline: Timeline,
@@ -21,6 +34,10 @@ pub(crate) struct TimelineView {
     anchor: Option<(MessageId, f32)>,
     /// The message a clicked quote leads to, brought into view when drawn.
     go_to: Option<MessageId>,
+    /// The message the full emoji picker is open for, and where.
+    picking: Option<(MessageId, Pos2)>,
+    search: String,
+    requested: Option<Request>,
     at_bottom: bool,
     /// The height of the history as last drawn.
     height: f32,
@@ -35,8 +52,45 @@ impl TimelineView {
             jumps: 0,
             anchor: None,
             go_to: None,
+            picking: None,
+            search: String::new(),
+            requested: None,
             at_bottom: true,
             height: 0.0,
+        }
+    }
+
+    /// What was asked for since the last call.
+    pub(crate) fn take_request(&mut self) -> Option<Request> {
+        self.requested.take()
+    }
+
+    fn show_picker(&mut self, ui: &Ui) {
+        let Some((id, at)) = self.picking.clone() else {
+            return;
+        };
+        let Some(message) = self.timeline.messages().find(|m| m.id == id && !m.deleted) else {
+            self.picking = None;
+            return;
+        };
+        let mut open = true;
+        let mut picked = None;
+        let search = &mut self.search;
+        Popup::new(
+            ui.scope_id().with("picker"),
+            ui.ctx().clone(),
+            at,
+            ui.layer_id(),
+        )
+        .open_bool(&mut open)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| picked = composer::emoji_list(ui, search));
+        if let Some(emoji) = picked {
+            self.requested = Some(Request::React(Box::new(message.clone()), emoji));
+        }
+        if !open || picked.is_some() {
+            self.picking = None;
+            self.search.clear();
         }
     }
 
@@ -71,6 +125,7 @@ impl TimelineView {
                 }
                 drawn_at
             });
+        self.show_picker(ui);
         let offset = output.state.clamped_offset().y;
         // The scroll area moves after drawing, to stay at the bottom or on the
         // same messages; draw again where it moved to.
@@ -153,6 +208,7 @@ impl TimelineView {
         let mut first_visible = None;
         let mut moved = None;
         let mut clicked = None;
+        let mut asked = None;
         for message in self.timeline.messages() {
             let date = time::date(message.sent_at, &now);
             let new_day = previous.is_none_or(|p| time::date(p.sent_at, &now) != date);
@@ -170,8 +226,12 @@ impl TimelineView {
                     );
                 });
             }
-            let (rect, quoted) = bubble::show(ui, message, &time::clock(message.sent_at, &now));
-            clicked = clicked.or(quoted);
+            let (rect, on_it) = bubble::show(ui, message, &time::clock(message.sent_at, &now));
+            match on_it {
+                Some(Clicked::Quote(id)) => clicked = Some(id),
+                Some(Clicked::Action(action)) => asked = Some((message.clone(), action)),
+                None => {}
+            }
             if self.go_to.as_ref() == Some(&message.id) {
                 ui.scroll_to_rect(rect, Some(Align::Center));
                 self.go_to = None;
@@ -195,6 +255,19 @@ impl TimelineView {
             ui.scroll_with_delta(vec2(0.0, -moved));
         }
         self.anchor = first_visible;
+        match asked {
+            Some((message, Action::Reply)) => {
+                self.requested = Some(Request::Reply(Box::new(message)));
+            }
+            Some((message, Action::React(emoji))) => {
+                self.requested = Some(Request::React(Box::new(message), emoji));
+            }
+            Some((message, Action::PickEmoji(at))) => {
+                self.picking = Some((message.id, at));
+                ui.ctx().request_repaint();
+            }
+            None => {}
+        }
         // One that is not loaded leads nowhere.
         let loaded = |id: &MessageId| self.timeline.messages().any(|m| m.id == *id);
         if clicked.as_ref().is_some_and(loaded) {

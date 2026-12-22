@@ -16,7 +16,7 @@ Backend facts: replies and `m.reaction` go through `PUT send/{type}/{txn}`, remo
 ## Tasks
 
 - [x] T1. Port and Matrix adapter (S1, S2, S5). Inline.
-- [ ] T2. Window (S3-S6). Inline.
+- [x] T2. Window (S3-S6). Inline.
 
 ## Log
 

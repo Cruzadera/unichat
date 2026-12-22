@@ -16,16 +16,16 @@ use eframe::egui::{
 use jiff::Zoned;
 use unichat_core::{
     BackendError, ConnectionState, Conversation, ConversationId, ConversationList, DomainEvent,
-    MessagingBackend,
+    Message, MessagingBackend,
 };
 
 use crate::{
     accounts::Account,
-    composer::Composer,
+    composer::{Composer, Outgoing},
     settings::Settings,
     sidebar::{self, RowAction},
     theme,
-    timeline_view::TimelineView,
+    timeline_view::{Request, TimelineView},
     typing::{self, Writing},
 };
 
@@ -135,11 +135,29 @@ impl UniChatApp {
                 DomainEvent::SendFailed {
                     conversation_id,
                     body,
+                    reply_to,
                     error,
-                    ..
+                } => {
+                    self.composer.failed(
+                        conversation_id.clone(),
+                        body.clone(),
+                        reply_to.clone(),
+                        error.clone(),
+                    );
+                }
+                DomainEvent::ReactionFailed {
+                    conversation_id,
+                    error,
                 } => {
                     self.composer
-                        .failed(conversation_id.clone(), body.clone(), error.clone());
+                        .reaction_failed(conversation_id.clone(), error.clone());
+                }
+                DomainEvent::MessageChanged {
+                    conversation_id,
+                    change,
+                } => {
+                    self.composer
+                        .changed(conversation_id, change, &change.target);
                 }
                 DomainEvent::ConversationRemoved(id) => {
                     self.typing.remove(id);
@@ -399,18 +417,36 @@ impl UniChatApp {
                     .show(ui, |ui| self.composer.show(ui, &conversation.id))
                     .inner;
                 if let Some(view) = &mut self.open {
-                    if let Some(body) = outgoing {
+                    if let Some(Outgoing { body, reply_to }) = outgoing {
                         view.go_to_latest();
                         let backend = &self.backend;
                         self.writing.stop(|id, typing| {
                             let _ = backend.set_typing(id, typing);
                         });
-                        if let Err(error) = self.backend.send_text(&conversation.id, &body, None) {
-                            self.composer.failed(conversation.id.clone(), body, error);
+                        let sent =
+                            self.backend
+                                .send_text(&conversation.id, &body, reply_to.as_ref());
+                        if let Err(error) = sent {
+                            self.composer
+                                .failed(conversation.id.clone(), body, reply_to, error);
                             ui.ctx().request_repaint();
                         }
                     }
                     view.show(ui, &conversation.name, writing.is_some());
+                    match view.take_request() {
+                        Some(Request::Reply(message)) => {
+                            self.composer.reply_to(*message);
+                            ui.ctx().request_repaint();
+                        }
+                        Some(Request::React(message, emoji)) => {
+                            if let Err(error) = react(&*self.backend, &message, emoji) {
+                                self.composer
+                                    .reaction_failed(conversation.id.clone(), error);
+                                ui.ctx().request_repaint();
+                            }
+                        }
+                        None => {}
+                    }
                 }
             }
             None => {
@@ -419,6 +455,28 @@ impl UniChatApp {
                 });
             }
         }
+    }
+}
+
+/// Reacts as the networks do: choosing one's own reaction takes it back, and
+/// choosing another replaces it.
+fn react(
+    backend: &dyn MessagingBackend,
+    message: &Message,
+    emoji: &str,
+) -> Result<(), BackendError> {
+    let id = &message.conversation_id;
+    let own = || message.reactions.iter().filter(|r| r.outgoing);
+    let same = own().any(|r| r.emoji == emoji);
+    for reaction in own().filter(|r| !same || r.emoji == emoji) {
+        for event in &reaction.ids {
+            backend.unreact(id, event)?;
+        }
+    }
+    if same {
+        Ok(())
+    } else {
+        backend.react(id, &message.id, emoji)
     }
 }
 

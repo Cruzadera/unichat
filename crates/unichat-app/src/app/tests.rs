@@ -1327,3 +1327,180 @@ fn clicking_a_quote_of_a_message_not_loaded_never_moves_the_view_later() {
     let original = top_of(&window, "Message 1.,");
     assert!(original < 0.0, "the view jumped to it: {original}");
 }
+
+// Replying and reacting from the window
+
+fn write_into(window: &mut Window, field: &str, text: &str) {
+    window.get_by_label(field).focus();
+    window.run();
+    window.get_by_label(field).type_text(text);
+    window.run();
+}
+
+impl Scripted {
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+/// María's conversation with two of her messages.
+fn talking() -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, messages("1", 1..3), None);
+    (window, backend)
+}
+
+/// Right-clicks a message and chooses `item`.
+fn on_message(window: &mut Window, text: &str, item: &str) {
+    window.get_by_label_contains(text).click_secondary();
+    window.run();
+    window.get_by_label(item).click();
+    window.run();
+}
+
+fn press(window: &mut Window, label: &str) {
+    window.get_by_label(label).click();
+    window.run();
+}
+
+#[test]
+fn a_reply_shows_its_quote_above_the_field_and_names_the_original() {
+    let (mut window, backend) = talking();
+    on_message(&mut window, "Message 1.", "Reply");
+    window.get_by_label("Replying to Sam: Message 1.");
+    write(&mut window, "Sure");
+    press(&mut window, "Send");
+    assert_eq!(backend.requests(), ["1: Sure answering 1-1"]);
+    assert!(window.query_by_label_contains("Replying to").is_none());
+}
+
+#[test]
+fn a_reply_can_be_dismissed_and_belongs_to_its_conversation() {
+    let (mut window, backend) = talking();
+    on_message(&mut window, "Message 1.", "Reply");
+    open(&mut window, RUST);
+    assert!(window.query_by_label_contains("Replying to").is_none());
+    open(&mut window, MARIA);
+    window.get_by_label_contains("Replying to");
+    press(&mut window, "Cancel reply");
+    assert!(window.query_by_label_contains("Replying to").is_none());
+
+    backend.answer(&mut window, "1", None, messages("1", 1..3), None);
+    on_message(&mut window, "Message 2.", "Reply");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.query_by_label_contains("Replying to").is_none());
+}
+
+#[test]
+fn a_double_click_beside_the_text_and_the_hover_button_reply_too() {
+    let (mut window, _) = talking();
+    let text = window.get_by_label_contains("Message 1.").rect();
+    let beside = pos2(text.left() - 4.0, text.center().y);
+    // Both clicks in one frame: the harness lets too long pass between frames.
+    window.hover_at(beside);
+    window.step();
+    for pressed in [true, false, true, false] {
+        window.input_mut().events.push(Event::PointerButton {
+            pos: beside,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    window.run();
+    window.get_by_label("Replying to Sam: Message 1.");
+
+    window.get_by_label_contains("Message 2.").hover();
+    window.run();
+    press(&mut window, "Reply to this message");
+    window.get_by_label("Replying to Sam: Message 2.");
+}
+
+#[test]
+fn a_failed_reply_keeps_its_original_when_sent_again() {
+    let (mut window, backend) = talking();
+    backend.emit(
+        &mut window,
+        DomainEvent::SendFailed {
+            conversation_id: ConversationId::new("1"),
+            body: "Sure".into(),
+            reply_to: Some(MessageId::new("1-1")),
+            error: BackendError::Unavailable("synthetic".into()),
+        },
+    );
+    press(&mut window, "Send again");
+    assert_eq!(backend.requests(), ["1: Sure answering 1-1"]);
+}
+
+#[test]
+fn a_reaction_is_added_replaced_and_taken_back() {
+    let (mut window, backend) = talking();
+    on_message(&mut window, "Message 1.", "👍");
+    assert_eq!(backend.requests(), ["1: 👍 to 1-1"]);
+
+    backend.emit(&mut window, reacted(1, "mine", "👍", "Me"));
+    on_message(&mut window, "Message 1.", "😂");
+    assert_eq!(
+        backend.requests()[1..],
+        ["1: take back mine", "1: 😂 to 1-1"]
+    );
+    on_message(&mut window, "Message 1.", "👍");
+    assert_eq!(backend.requests()[3..], ["1: take back mine"]);
+}
+
+#[test]
+fn the_button_beside_a_bubble_and_the_full_picker_react() {
+    let (mut window, backend) = talking();
+    window.get_by_label_contains("Message 1.").hover();
+    window.run();
+    press(&mut window, "Add reaction");
+    press(&mut window, "React with any emoji");
+    write_into(&mut window, "Search emoji", "rocket");
+    press(&mut window, "rocket");
+    assert_eq!(backend.requests(), ["1: 🚀 to 1-1"]);
+}
+
+#[test]
+fn a_deleted_message_offers_neither() {
+    let (mut window, backend) = talking();
+    backend.emit(&mut window, changed(1, "r", ChangeKind::Removal));
+    window
+        .get_by_label_contains("This message was deleted")
+        .click_secondary();
+    window.run();
+    assert!(window.query_by_label("Reply").is_none());
+    assert!(window.query_by_label("👍").is_none());
+}
+
+#[test]
+fn a_reaction_that_fails_is_reported() {
+    let (mut window, backend) = talking();
+    let failed = DomainEvent::ReactionFailed {
+        conversation_id: ConversationId::new("1"),
+        error: BackendError::Unavailable("synthetic".into()),
+    };
+    backend.emit(&mut window, failed);
+    window.get_by_label_contains("Reaction not sent");
+    press(&mut window, "Dismiss");
+    assert!(
+        window
+            .query_by_label_contains("Reaction not sent")
+            .is_none()
+    );
+}
+
+#[test]
+fn the_synthetic_window_shows_what_is_replied_and_reacted() {
+    let (mut window, _) = window(SyntheticBackend::sample_conversations());
+    open(&mut window, "María Sample, WhatsApp, 1 unread");
+    on_message(&mut window, "See you at the station!", "Reply");
+    write(&mut window, "On my way");
+    press(&mut window, "Send");
+    window.get_by_label("Reply to María Sample: See you at the station!");
+    on_message(&mut window, "You: On my way", "😮");
+    window.get_by_label("Reactions: 😮: You");
+    on_message(&mut window, "You: On my way", "😮");
+    assert!(window.query_by_label("Reactions: 😮: You").is_none());
+}

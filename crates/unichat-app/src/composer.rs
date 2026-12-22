@@ -5,13 +5,13 @@ use std::collections::HashMap;
 
 use eframe::egui::{
     Button, CornerRadius, Event, Id, Key, KeyboardShortcut, Label, Margin, Modifiers, Popup,
-    PopupCloseBehavior, Response, RichText, Role, ScrollArea, Sense, TextEdit, Ui, Vec2,
+    PopupCloseBehavior, Rect, Response, RichText, Role, ScrollArea, Sense, TextEdit, Ui, Vec2,
     WidgetInfo,
     text::{CCursor, CCursorRange},
     text_edit::TextEditState,
     vec2,
 };
-use unichat_core::{BackendError, ConversationId};
+use unichat_core::{BackendError, Change, ChangeKind, ConversationId, Message, MessageId};
 
 use crate::{emoji, theme};
 
@@ -32,6 +32,12 @@ pub(crate) struct Composer {
     /// forgets it on losing the focus, as it does to the picker.
     selection: Option<(Id, CCursorRange)>,
     failed: Vec<Failed>,
+    /// The message each conversation's next text answers.
+    replies: HashMap<ConversationId, Message>,
+    /// The last reaction of each conversation that could not be sent.
+    unreacted: HashMap<ConversationId, BackendError>,
+    /// The field is to be focused when drawn.
+    focus: bool,
     /// The owner changed the text since it was last asked.
     wrote: bool,
 }
@@ -39,7 +45,14 @@ pub(crate) struct Composer {
 struct Failed {
     conversation: ConversationId,
     body: String,
+    reply_to: Option<MessageId>,
     error: BackendError,
+}
+
+/// A text to send.
+pub(crate) struct Outgoing {
+    pub(crate) body: String,
+    pub(crate) reply_to: Option<MessageId>,
 }
 
 impl Composer {
@@ -48,13 +61,48 @@ impl Composer {
         &mut self,
         conversation: ConversationId,
         body: String,
+        reply_to: Option<MessageId>,
         error: BackendError,
     ) {
         self.failed.push(Failed {
             conversation,
             body,
+            reply_to,
             error,
         });
+    }
+
+    /// Answers `message` with the next text written in its conversation.
+    pub(crate) fn reply_to(&mut self, message: Message) {
+        self.focus = true;
+        self.replies
+            .insert(message.conversation_id.clone(), message);
+    }
+
+    pub(crate) fn reaction_failed(&mut self, conversation: ConversationId, error: BackendError) {
+        self.unreacted.insert(conversation, error);
+    }
+
+    /// Keeps the quote above the field true to `change`: what was deleted is
+    /// not shown, and an edit replaces the text.
+    pub(crate) fn changed(
+        &mut self,
+        conversation: &ConversationId,
+        change: &Change,
+        on: &MessageId,
+    ) {
+        let Some(message) = self.replies.get_mut(conversation).filter(|m| m.id == *on) else {
+            return;
+        };
+        match &change.kind {
+            ChangeKind::Removal => {
+                self.replies.remove(conversation);
+            }
+            ChangeKind::Edit { body, .. } if change.sender == message.sender => {
+                message.body.clone_from(body);
+            }
+            _ => {}
+        }
     }
 
     /// Whether the owner changed a text since the last call.
@@ -63,9 +111,14 @@ impl Composer {
     }
 
     /// Returns a text to send to `conversation`.
-    pub(crate) fn show(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<String> {
+    pub(crate) fn show(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Outgoing> {
         let resend = self.show_failed(ui, conversation);
         let id = Id::unique(("composer", conversation.as_str()));
+        self.show_unreacted(ui, conversation);
+        self.show_reply(ui, conversation);
+        if std::mem::take(&mut self.focus) {
+            ui.memory_mut(|memory| memory.request_focus(id));
+        }
         // Taken before the field sees it: Shift+Enter is what breaks lines.
         let entered = ui.memory(|memory| memory.has_focus(id)) && ui.input_mut(take_enter);
         let draft = self.drafts.entry(conversation.clone()).or_default();
@@ -116,14 +169,71 @@ impl Composer {
             let text = text.to_owned();
             draft.clear();
             self.wrote = false;
-            return Some(text);
+            let reply_to = self.replies.remove(conversation).map(|message| message.id);
+            return Some(Outgoing {
+                body: text,
+                reply_to,
+            });
         }
         resend
     }
 
+    fn show_unreacted(&mut self, ui: &mut Ui, conversation: &ConversationId) {
+        let Some(error) = self.unreacted.get(conversation) else {
+            return;
+        };
+        let text = format!("Reaction not sent ({error})");
+        ui.add(Label::new(RichText::new(text).color(theme::WARNING)).truncate());
+        if ui.button("Dismiss").clicked() {
+            self.unreacted.remove(conversation);
+        }
+    }
+
+    /// The quote of the message being answered, and the way to drop it.
+    fn show_reply(&mut self, ui: &mut Ui, conversation: &ConversationId) {
+        let Some(message) = self.replies.get(conversation) else {
+            return;
+        };
+        let who = if message.outgoing {
+            "You"
+        } else {
+            &message.sender_name
+        };
+        let text = message.body.replace('\n', " ");
+        let quote = format!("Replying to {who}: {text}");
+        let mut cancel = false;
+        ui.horizontal(|ui| {
+            let block = ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 40.0).max(0.0));
+                ui.indent("reply", |ui| {
+                    let who = RichText::new(who).font(theme::semibold(12.5));
+                    ui.add(Label::new(who.color(theme::ACCENT)).truncate());
+                    let text = RichText::new(text).font(theme::regular(12.5));
+                    ui.add(Label::new(text.color(theme::MUTED_TEXT)).truncate());
+                });
+            });
+            let area = block.response.rect;
+            let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+            ui.painter()
+                .rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+            let id = ui.scope_id().with("replying");
+            let response = ui.interact(area, id, Sense::hover());
+            name(ui, &response, Role::Label, &quote);
+            let close = ui.button("×");
+            name(ui, &close, Role::Button, "Cancel reply");
+            cancel = close.clicked();
+        });
+        // Escape closes an open menu or picker first.
+        let escape =
+            !Popup::is_any_open(ui.ctx()) && ui.input(|input| input.key_pressed(Key::Escape));
+        if cancel || escape {
+            self.replies.remove(conversation);
+        }
+    }
+
     /// Lists the texts of `conversation` that were not sent, and returns one to
     /// send again.
-    fn show_failed(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<String> {
+    fn show_failed(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Outgoing> {
         let mut resend = None;
         let mut discard = None;
         ScrollArea::vertical()
@@ -147,7 +257,13 @@ impl Composer {
         if let Some(index) = discard {
             self.failed.remove(index);
         }
-        resend.map(|index| self.failed.remove(index).body)
+        resend.map(|index| {
+            let failed = self.failed.remove(index);
+            Outgoing {
+                body: failed.body,
+                reply_to: failed.reply_to,
+            }
+        })
     }
 }
 
@@ -168,34 +284,39 @@ fn picker(ui: &mut Ui, search: &mut String) -> Option<&'static str> {
     let mut picked = None;
     Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_width(280.0);
-            let field = TextEdit::singleline(search)
-                .hint_text("Search emoji")
-                .desired_width(f32::INFINITY);
-            let response = ui.add(field);
-            name(ui, &response, Role::TextInput, "Search emoji");
-            ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for (emoji, description) in emoji::matching(search) {
-                        let response = cell(ui, emoji).on_hover_text(description);
-                        name(ui, &response, Role::Button, description);
-                        if response.clicked() {
-                            picked = Some(emoji);
-                            ui.close();
-                        }
-                    }
-                });
-            });
-        });
+        .show(|ui| picked = emoji_list(ui, search));
     if picked.is_some() {
         search.clear();
     }
     picked
 }
 
+/// The contents of a picker: a search and the emoji that match it.
+pub(crate) fn emoji_list(ui: &mut Ui, search: &mut String) -> Option<&'static str> {
+    let mut picked = None;
+    ui.set_width(280.0);
+    let field = TextEdit::singleline(search)
+        .hint_text("Search emoji")
+        .desired_width(f32::INFINITY);
+    let response = ui.add(field);
+    name(ui, &response, Role::TextInput, "Search emoji");
+    ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for (emoji, description) in emoji::matching(search) {
+                let response = cell(ui, emoji).on_hover_text(description);
+                name(ui, &response, Role::Button, description);
+                if response.clicked() {
+                    picked = Some(emoji);
+                    ui.close();
+                }
+            }
+        });
+    });
+    picked
+}
+
 /// One emoji of the picker, all of them the same size.
-fn cell(ui: &mut Ui, emoji: &str) -> Response {
+pub(crate) fn cell(ui: &mut Ui, emoji: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(CELL), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
@@ -208,7 +329,7 @@ fn cell(ui: &mut Ui, emoji: &str) -> Response {
 }
 
 /// Gives a widget the name that screen readers, and tests, know it by.
-fn name(ui: &Ui, response: &Response, role: Role, name: &str) {
+pub(crate) fn name(ui: &Ui, response: &Response, role: Role, name: &str) {
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
     response.widget_info(|| WidgetInfo::labeled(role, true, name));
