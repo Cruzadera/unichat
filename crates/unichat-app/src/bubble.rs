@@ -329,7 +329,8 @@ mod tests {
                 let galley = ui.painter().layout_job(job);
                 assert!(galley.rows.len() > 1);
                 for row in &galley.rows {
-                    for glyph in &row.glyphs {
+                    // Glyphs without a width cannot be pointed at.
+                    for glyph in row.glyphs.iter().filter(|glyph| glyph.advance_width > 0.0) {
                         let center = pos2(
                             row.pos.x + glyph.pos.x + glyph.advance_width / 2.0,
                             row.rect().center().y,
