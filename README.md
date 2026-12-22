@@ -4,7 +4,7 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 
 ## Status
 
-UniChat is not ready for daily use: reading and writing have been tried with a real account, but nothing is released.
+UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
 - **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name, each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, and desktop notifications.
 - **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
@@ -44,7 +44,7 @@ The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.m
 
 ## Packages
 
-No release has been published yet. A release holds an RPM for Fedora, an AppImage for other distributions (x86_64) and their checksums. To build them from a checkout:
+Each [release](https://github.com/Cruzadera/unichat/releases) holds an RPM for Fedora, an AppImage for other distributions (x86_64) and their checksums. To build them from a checkout:
 
 - `scripts/build-rpm.sh`, into `target/rpm`, from the committed files; needs `rpmbuild`.
 - `scripts/build-appimage.sh`, into `target/appimage`; needs `curl`.
