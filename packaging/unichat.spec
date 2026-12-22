@@ -30,6 +30,11 @@ Recommends:     libX11-xcb
 Recommends:     libXcursor
 Recommends:     libXi
 Recommends:     libxkbcommon-x11
+# Fonts, links, file dialogs and keeping the login.
+Recommends:     fontconfig
+Recommends:     xdg-utils
+Recommends:     xdg-desktop-portal
+Recommends:     gnome-keyring
 
 %description
 A desktop client for Linux that shows WhatsApp and Telegram conversations
@@ -40,7 +45,7 @@ of this package.
 %autosetup
 
 %build
-cargo build --release --locked -p unichat-app
+cargo build --release --locked -p unichat-app --target-dir target
 
 %install
 install -Dpm0755 target/release/unichat %{buildroot}%{_bindir}/unichat

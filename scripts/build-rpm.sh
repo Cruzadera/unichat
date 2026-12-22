@@ -8,10 +8,12 @@ out="$PWD/target/rpm"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-version="$(sed -n 's/^Version: *//p' packaging/unichat.spec)"
+version="$(git show HEAD:packaging/unichat.spec | sed -n 's/^Version: *//p')"
 mkdir -p "$work/SOURCES" "$out"
 git archive --prefix="unichat-$version/" -o "$work/SOURCES/unichat-$version.tar.gz" HEAD
-rpmbuild -bb --define "_topdir $work" --define "_rpmdir $out" packaging/unichat.spec
+# The committed spec, to match the sources.
+git show HEAD:packaging/unichat.spec >"$work/unichat.spec"
+rpmbuild -bb --define "_topdir $work" --define "_rpmdir $out" "$work/unichat.spec"
 
 for package in "$out"/*/unichat-"$version"-*.rpm; do
     echo "== $package"
