@@ -20,13 +20,16 @@ CI runs these checks:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+scripts/test-secret-store.sh
 ```
+
+The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a throwaway keyring on a private D-Bus session and never contacts your own.
 
 | Crate | Responsibility |
 | --- | --- |
 | `unichat-core` | Domain model and the `MessagingBackend` port. No I/O or UI types. |
 | `unichat-matrix` | Matrix client adapter for the port. Not implemented yet. |
-| `unichat-store` | Configuration, profiles, and cache. Not implemented yet. |
+| `unichat-store` | The backend session, in the system's secret storage. Later, configuration, profiles, and cache. |
 | `unichat-app` | Desktop interface. |
 
 ## Approach

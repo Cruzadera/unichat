@@ -8,5 +8,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+unichat-core.workspace = true
+# Speaks to KWallet and GNOME Keyring over D-Bus. rt-default, because the
+# blocking API fails with rt-tokio outside a Tokio runtime.
+secret-service = { version = "6.0.0", default-features = false, features = ["crypto-rust", "rt-default"] }
+
 [lints]
 workspace = true

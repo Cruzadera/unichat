@@ -24,3 +24,5 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: sudo apt-get update && sudo apt-get install -y dbus-daemon gnome-keyring
+      - run: scripts/test-secret-store.sh

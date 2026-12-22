@@ -12,10 +12,12 @@ pub trait MessagingBackend: Send + Sync {
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError>;
 
     /// Queues a text message. The sent message comes back as
-    /// [`DomainEvent::MessageReceived`].
+    /// [`DomainEvent::MessageReceived`]; one that could not be sent, as
+    /// [`DomainEvent::SendFailed`].
     fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError>;
 
-    /// Stops delivering events. Stopping a stopped backend does nothing.
+    /// Stops delivering events and drops texts that were not sent yet.
+    /// Stopping a stopped backend does nothing.
     fn stop(&self);
 }
 
@@ -40,13 +42,22 @@ pub enum DomainEvent {
     ConversationRemoved(ConversationId),
     /// A new message. Unread counts arrive in `ConversationUpdated`.
     MessageReceived(Message),
+    /// A queued text could not be sent. It is not retried.
+    SendFailed {
+        conversation_id: ConversationId,
+        body: String,
+        error: BackendError,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectionState {
     Connecting,
     Connected,
+    /// The connection was lost; the backend keeps retrying.
     Disconnected,
+    /// The session is no longer valid. Only a new login helps.
+    SignedOut,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

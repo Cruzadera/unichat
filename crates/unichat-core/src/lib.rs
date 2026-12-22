@@ -5,6 +5,7 @@
 mod conversation_list;
 mod model;
 mod port;
+mod secret;
 
 pub use conversation_list::ConversationList;
 pub use model::{
@@ -12,3 +13,4 @@ pub use model::{
     Message, MessageId, MessagePreview, Network, Notification, Reaction, Timestamp,
 };
 pub use port::{BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend};
+pub use secret::{Secret, SecretStore, SecretStoreError};
