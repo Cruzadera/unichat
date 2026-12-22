@@ -153,6 +153,7 @@ pub(crate) fn show(
         quote.paint(ui, area);
     }
     for (attachment, area) in photos.iter().zip(areas) {
+        images.belongs(&attachment.id, message);
         paint_photo(ui, attachment, area, images);
     }
     if let Some(pill) = pill {

@@ -3922,6 +3922,7 @@ name = "unichat-store"
 version = "0.1.0"
 dependencies = [
  "secret-service",
+ "sha2",
  "unichat-core",
 ]
 

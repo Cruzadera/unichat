@@ -19,6 +19,8 @@ use unichat_core::{
     ConversationList, DomainEvent, Message, MessagingBackend, Notification,
 };
 
+use unichat_store::Thumbnails;
+
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
@@ -121,6 +123,42 @@ impl UniChatApp {
         self.connection == ConnectionState::SignedOut
     }
 
+    /// Removes what was kept of the messages `event` shows as deleted, whether
+    /// or not their conversation is open.
+    fn forget_deleted(&mut self, event: &DomainEvent) {
+        match event {
+            DomainEvent::MessageChanged {
+                conversation_id,
+                change,
+            } if change.kind == ChangeKind::Removal => {
+                self.images.forget(conversation_id, &change.target);
+            }
+            DomainEvent::HistoryLoaded {
+                conversation_id,
+                messages,
+                ..
+            } => {
+                for message in messages.iter().filter(|m| m.deleted) {
+                    self.images.forget(conversation_id, &message.id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Keeps the pictures seen in `cache`.
+    pub(crate) fn keep_pictures(&mut self, cache: Thumbnails) {
+        self.images.cache = Some(cache);
+    }
+
+    /// Removes what was kept of the conversations, as the session ends.
+    pub(crate) fn drop_kept_data(&self) {
+        if let Some(cache) = &self.images.cache {
+            // What stays is private to the owner; there is nobody to tell.
+            let _ = cache.clear();
+        }
+    }
+
     pub(crate) fn wants_to_log_out(&self) -> bool {
         self.log_out_requested
     }
@@ -140,6 +178,7 @@ impl UniChatApp {
             {
                 amend(&mut arrived, conversation_id, change);
             }
+            self.forget_deleted(&event);
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;
@@ -310,6 +349,9 @@ impl UniChatApp {
             self.images.discard_wanted();
         }
         for attachment in self.images.take_wanted() {
+            if self.images.load_cached(ui.ctx(), &attachment) {
+                continue;
+            }
             if self.backend.load_media(&attachment).is_err() {
                 self.images.failed(&attachment);
             }

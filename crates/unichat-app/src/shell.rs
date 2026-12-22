@@ -11,6 +11,8 @@ use std::{
 
 use eframe::egui::{CentralPanel, Context, Frame, Margin, RichText, Ui};
 
+use unichat_store::Thumbnails;
+
 use crate::{
     accounts::{Account, Accounts},
     app::UniChatApp,
@@ -27,6 +29,8 @@ pub(crate) struct Shell {
     settings: Option<PathBuf>,
     screen: Screen,
     notifier: Arc<dyn Notifier>,
+    /// Where thumbnails are kept.
+    pictures: Option<PathBuf>,
     form: LoginForm,
     /// Results of the account calls, which block and so run on other threads.
     outcomes: Receiver<Outcome>,
@@ -59,6 +63,7 @@ impl Shell {
             settings,
             screen: Screen::Waiting("Opening your session…"),
             notifier: Arc::new(Silent),
+            pictures: None,
             form: LoginForm::default(),
             outcomes,
             outcome_sender,
@@ -74,6 +79,11 @@ impl Shell {
     /// Announces new messages through `notifier`.
     pub(crate) fn notifying(mut self, notifier: Arc<dyn Notifier>) -> Self {
         self.notifier = notifier;
+        self
+    }
+
+    pub(crate) fn keeping_pictures_in(mut self, directory: Option<PathBuf>) -> Self {
+        self.pictures = directory;
         self
     }
 
@@ -100,6 +110,9 @@ impl Shell {
                     {
                         Ok(mut app) => {
                             app.notifier = self.notifier.clone();
+                            if let Some(directory) = &self.pictures {
+                                app.keep_pictures(Thumbnails::new(directory.clone()));
+                            }
                             Screen::Conversations(Box::new(app))
                         }
                         Err(error) => self.log_in_because(Some(error.to_string())),
@@ -111,6 +124,7 @@ impl Shell {
         if let Screen::Conversations(app) = &mut self.screen {
             app.receive_events();
             if app.is_signed_out() {
+                app.drop_kept_data();
                 self.screen = Screen::Waiting("Closing your session…");
                 self.call(|accounts| {
                     let ended = "Your session ended. Log in again.";
@@ -125,6 +139,10 @@ impl Shell {
 
     fn log_in_because(&mut self, reason: Option<String>) -> Screen {
         self.form.notice = reason;
+        // With no session, nothing of its conversations is kept.
+        if let Some(directory) = &self.pictures {
+            let _ = Thumbnails::new(directory.clone()).clear();
+        }
         Screen::LogIn
     }
 
@@ -154,6 +172,7 @@ impl Shell {
             Screen::Conversations(app) => {
                 app.show(ui);
                 if app.wants_to_log_out() {
+                    app.drop_kept_data();
                     self.screen = Screen::Waiting("Logging out…");
                     self.call(|accounts| Outcome::LoggedOut(accounts.log_out().err()));
                 }

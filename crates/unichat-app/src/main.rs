@@ -20,7 +20,7 @@ mod time;
 mod timeline_view;
 mod typing;
 
-use std::{process::ExitCode, sync::Arc};
+use std::{path::PathBuf, process::ExitCode, sync::Arc};
 
 use accounts::{Accounts, MatrixAccounts, SyntheticAccounts};
 use eframe::egui;
@@ -46,7 +46,13 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match run(title, accounts) {
+    // Invented pictures are not worth keeping.
+    let pictures = if arguments.is_empty() {
+        thumbnails_directory()
+    } else {
+        None
+    };
+    match run(title, accounts, pictures) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("UniChat could not open its window: {error}");
@@ -55,7 +61,17 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(title: &str, accounts: Arc<dyn Accounts>) -> eframe::Result {
+/// `$XDG_CACHE_HOME/unichat/thumbnails`, or the same under `~/.cache`.
+fn thumbnails_directory() -> Option<PathBuf> {
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".cache")))
+        .filter(|path| path.is_absolute())?;
+    Some(cache.join("unichat").join("thumbnails"))
+}
+
+fn run(title: &str, accounts: Arc<dyn Accounts>, pictures: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
@@ -75,7 +91,9 @@ fn run(title: &str, accounts: Arc<dyn Accounts>) -> eframe::Result {
             std::thread::spawn(fastframe_emoji::warm_up);
             let shell = shell::Shell::new(&cc.egui_ctx, accounts, settings::Settings::path());
             Ok(Box::new(
-                shell.notifying(Arc::new(notify::Desktop::default())),
+                shell
+                    .notifying(Arc::new(notify::Desktop::default()))
+                    .keeping_pictures_in(pictures),
             ))
         }),
     )

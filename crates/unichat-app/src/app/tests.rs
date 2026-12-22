@@ -1859,3 +1859,62 @@ fn a_picture_is_asked_for_only_when_on_screen_and_shown_when_it_arrives() {
         window.step();
     }
 }
+
+#[test]
+fn a_thumbnail_is_kept_reused_and_removed_with_its_message_or_the_session() {
+    let directory = scratch("thumbnails");
+    let cache = || unichat_store::Thumbnails::new(directory.join("cache"));
+    let id = AttachmentId::new("near");
+    // What is kept, for the photo of the first message.
+    let thumbnail = |messages: &[unichat_core::Message]| {
+        unichat_store::Thumbnail::new(&ConversationId::new("1"), &messages[0].id, &id)
+    };
+    let kept = thumbnail(&messages("1", 1..3));
+    let talking_with_a_photo = || {
+        let (mut window, backend) = scripted();
+        window.state_mut().keep_pictures(cache());
+        open(&mut window, MARIA);
+        let mut history = messages("1", 1..3);
+        history[0].attachments = vec![Attachment {
+            id: id.clone(),
+            kind: AttachmentKind::Image,
+            file_name: "near.png".into(),
+            size_bytes: None,
+        }];
+        backend.answer(&mut window, "1", None, history, None);
+        (window, backend)
+    };
+    let shown = |window: &mut Window| {
+        let started = std::time::Instant::now();
+        while window.query_by_label("Photo: near.png").is_none() {
+            assert!(started.elapsed().as_secs() < 20);
+            window.step();
+        }
+    };
+
+    let (mut window, backend) = talking_with_a_photo();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(40, 30)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let loaded = DomainEvent::MediaLoaded {
+        attachment: id.clone(),
+        bytes: bytes.into_inner().into(),
+    };
+    backend.emit(&mut window, loaded);
+    shown(&mut window);
+    assert!(cache().has(&kept));
+
+    let (mut window, backend) = talking_with_a_photo();
+    shown(&mut window);
+    assert!(backend.requests().is_empty(), "{:?}", backend.requests());
+
+    open(&mut window, "Rust Study Group");
+    backend.emit(&mut window, changed(1, "r", ChangeKind::Removal));
+    assert!(!cache().has(&kept));
+
+    cache().write(&kept, b"kept").unwrap();
+    window.state().drop_kept_data();
+    assert!(!directory.join("cache").exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
