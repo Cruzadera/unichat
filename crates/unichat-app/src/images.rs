@@ -16,6 +16,8 @@ use image::{ImageReader, Limits, imageops::FilterType};
 use unichat_core::{AttachmentId, ConversationId, Message, MessageId};
 use unichat_store::{Thumbnail, Thumbnails};
 
+/// The largest download decoded as a picture.
+const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 /// The most pixels a source may declare: resizing takes several bytes each.
 const MAX_SOURCE_PIXELS: u64 = 40_000_000;
 /// The longest side a source may declare.
@@ -136,7 +138,9 @@ impl Images {
     /// Decodes the bytes of a picture that is still wanted.
     pub(crate) fn loaded(&mut self, ctx: &Context, id: &AttachmentId, bytes: Arc<[u8]>) {
         self.coming.remove(id);
-        if self.entries.contains_key(id) {
+        if bytes.len() > MAX_SOURCE_BYTES {
+            self.failed(id);
+        } else if self.entries.contains_key(id) {
             self.waiting
                 .push_back((id.clone(), Source::Downloaded(bytes)));
             self.decode_next(ctx);

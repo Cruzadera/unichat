@@ -11,7 +11,7 @@ use std::{
 
 use eframe::egui::{CentralPanel, Context, Frame, Margin, RichText, Ui};
 
-use unichat_store::Thumbnails;
+use unichat_store::{Downloads, Thumbnails};
 
 use crate::{
     accounts::{Account, Accounts},
@@ -29,8 +29,8 @@ pub(crate) struct Shell {
     settings: Option<PathBuf>,
     screen: Screen,
     notifier: Arc<dyn Notifier>,
-    /// Where thumbnails are kept.
-    pictures: Option<PathBuf>,
+    /// UniChat's cache: thumbnails and the files opened.
+    cache: Option<PathBuf>,
     form: LoginForm,
     /// Results of the account calls, which block and so run on other threads.
     outcomes: Receiver<Outcome>,
@@ -63,7 +63,7 @@ impl Shell {
             settings,
             screen: Screen::Waiting("Opening your session…"),
             notifier: Arc::new(Silent),
-            pictures: None,
+            cache: None,
             form: LoginForm::default(),
             outcomes,
             outcome_sender,
@@ -82,8 +82,8 @@ impl Shell {
         self
     }
 
-    pub(crate) fn keeping_pictures_in(mut self, directory: Option<PathBuf>) -> Self {
-        self.pictures = directory;
+    pub(crate) fn caching_in(mut self, directory: Option<PathBuf>) -> Self {
+        self.cache = directory;
         self
     }
 
@@ -110,8 +110,9 @@ impl Shell {
                     {
                         Ok(mut app) => {
                             app.notifier = self.notifier.clone();
-                            if let Some(directory) = &self.pictures {
-                                app.keep_pictures(Thumbnails::new(directory.clone()));
+                            if let Some(cache) = &self.cache {
+                                app.keep_pictures(Thumbnails::new(cache.join("thumbnails")));
+                                app.files.store = Some(Downloads::new(cache.join("files")));
                             }
                             Screen::Conversations(Box::new(app))
                         }
@@ -140,8 +141,9 @@ impl Shell {
     fn log_in_because(&mut self, reason: Option<String>) -> Screen {
         self.form.notice = reason;
         // With no session, nothing of its conversations is kept.
-        if let Some(directory) = &self.pictures {
-            let _ = Thumbnails::new(directory.clone()).clear();
+        if let Some(cache) = &self.cache {
+            let _ = Thumbnails::new(cache.join("thumbnails")).clear();
+            let _ = Downloads::new(cache.join("files")).clear();
         }
         Screen::LogIn
     }

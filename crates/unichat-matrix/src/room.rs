@@ -394,6 +394,9 @@ fn message(
                 kind,
                 file_name,
                 size_bytes: content.info["size"].as_u64(),
+                preview: content.info["thumbnail_url"]
+                    .as_str()
+                    .map(AttachmentId::new),
             };
             (caption, vec![attachment])
         }
@@ -556,5 +559,18 @@ mod tests {
         let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
         assert_eq!(received.messages[0].body, "");
         assert_eq!(room.last_message.unwrap().text, "notes.pdf");
+    }
+
+    #[test]
+    fn a_video_brings_its_still_picture() {
+        let events = json!({"timeline": {"events": [
+            {"type": "m.room.message", "event_id": "$1", "sender": "@a", "origin_server_ts": 1,
+             "content": {"msgtype": "m.video", "body": "a.mp4", "url": "mxc://synthetic.test/1",
+                         "info": {"thumbnail_url": "mxc://synthetic.test/2"}}},
+        ]}});
+        let mut room = Room::default();
+        let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
+        let preview = received.messages[0].attachments[0].preview.clone();
+        assert_eq!(preview.unwrap().as_str(), "mxc://synthetic.test/2");
     }
 }

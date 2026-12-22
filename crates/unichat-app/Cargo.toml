@@ -13,6 +13,7 @@ name = "unichat"
 path = "src/main.rs"
 
 [dependencies]
+zbus = "5"
 unichat-core.workspace = true
 unichat-matrix.workspace = true
 unichat-store.workspace = true

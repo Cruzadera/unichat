@@ -203,6 +203,8 @@ pub struct Attachment {
     pub kind: AttachmentKind,
     pub file_name: String,
     pub size_bytes: Option<u64>,
+    /// A still picture of it, loaded like any other.
+    pub preview: Option<AttachmentId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

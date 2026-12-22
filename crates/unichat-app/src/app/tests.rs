@@ -629,6 +629,7 @@ fn bubbles_show_sides_names_days_and_attachments() {
         kind: AttachmentKind::Image,
         file_name: "photo.jpg".into(),
         size_bytes: None,
+        preview: None,
     }];
     incoming.extend([mine, named, photo]);
     // The headings of the two days, wherever the tests run.
@@ -1835,6 +1836,7 @@ fn a_picture_is_asked_for_only_when_on_screen_and_shown_when_it_arrives() {
         kind: AttachmentKind::Image,
         file_name: format!("{id}.png"),
         size_bytes: None,
+        preview: None,
     };
     history[0].attachments = vec![photo("far")];
     history[58].attachments = vec![photo("near")];
@@ -1880,6 +1882,7 @@ fn a_thumbnail_is_kept_reused_and_removed_with_its_message_or_the_session() {
             kind: AttachmentKind::Image,
             file_name: "near.png".into(),
             size_bytes: None,
+            preview: None,
         }];
         backend.answer(&mut window, "1", None, history, None);
         (window, backend)
@@ -1917,4 +1920,106 @@ fn a_thumbnail_is_kept_reused_and_removed_with_its_message_or_the_session() {
     window.state().drop_kept_data();
     assert!(!directory.join("cache").exists());
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[derive(Clone, Default)]
+struct Opened(Arc<Mutex<Vec<std::path::PathBuf>>>);
+
+impl crate::files::Opener for Opened {
+    fn open(&self, path: &std::path::Path) -> bool {
+        self.0.lock().unwrap().push(path.to_owned());
+        true
+    }
+}
+
+fn file(id: &str, kind: AttachmentKind, name: &str, preview: Option<&str>) -> Attachment {
+    Attachment {
+        id: AttachmentId::new(id),
+        kind,
+        file_name: name.into(),
+        size_bytes: Some(2048),
+        preview: preview.map(AttachmentId::new),
+    }
+}
+
+#[test]
+fn a_document_or_video_is_downloaded_once_and_handed_to_the_desktop() {
+    let directory = scratch("attachments");
+    let (mut window, backend) = scripted();
+    let opened = Opened::default();
+    window.state_mut().files.store = Some(unichat_store::Downloads::new(directory.join("files")));
+    window.state_mut().files.opener = Arc::new(opened.clone());
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..3);
+    history[0].attachments = vec![file("doc", AttachmentKind::File, "notes.pdf", None)];
+    history[1].attachments = vec![file("clip", AttachmentKind::Video, "a.mp4", Some("still"))];
+    backend.answer(&mut window, "1", None, history, None);
+    let asked = format!("{:?}", backend.requests());
+    assert!(asked.contains("still") && !asked.contains("doc") && !asked.contains("clip"));
+
+    let card = "Open notes.pdf, File · 2 KB";
+    let until = |window: &mut Window, count: usize| {
+        let started = std::time::Instant::now();
+        while opened.0.lock().unwrap().len() < count {
+            assert!(started.elapsed().as_secs() < 20);
+            window.step();
+        }
+    };
+    window.get_by_label(card).click();
+    window.run();
+    assert!(format!("{:?}", backend.requests()).contains("doc"));
+    window.get_by_label("Open notes.pdf, File · 2 KB, downloading");
+    let loaded = DomainEvent::MediaLoaded {
+        attachment: AttachmentId::new("doc"),
+        bytes: b"%PDF".to_vec().into(),
+    };
+    backend.emit(&mut window, loaded);
+    until(&mut window, 1);
+    let path = opened.0.lock().unwrap()[0].clone();
+    assert_eq!(std::fs::read(&path).unwrap(), b"%PDF");
+
+    // Kept: opened again without downloading.
+    let before = backend.requests().len();
+    window.get_by_label(card).click();
+    window.run();
+    until(&mut window, 2);
+    assert_eq!(backend.requests().len(), before);
+
+    window.get_by_label("Open video: a.mp4").click();
+    window.run();
+    let failed = DomainEvent::MediaFailed {
+        attachment: AttachmentId::new("clip"),
+        error: BackendError::Unavailable("gone".into()),
+    };
+    assert!(format!("{:?}", backend.requests()).contains("clip"));
+    backend.emit(&mut window, failed);
+
+    backend.emit(&mut window, changed(1, "r", ChangeKind::Removal));
+    assert!(!path.exists());
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_program_is_not_opened_and_does_not_hide_behind_a_video_picture() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..3);
+    history[0].attachments = vec![file("doc", AttachmentKind::File, "a.desktop", None)];
+    let exe = file(
+        "clip",
+        AttachmentKind::Video,
+        "holiday.mp4\u{200b}.exe",
+        Some("still"),
+    );
+    history[1].attachments = vec![exe];
+    backend.answer(&mut window, "1", None, history, None);
+    let before = backend.requests().len();
+    for card in [
+        "Open a.desktop, File · 2 KB, not opened by UniChat",
+        "Open holiday.mp4.exe, Video · 2 KB, not opened by UniChat",
+    ] {
+        window.get_by_label(card).click();
+        window.run();
+    }
+    assert_eq!(backend.requests().len(), before);
 }

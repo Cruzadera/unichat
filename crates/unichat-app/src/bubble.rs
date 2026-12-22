@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Galley, OpenUrl, Pos2, Rect, Response, Role,
-    Sense, Stroke, StrokeKind, TextFormat, Ui, Vec2, WidgetInfo, pos2,
+    Sense, Shape, Stroke, StrokeKind, TextFormat, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     text_selection::LabelSelectionState,
     vec2,
@@ -12,9 +12,11 @@ use eframe::egui::{
 use unichat_core::{
     Attachment, AttachmentKind, DELETED_TEXT, Message, MessageId, Reaction, Reply, Span, SpanStyle,
 };
+use unichat_store::safe_name;
 
 use crate::{
     actions::{self, Action},
+    files::{self, Files, Status},
     images::{Images, Picture},
     theme,
 };
@@ -32,6 +34,8 @@ pub(crate) enum Clicked {
     /// The message its quote shows.
     Quote(MessageId),
     Action(Action),
+    /// An attachment to open.
+    Open(Attachment),
 }
 
 /// Draws the message at the side of whoever sent it and returns where.
@@ -40,6 +44,7 @@ pub(crate) fn show(
     message: &Message,
     time: &str,
     images: &mut Images,
+    files: &Files,
 ) -> (Rect, Option<Clicked>) {
     let widest = ui.available_width() * MAX_WIDTH;
     let (job, links) = layout(&content(message), widest);
@@ -61,7 +66,14 @@ pub(crate) fn show(
     // A fixed box, so that nothing moves when a picture arrives.
     let photo = vec2(widest.min(PHOTO.x), PHOTO.y);
     let photos_height = photos.len() as f32 * (photo.y + QUOTE_GAP);
-    let photos_width = if photos.is_empty() { 0.0 } else { photo.x };
+    let cards: Vec<&Attachment> = cards(message).collect();
+    let card = vec2(widest.min(PHOTO.x), CARD);
+    let cards_height = cards.len() as f32 * (card.y + QUOTE_GAP);
+    let photos_width = if photos.is_empty() && cards.is_empty() {
+        0.0
+    } else {
+        photo.x
+    };
     // Only a picture: there is no line of text to make room for.
     let text_height = if galley.text().is_empty() {
         0.0
@@ -75,7 +87,7 @@ pub(crate) fn show(
             .max(time_galley.size().x)
             .max(quote_size.x)
             .max(photos_width),
-        text_height + time_galley.size().y + quote_size.y + photos_height,
+        text_height + time_galley.size().y + quote_size.y + photos_height + cards_height,
     ) + 2.0 * PADDING;
     let row = vec2(ui.available_width(), size.y);
     let (row, _) = ui.allocate_exact_size(row, Sense::hover());
@@ -87,7 +99,8 @@ pub(crate) fn show(
     let bubble = Rect::from_min_size(pos2(left, row.top()), size);
 
     let photos_at = bubble.min + PADDING + vec2(0.0, quote_size.y);
-    let text_at = photos_at + vec2(0.0, photos_height);
+    let cards_at = photos_at + vec2(0.0, photos_height);
+    let text_at = cards_at + vec2(0.0, cards_height);
     let mut go_to = None;
     let mut action = None;
     // Under the text, for what is done on the rest of the bubble.
@@ -112,7 +125,7 @@ pub(crate) fn show(
     let edited = if message.edited { ", edited" } else { "" };
     response.widget_info(|| {
         let said = match galley.text() {
-            "" => "Photo",
+            "" => cards.first().map_or("Photo", |a| kind_name(a.kind)),
             text => text,
         };
         let name = format!("{who}: {said}{edited}, {time}");
@@ -136,9 +149,37 @@ pub(crate) fn show(
             Rect::from_min_size(photos_at + vec2(0.0, down), photo)
         })
         .collect();
+    let mut open = None;
+    let mut card_areas = Vec::new();
+    for (n, attachment) in cards.iter().enumerate() {
+        let down = n as f32 * (card.y + QUOTE_GAP);
+        let area = Rect::from_min_size(cards_at + vec2(0.0, down), card);
+        if sense_card(ui, message, attachment, area, files) {
+            open = Some((*attachment).clone());
+        }
+        card_areas.push((*attachment, area));
+    }
+    let mut videos = Vec::new();
+    for (attachment, area) in photos.iter().zip(&areas) {
+        if attachment.kind == AttachmentKind::Video {
+            let id = ui
+                .scope_id()
+                .with(("play", message.id.as_str(), attachment.id.as_str()));
+            let play = ui.interact(*area, id, Sense::click());
+            let name = format!("Open video: {}", safe_name(&attachment.file_name));
+            play.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            if play.clicked() {
+                open = Some((*attachment).clone());
+            }
+            videos.push((*area, files.status(&attachment.id)));
+        }
+    }
     let pill = reactions(ui, message, bubble);
     let drawn = pill.map_or(bubble, |pill| bubble.union(pill));
-    let clicked = go_to.map(Clicked::Quote).or(action.map(Clicked::Action));
+    let clicked = go_to
+        .map(Clicked::Quote)
+        .or(open.map(Clicked::Open))
+        .or(action.map(Clicked::Action));
     if !ui.is_rect_visible(bubble) {
         return (drawn, clicked);
     }
@@ -153,8 +194,21 @@ pub(crate) fn show(
         quote.paint(ui, area);
     }
     for (attachment, area) in photos.iter().zip(areas) {
-        images.belongs(&attachment.id, message);
-        paint_photo(ui, attachment, area, images);
+        // A video is shown by its still picture.
+        let mut still = (*attachment).clone();
+        if let Some(preview) = &still.preview
+            && still.kind == AttachmentKind::Video
+        {
+            still.id = preview.clone();
+        }
+        images.belongs(&still.id, message);
+        paint_photo(ui, &still, area, images);
+    }
+    for (area, status) in videos {
+        paint_play(ui, area, status);
+    }
+    for (attachment, area) in card_areas {
+        paint_card(ui, attachment, area, files.status(&attachment.id));
     }
     if let Some(pill) = pill {
         paint_reactions(ui, message, pill);
@@ -182,8 +236,147 @@ const PHOTO: Vec2 = vec2(260.0, 195.0);
 /// The pictures a message shows.
 fn photos(message: &Message) -> impl Iterator<Item = &Attachment> {
     let shown = message.attachments.iter();
-    shown.filter(|a| a.kind == AttachmentKind::Image && !message.deleted)
+    shown.filter(move |a| drawn(a) && !message.deleted)
 }
+
+/// Whether an attachment is shown as a picture.
+fn drawn(attachment: &Attachment) -> bool {
+    match attachment.kind {
+        AttachmentKind::Image => true,
+        // Only what is really a video hides its name behind a picture.
+        AttachmentKind::Video => {
+            attachment.preview.is_some() && files::is_video(&attachment.file_name)
+        }
+        AttachmentKind::Audio | AttachmentKind::File => false,
+    }
+}
+
+/// The attachments shown as a card that opens them.
+fn cards(message: &Message) -> impl Iterator<Item = &Attachment> {
+    let shown = message.attachments.iter();
+    shown.filter(move |a| !drawn(a) && !message.deleted)
+}
+
+const fn kind_name(kind: AttachmentKind) -> &'static str {
+    match kind {
+        AttachmentKind::Image => "Photo",
+        AttachmentKind::Video => "Video",
+        AttachmentKind::Audio => "Audio",
+        AttachmentKind::File => "File",
+    }
+}
+
+/// The kind of an attachment and, when known, its size.
+fn detail(attachment: &Attachment) -> String {
+    let kind = kind_name(attachment.kind);
+    match attachment.size_bytes {
+        None => kind.into(),
+        Some(bytes) if bytes < 1024 => format!("{kind} · {bytes} B"),
+        Some(bytes) if bytes < 1024 * 1024 => format!("{kind} · {} KB", bytes / 1024),
+        Some(bytes) => format!("{kind} · {:.1} MB", bytes as f64 / (1024.0 * 1024.0)),
+    }
+}
+
+/// Whether the card was clicked.
+fn sense_card(
+    ui: &Ui,
+    message: &Message,
+    attachment: &Attachment,
+    area: Rect,
+    files: &Files,
+) -> bool {
+    let id = ui
+        .scope_id()
+        .with(("card", message.id.as_str(), attachment.id.as_str()));
+    let response = ui.interact(area, id, Sense::click());
+    let state = match files.status(&attachment.id) {
+        _ if !files::can_open(&attachment.file_name) => ", not opened by UniChat",
+        Status::Idle => "",
+        Status::Downloading => ", downloading",
+        Status::Failed => ", could not be opened",
+    };
+    let name = format!(
+        "Open {}, {}{state}",
+        safe_name(&attachment.file_name),
+        detail(attachment)
+    );
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    response.clicked()
+}
+
+fn paint_card(ui: &Ui, attachment: &Attachment, area: Rect, status: Status) {
+    let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    painter.rect_filled(area, CornerRadius::same(8), theme::CONTENT);
+    let disc = pos2(area.left() + 28.0, area.center().y);
+    painter.circle_filled(disc, 18.0, theme::ACCENT.gamma_multiply(0.25));
+    painter.text(
+        disc,
+        Align2::CENTER_CENTER,
+        "⬇",
+        theme::regular(16.0),
+        theme::ACCENT,
+    );
+    let at = pos2(area.left() + 56.0, area.center().y);
+    // Shortened in the middle: the end says what kind of file it is.
+    let room = area.right() - at.x - 8.0;
+    let name: Vec<char> = safe_name(&attachment.file_name).chars().collect();
+    let layout = |text: String| painter.layout_no_wrap(text, theme::regular(14.0), theme::TEXT);
+    let mut shown = layout(name.iter().collect());
+    let mut head = name.len().saturating_sub(10);
+    while shown.size().x > room && head > 0 {
+        head -= 1;
+        let tail = name.len().saturating_sub(9);
+        let parts = name[..head].iter().chain(&['…']).chain(&name[tail..]);
+        shown = layout(parts.collect());
+    }
+    painter.galley(at - vec2(0.0, shown.size().y), shown, theme::TEXT);
+    let below = match status {
+        _ if !files::can_open(&attachment.file_name) => {
+            "UniChat does not open this kind of file".into()
+        }
+        Status::Idle => detail(attachment),
+        Status::Downloading => "Downloading…".into(),
+        Status::Failed => "Could not be opened. Click to retry.".into(),
+    };
+    painter.text(
+        at + vec2(0.0, 2.0),
+        Align2::LEFT_TOP,
+        below,
+        theme::regular(12.0),
+        theme::MUTED_TEXT,
+    );
+}
+
+fn paint_play(ui: &Ui, area: Rect, status: Status) {
+    let painter = ui.painter();
+    let center = area.center();
+    painter.circle_filled(center, 22.0, theme::CONTENT.gamma_multiply(0.8));
+    let tip = [
+        center + vec2(-6.0, -10.0),
+        center + vec2(11.0, 0.0),
+        center + vec2(-6.0, 10.0),
+    ];
+    painter.add(Shape::convex_polygon(
+        tip.to_vec(),
+        theme::TEXT,
+        Stroke::NONE,
+    ));
+    let note = match status {
+        Status::Idle => return,
+        Status::Downloading => "Downloading…",
+        Status::Failed => "Could not be opened. Click to retry.",
+    };
+    painter.text(
+        center + vec2(0.0, 40.0),
+        Align2::CENTER_CENTER,
+        note,
+        theme::regular(12.0),
+        theme::TEXT,
+    );
+}
+
+/// The room a card takes.
+const CARD: f32 = 52.0;
 
 /// Draws a picture within `area`, keeping its shape.
 fn paint_photo(ui: &Ui, attachment: &Attachment, area: Rect, images: &mut Images) {
@@ -417,7 +610,7 @@ fn link_at<'a>(galley: &Galley, links: &'a [Arc<str>], position: Pos2) -> Option
     links.get(index as usize)
 }
 
-/// The attachments as lines of their own, then the text.
+/// The text of a message; its attachments are drawn apart.
 fn content(message: &Message) -> Vec<Span> {
     if message.deleted {
         return vec![Span {
@@ -429,39 +622,11 @@ fn content(message: &Message) -> Vec<Span> {
             link: None,
         }];
     }
-    let plain = |text: String| Span {
-        text,
-        ..Span::default()
-    };
-    let mut lines: Vec<_> = message
-        .attachments
-        .iter()
-        // Pictures are drawn, not named.
-        .filter(|attachment| attachment.kind != AttachmentKind::Image)
-        .map(|attachment| {
-            let kind = match attachment.kind {
-                AttachmentKind::Image => "Photo",
-                AttachmentKind::Video => "Video",
-                AttachmentKind::Audio => "Audio",
-                AttachmentKind::File => "File",
-            };
-            format!("{kind}: {}", attachment.file_name)
-        })
-        .collect();
-    let text = if message.spans.is_empty() {
+    if message.spans.is_empty() {
         linkified(&message.body)
     } else {
         message.spans.clone()
-    };
-    if !text.is_empty() && !lines.is_empty() {
-        lines.push(String::new());
     }
-    let mut content = Vec::new();
-    if !lines.is_empty() {
-        content.push(plain(lines.join("\n")));
-    }
-    content.extend(text);
-    content
 }
 
 /// Unformatted text with its `http` and `https` addresses as links.

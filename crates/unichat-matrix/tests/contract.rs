@@ -1434,7 +1434,7 @@ fn a_mute_made_elsewhere_mutes_the_conversation_until_it_ends() {
 fn an_attachment_is_downloaded_and_a_missing_or_huge_one_reported() {
     let server = Homeserver::start();
     server.set_media("synthetic.test/small", vec![7; 32]);
-    server.set_media("synthetic.test/huge", vec![0; 21 * 1024 * 1024]);
+    server.set_media("synthetic.test/huge", vec![0; 101 * 1024 * 1024]);
     let client = Client::connected(&server);
     let ask = |media: &str| {
         let id = AttachmentId::new(format!("mxc://synthetic.test/{media}"));
