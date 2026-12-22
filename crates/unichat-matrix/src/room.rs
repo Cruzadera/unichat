@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
-    ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Reply, Timestamp,
+    ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Pinned, Reply,
+    Timestamp,
 };
 
 use crate::{
@@ -26,6 +27,7 @@ pub(crate) struct Room {
     /// The room's picture, and those of its members.
     avatar: Option<String>,
     faces: BTreeMap<String, String>,
+    pinned: Vec<Pinned>,
     heroes: Vec<String>,
     /// The network each bridge event names, by event type and state key.
     bridges: BTreeMap<(String, String), Network>,
@@ -192,6 +194,7 @@ impl Room {
             "m.room.create" => self.is_space = content["type"] == "m.space",
             "m.room.name" => self.name = text("name"),
             "m.room.avatar" => self.avatar = picture(content, "url"),
+            "m.room.pinned_events" => self.pinned = pinned(content),
             "m.room.canonical_alias" => self.alias = text("alias"),
             "m.room.member" => {
                 self.members.insert(key.into(), text("displayname"));
@@ -228,6 +231,7 @@ impl Room {
             muted: muted(self.muted_until),
             marked_unread: self.unread.only_marked(),
             avatar: self.picture().map(AttachmentId::new),
+            pinned: self.pinned.clone(),
         })
     }
 
@@ -270,6 +274,36 @@ impl Room {
             heroes.join(", ")
         }
     }
+}
+
+/// The most pins kept of a conversation.
+const PINS: usize = 100;
+
+/// The pinned messages, with what the backend says of each: the standard only
+/// lists their IDs.
+fn pinned(content: &Value) -> Vec<Pinned> {
+    let details = content["com.tuimessenger.pinned"].as_array();
+    let ids = content["pinned"].as_array();
+    let ids = ids.into_iter().flatten().filter_map(Value::as_str);
+    let mut pins: Vec<Pinned> = ids
+        .rev()
+        .take(PINS)
+        .map(|id| {
+            let mut details = details.into_iter().flatten();
+            let detail = details.find(|detail| detail["event_id"] == id);
+            let text = |field: &str| {
+                let value = detail.and_then(|detail| detail[field].as_str());
+                value.unwrap_or_default().trim().to_owned()
+            };
+            Pinned {
+                id: MessageId::new(id),
+                sender_name: text("sender_name"),
+                text: text("body"),
+            }
+        })
+        .collect();
+    pins.reverse();
+    pins
 }
 
 /// The address of a picture on the backend, when `content` names one.
@@ -676,5 +710,23 @@ mod tests {
             update(json!([face(ada, "https://example.invalid/a.png")]), &[ada]),
             None
         );
+    }
+
+    #[test]
+    fn pinned_messages_follow_the_room_state() {
+        let state = |content: serde_json::Value| json!([{"type": "m.room.pinned_events", "state_key": "", "content": content}]);
+        let pinned = room(state(json!({
+            "pinned": ["$1", "$2"],
+            "com.tuimessenger.pinned": [{"event_id": "$2", "sender_name": "Ada", "body": "Friday"}],
+        })));
+        let pins = pinned.conversation("!r").unwrap().pinned;
+        assert_eq!(pins.len(), 2);
+        assert_eq!((pins[0].id.as_str(), pins[0].text.as_str()), ("$1", ""));
+        assert_eq!(
+            (pins[1].sender_name.as_str(), pins[1].text.as_str()),
+            ("Ada", "Friday")
+        );
+        let none = update(pinned, state(json!({"pinned": []})));
+        assert!(none.conversation("!r").unwrap().pinned.is_empty());
     }
 }

@@ -13,7 +13,7 @@ pub use conversation_list::ConversationList;
 pub use model::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, Contact, ContactId, Conversation,
     ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Notification,
-    PageToken, Quote, Reaction, Reply, Span, SpanStyle, Timestamp,
+    PageToken, Pinned, Quote, Reaction, Reply, Span, SpanStyle, Timestamp,
 };
 pub use port::{
     BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend, UPLOAD_LIMIT, Upload,

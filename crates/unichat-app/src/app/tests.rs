@@ -12,7 +12,7 @@ use egui_kittest::{
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
     EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, Notification,
-    PageToken, Profile, Reply, Span, Timestamp, Upload,
+    PageToken, Pinned, Profile, Reply, Span, Timestamp, Upload,
 };
 
 use super::*;
@@ -102,6 +102,7 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
         muted: false,
         marked_unread: false,
         avatar: None,
+        pinned: Vec::new(),
     }
 }
 
@@ -2276,4 +2277,38 @@ fn profiles_are_imported_once_and_never_replace_one() {
     assert_eq!(profiles.active, None);
     assert_eq!(std::fs::read_to_string(&source).unwrap(), yaml);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_pinned_message_is_shown_and_gone_to_loading_older_ones() {
+    let (mut window, backend) = scripted();
+    let mut pinned = conversation(1, Network::WhatsApp, MARIA, 0);
+    pinned.pinned = vec![Pinned {
+        id: MessageId::new("1-60"),
+        sender_name: "Ada".into(),
+        text: "The address".into(),
+    }];
+    backend.emit(
+        &mut window,
+        DomainEvent::ConversationsReplaced(vec![pinned]),
+    );
+    open(&mut window, MARIA);
+    backend.answer(
+        &mut window,
+        "1",
+        None,
+        messages("1", 100..150),
+        Some("t100"),
+    );
+    assert_eq!(backend.asked().len(), 1);
+    let bar = window.get_by_label_contains("Ada: The address");
+    assert!(bar.rect().height() > 30.0, "the message has its own row");
+    bar.click();
+    window.run();
+    let older = ("1".to_owned(), Some("t100".to_owned()));
+    assert_eq!(backend.asked(), [newest("1"), older]);
+    backend.answer(&mut window, "1", Some("t100"), messages("1", 50..100), None);
+    window.run();
+    let top = top_of(&window, "Message 60.");
+    assert!((0.0..700.0).contains(&top), "not in view: {top}");
 }

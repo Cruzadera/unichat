@@ -10,6 +10,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - Reading history, and sending text, replies, reactions and files.
 - Pictures in the conversation, and opening attachments through the desktop.
 - Stickers, voice notes with their duration, and WhatsApp polls as text.
+- The pinned messages of a conversation above it, when the backend lists them.
 - Profiles that choose which conversations are shown, and pinned conversations.
 - Desktop notifications, and a tray icon with the number of chats waiting.
 - Choosing whether to send read receipts and typing notices.

@@ -23,6 +23,7 @@ fn conversation() -> Conversation {
         muted: false,
         marked_unread: false,
         avatar: None,
+        pinned: Vec::new(),
     }
 }
 

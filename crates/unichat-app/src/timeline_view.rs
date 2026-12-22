@@ -1,11 +1,11 @@
 //! The messages of the open conversation, newest at the bottom.
 
 use eframe::egui::{
-    Align, Frame, Label, Layout, Panel, Popup, PopupCloseBehavior, Pos2, RichText, ScrollArea, Ui,
-    vec2,
+    Align, Button, Frame, Label, Layout, Panel, Popup, PopupCloseBehavior, Pos2, RichText,
+    ScrollArea, TextFormat, Ui, text::LayoutJob, vec2,
 };
 use jiff::Zoned;
-use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Timeline};
+use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Pinned, Timeline};
 
 use crate::{
     actions::Action,
@@ -27,6 +27,9 @@ pub(crate) enum Request {
     React(Box<Message>, &'static str),
 }
 
+/// How far back a pinned message is looked for.
+const PAGES_TO_SEEK: u8 = 20;
+
 pub(crate) struct TimelineView {
     pub(crate) timeline: Timeline,
     /// The attachment clicked, for the application to open.
@@ -39,6 +42,10 @@ pub(crate) struct TimelineView {
     anchor: Option<(MessageId, f32)>,
     /// The message a clicked quote leads to, brought into view when drawn.
     go_to: Option<MessageId>,
+    /// A pinned message not loaded yet, and the older pages left to look in.
+    seeking: Option<(MessageId, u8)>,
+    /// Which pin the bar shows, counted back from the latest.
+    pin: usize,
     /// The message the full emoji picker is open for, and where.
     picking: Option<(MessageId, Pos2)>,
     search: String,
@@ -58,6 +65,8 @@ impl TimelineView {
             jumps: 0,
             anchor: None,
             go_to: None,
+            seeking: None,
+            pin: 0,
             picking: None,
             search: String::new(),
             requested: None,
@@ -110,9 +119,74 @@ impl TimelineView {
         if !self.timeline.is_at_latest() {
             self.timeline.load_latest();
         }
+        self.seeking = None;
         // A new scroll area starts at the bottom.
         self.jumps += 1;
         self.anchor = None;
+    }
+
+    /// The bar over the history: a click leads to the message it names and
+    /// moves on to the pin before it.
+    pub(crate) fn show_pins(&mut self, ui: &mut Ui, pins: &[Pinned]) {
+        if pins.is_empty() {
+            return;
+        }
+        let back = self.pin % pins.len();
+        let at = pins.len() - 1 - back;
+        let pin = &pins[at];
+        let title = if pins.len() == 1 {
+            "Pinned message".to_owned()
+        } else {
+            format!("Pinned message {} of {}", at + 1, pins.len())
+        };
+        let line = pin.text.lines().next().unwrap_or_default();
+        let line = match (pin.sender_name.as_str(), line) {
+            (_, "") => "Show it".to_owned(),
+            ("", line) => line.to_owned(),
+            (who, line) => format!("{who}: {line}"),
+        };
+        Panel::top("pins").frame(Frame::new()).show(ui, |ui| {
+            let mut text = LayoutJob::default();
+            let title = format!("📌 {title}\n");
+            let font = theme::semibold(12.0);
+            text.append(&title, 0.0, TextFormat::simple(font, theme::ACCENT));
+            let font = theme::regular(13.0);
+            text.append(&line, 0.0, TextFormat::simple(font, theme::TEXT));
+            // Two rows, each cut rather than wrapped: a button's own
+            // truncation would keep only the title.
+            let padding = 2.0 * ui.spacing().button_padding.x;
+            text.wrap.max_width = ui.available_width() - padding;
+            text.wrap.max_rows = 2;
+            text.wrap.break_anywhere = true;
+            let galley = ui.painter().layout_job(text);
+            let button = Button::new(galley)
+                .fill(theme::FIELD)
+                .min_size(vec2(ui.available_width(), 0.0));
+            if ui.add(button).clicked() {
+                self.seeking = Some((pin.id.clone(), PAGES_TO_SEEK));
+                self.pin = back + 1;
+                ui.ctx().request_repaint();
+            }
+        });
+    }
+
+    /// Goes to the pinned message once it is loaded, loading older pages for
+    /// it while there are some.
+    fn seek(&mut self, ui: &Ui) {
+        let Some((id, pages)) = self.seeking.clone() else {
+            return;
+        };
+        if self.timeline.messages().any(|message| message.id == id) {
+            self.go_to = Some(id);
+            self.seeking = None;
+            ui.ctx().request_repaint();
+        } else if matches!(self.timeline.load(), Load::Idle) {
+            let more = pages > 0 && self.timeline.has_older();
+            if more {
+                self.timeline.load_older();
+            }
+            self.seeking = more.then(|| (id, pages - 1));
+        }
     }
 
     /// `name` is the conversation's, which its own messages need not repeat.
@@ -128,6 +202,7 @@ impl TimelineView {
             self.show_without_messages(ui);
             return;
         }
+        self.seek(ui);
         self.show_latest(ui);
         let output = ScrollArea::vertical()
             .id_salt(("timeline", self.opening, self.jumps))
