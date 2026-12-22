@@ -322,3 +322,24 @@ fn empty_pages_that_lead_in_circles_end_the_history() {
     assert!(!timeline.has_older());
     assert_eq!(shown(&timeline), range(100..150));
 }
+
+#[test]
+fn a_busy_conversation_does_not_ask_for_the_newest_page_forever() {
+    let mut timeline = Timeline::new(room());
+    timeline.take_request();
+    timeline.apply(&failed(None));
+    for n in 1000..1400 {
+        timeline.apply(&live(n));
+    }
+    timeline.retry();
+    let mut newest = 1400;
+    let mut requests = 0;
+    while timeline.take_request().is_some() {
+        requests += 1;
+        assert!(requests <= 2, "endless requests");
+        timeline.apply(&live(newest));
+        newest += 1;
+        timeline.apply(&loaded(None, newest - 50..newest));
+    }
+    assert_eq!(shown(&timeline), range(newest - 50..newest));
+}

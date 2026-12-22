@@ -246,24 +246,27 @@ impl Timeline {
         self.fruitless.clear();
         let mut messages = self.unknown(messages);
         messages.drain(..messages.len().saturating_sub(MAX_MESSAGES));
-        for message in &self.arrived {
-            if !messages.iter().any(|known| known.id == message.id) {
-                let after = messages
-                    .iter()
-                    .rposition(|known| known.sent_at <= message.sent_at);
-                // Between it and the page others may be missing; it comes with
-                // the older pages.
-                if after.is_none() && older.is_some() && !messages.is_empty() {
-                    continue;
-                }
-                messages.insert(after.map_or(0, |index| index + 1), message.clone());
+        let mut missing = Vec::new();
+        for message in self.arrived.drain(..) {
+            if messages.iter().any(|known| known.id == message.id) {
+                continue;
             }
+            let after = messages
+                .iter()
+                .rposition(|known| known.sent_at <= message.sent_at);
+            // Between it and the page others may be missing; it comes with
+            // the older pages.
+            if after.is_none() && older.is_some() && !messages.is_empty() {
+                continue;
+            }
+            messages.insert(after.map_or(0, |index| index + 1), message.clone());
+            missing.push(message);
         }
         self.pages.push_back(Page { older, messages });
         if std::mem::take(&mut self.stale) {
+            // The next answer may miss them too.
+            self.arrived = missing;
             self.want(None);
-        } else {
-            self.arrived.clear();
         }
         self.evict_oldest();
     }
