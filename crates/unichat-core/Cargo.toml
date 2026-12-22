@@ -1,0 +1,16 @@
+[package]
+name = "unichat-core"
+description = "UniChat domain model and backend port, free of I/O and UI types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Folds accents so that a search for "maria" finds "María".
+unicode-normalization = "0.1"
+
+[lints]
+workspace = true
