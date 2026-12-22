@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>UniChat</title>
+  <!-- Two conversations that become one. -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1e1e2e"/>
+  <path fill="#89b4fa" d="M36 24h40a18 18 0 0 1 18 18v14a18 18 0 0 1-18 18H44L24 88l5-19a18 18 0 0 1-11-17V42a18 18 0 0 1 18-18z"/>
+  <path fill="#f9e2af" stroke="#1e1e2e" stroke-width="6" stroke-linejoin="round" d="M55 48h37a18 18 0 0 1 18 18v12a18 18 0 0 1-12 17l6 19-22-16H55a18 18 0 0 1-18-18V66a18 18 0 0 1 18-18z"/>
+  <g fill="#1e1e2e">
+    <circle cx="59" cy="72" r="5"/>
+    <circle cx="74" cy="72" r="5"/>
+    <circle cx="89" cy="72" r="5"/>
+  </g>
+</svg>
