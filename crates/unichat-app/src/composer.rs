@@ -1,7 +1,7 @@
 //! Where messages are written: the drafts, the emoji picker, and the texts
 //! that could not be sent.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
 
 use eframe::egui::{
     Button, CornerRadius, Event, Id, Key, KeyboardShortcut, Label, Margin, Modifiers, Popup,
@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 use unichat_core::{BackendError, Change, ChangeKind, ConversationId, Message, MessageId};
 
-use crate::{emoji, theme};
+use crate::{attach::Attach, emoji, theme};
 
 /// How tall the field and the list of failed texts grow before they scroll.
 const MAX_HEIGHT: f32 = 120.0;
@@ -25,6 +25,7 @@ const CELL: f32 = 30.0;
 
 #[derive(Default)]
 pub(crate) struct Composer {
+    pub(crate) files: Attach,
     /// What was written and not sent in each conversation.
     drafts: HashMap<ConversationId, String>,
     search: String,
@@ -54,6 +55,8 @@ struct Failed {
 pub(crate) struct Outgoing {
     pub(crate) body: String,
     pub(crate) reply_to: Option<MessageId>,
+    /// Sent instead of a text, which goes as the caption of the first.
+    pub(crate) files: Vec<PathBuf>,
 }
 
 impl Composer {
@@ -148,7 +151,14 @@ impl Composer {
 
     /// Returns a text to send to `conversation`.
     pub(crate) fn show(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Outgoing> {
-        let resend = self.show_failed(ui, conversation);
+        let mut resend = self.show_failed(ui, conversation);
+        if let Some(upload) = self.files.show(ui, conversation) {
+            resend = Some(Outgoing {
+                body: upload.caption,
+                reply_to: upload.reply_to,
+                files: vec![upload.path],
+            });
+        }
         let id = Id::unique(("composer", conversation.as_str()));
         self.show_unreacted(ui, conversation);
         self.show_reply(ui, conversation);
@@ -162,8 +172,13 @@ impl Composer {
         let mut picked = None;
         ui.horizontal(|ui| {
             let spacing = ui.spacing().item_spacing.x;
-            let width = ui.available_width() - EMOJI_BUTTON - SEND_BUTTON - 2.0 * spacing;
+            let width = ui.available_width() - 2.0 * EMOJI_BUTTON - SEND_BUTTON - 3.0 * spacing;
             let width = width.max(0.0);
+            let attach = ui.add(Button::new("+").min_size(vec2(EMOJI_BUTTON, ROW_HEIGHT)));
+            name(ui, &attach, Role::Button, "Attach files");
+            if attach.clicked() {
+                self.files.pick(ui.ctx(), conversation);
+            }
             ui.allocate_ui(vec2(width, 0.0), |ui| {
                 ScrollArea::vertical()
                     .max_height(MAX_HEIGHT)
@@ -201,7 +216,7 @@ impl Composer {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         let text = draft.trim();
-        if (entered || clicked) && !text.is_empty() {
+        if (entered || clicked) && (!text.is_empty() || self.files.has_chosen(conversation)) {
             let text = text.to_owned();
             draft.clear();
             self.wrote = false;
@@ -209,6 +224,7 @@ impl Composer {
             return Some(Outgoing {
                 body: text,
                 reply_to,
+                files: self.files.take(conversation),
             });
         }
         resend
@@ -302,6 +318,7 @@ impl Composer {
             Outgoing {
                 body: failed.body,
                 reply_to: failed.reply_to,
+                files: Vec::new(),
             }
         })
     }

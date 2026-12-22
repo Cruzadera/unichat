@@ -9,7 +9,7 @@ use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ConnectionState,
     ContactId, Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId,
     MessagePreview, MessagingBackend, Network, PageToken, Reaction, Reply, Span, SpanStyle,
-    Timestamp,
+    Timestamp, Upload,
 };
 
 const OWNER: &str = "synthetic-owner";
@@ -373,6 +373,24 @@ impl MessagingBackend for SyntheticBackend {
             self.conversations.clone(),
         ));
         *self.sink.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
+        Ok(())
+    }
+
+    fn send_file(
+        &self,
+        conversation: &ConversationId,
+        upload: &Upload,
+    ) -> Result<(), BackendError> {
+        self.conversation(conversation)?;
+        let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
+        let sink = sink
+            .as_ref()
+            .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        // Nothing is read or sent: there is nowhere to send it.
+        sink.emit(DomainEvent::FileSent {
+            conversation_id: conversation.clone(),
+            upload: upload.clone(),
+        });
         Ok(())
     }
 

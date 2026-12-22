@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use unichat_core::{
     AttachmentId, BackendError, ContactId, Conversation, ConversationId, ConversationList,
     DomainEvent, EventSink, Message, MessageId, MessagingBackend, Network, Notification, PageToken,
-    Timestamp,
+    Timestamp, Upload,
 };
 
 #[derive(Default)]
@@ -47,6 +47,10 @@ impl MessagingBackend for FakeBackend {
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         events.emit(DomainEvent::ConversationsReplaced(vec![conversation()]));
         *self.sink.lock().unwrap() = Some(events);
+        Ok(())
+    }
+
+    fn send_file(&self, _: &ConversationId, _: &Upload) -> Result<(), BackendError> {
         Ok(())
     }
 

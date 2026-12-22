@@ -40,6 +40,8 @@ impl ConversationList {
             DomainEvent::ConnectionChanged(_)
             | DomainEvent::SendFailed { .. }
             | DomainEvent::ReactionFailed { .. }
+            | DomainEvent::FileSent { .. }
+            | DomainEvent::FileFailed { .. }
             | DomainEvent::MediaLoaded { .. }
             | DomainEvent::MediaFailed { .. }
             | DomainEvent::TypingChanged { .. }

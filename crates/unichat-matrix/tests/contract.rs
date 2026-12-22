@@ -11,7 +11,7 @@ use unichat_core::{
     AttachmentId, AttachmentKind, BackendError, Change, ChangeKind,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
     Conversation, ConversationId, DELETED_TEXT, DomainEvent, Message, MessageId, MessagingBackend,
-    Network, PageToken, Secret,
+    Network, PageToken, Secret, UPLOAD_LIMIT, Upload,
 };
 use unichat_matrix::{LoginError, MatrixBackend, RetryDelay, Session, login, logout};
 
@@ -1456,4 +1456,72 @@ fn an_attachment_is_downloaded_and_a_missing_or_huge_one_reported() {
     for sneaky in [".\t.", ".\n.", "."] {
         assert_eq!(ask(sneaky), None, "{sneaky:?}");
     }
+}
+
+// Uploads
+
+#[test]
+fn a_file_is_uploaded_and_sent_or_reported() {
+    let server = Homeserver::start();
+    server.load_sample(1_700_000_000_000);
+    let client = Client::connected(&server);
+    let directory = std::env::temp_dir().join(format!("unichat-upload-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let file = |name: &str, size: u64| {
+        let path = directory.join(name);
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(size).unwrap();
+        path
+    };
+    let room = ConversationId::new("!rust:synthetic.test");
+    let send = |path: std::path::PathBuf, caption: &str| {
+        let upload = Upload {
+            path,
+            caption: caption.into(),
+            reply_to: None,
+        };
+        client.backend.send_file(&room, &upload).unwrap();
+        loop {
+            match client.next() {
+                DomainEvent::FileSent { .. } => return Ok(()),
+                DomainEvent::FileFailed { error, .. } => return Err(error.to_string()),
+                _ => {}
+            }
+        }
+    };
+
+    assert_eq!(send(file("a.png", 32), ""), Ok(()));
+    let limit = UPLOAD_LIMIT;
+    assert_eq!(send(file("edge.bin", limit), "Whole"), Ok(()));
+    let too_large = send(file("over.bin", limit + 1), "");
+    assert_eq!(too_large, Err("larger than 100 MB".into()));
+    assert_eq!(
+        server.uploads(),
+        [
+            ("a.png".into(), "image/png".into(), 32),
+            (
+                "edge.bin".into(),
+                "application/octet-stream".into(),
+                limit as usize
+            ),
+        ]
+    );
+    let sent = server.sent();
+    assert_eq!(sent[0].2["msgtype"], "m.image");
+    assert_eq!(sent[0].2["body"], "a.png");
+    assert_eq!(sent[1].2["body"], "Whole");
+    assert_eq!(sent[1].2["filename"], "edge.bin");
+
+    server.set_upload_limit(2 << 20);
+    let refused = send(file("b.pdf", 3 << 20), "");
+    assert_eq!(refused, Err("larger than 2 MB".into()));
+    assert!(
+        send(directory.join("absent"), "")
+            .unwrap_err()
+            .starts_with("cannot be read")
+    );
+    assert_eq!(send(directory.clone(), ""), Err("not a file".into()));
+    server.refuse_sends();
+    assert!(send(file("c.txt", 1), "").is_err());
+    std::fs::remove_dir_all(directory).unwrap();
 }

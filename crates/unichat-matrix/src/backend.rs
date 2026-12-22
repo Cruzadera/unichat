@@ -16,7 +16,7 @@ use tokio::{
 };
 use unichat_core::{
     AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessageId,
-    MessagingBackend, PageToken, Timestamp,
+    MessagingBackend, PageToken, Timestamp, Upload,
 };
 
 use crate::{
@@ -24,6 +24,7 @@ use crate::{
     history,
     room::Room,
     session::Session,
+    upload,
 };
 
 /// How long to wait before syncing again after a failure. The delay doubles
@@ -65,18 +66,19 @@ struct Worker {
     asked_unread: HashSet<ConversationId>,
     pages: mpsc::UnboundedSender<PageRequest>,
     media: mpsc::UnboundedSender<AttachmentId>,
+    uploads: mpsc::UnboundedSender<(ConversationId, Upload)>,
     known: Known,
 }
 
 /// The event sink, silent once the backend is stopped.
 #[derive(Clone)]
-struct Events {
+pub(crate) struct Events {
     sink: Arc<dyn EventSink>,
     stopped: Arc<AtomicBool>,
 }
 
 impl Events {
-    fn emit(&self, event: DomainEvent) {
+    pub(crate) fn emit(&self, event: DomainEvent) {
         if !self.stopped.load(Ordering::Acquire) {
             self.sink.emit(event);
         }
@@ -191,6 +193,7 @@ impl MessagingBackend for MatrixBackend {
         let (marks, asked) = mpsc::unbounded_channel();
         let (pages, requested) = mpsc::unbounded_channel();
         let (media, files) = mpsc::unbounded_channel();
+        let (uploads, outgoing) = mpsc::unbounded_channel();
         let known = Known::default();
         let is_stopped = Arc::new(AtomicBool::new(false));
         let sync = Sync {
@@ -206,7 +209,11 @@ impl MessagingBackend for MatrixBackend {
         };
         let thread = thread::Builder::new()
             .name("matrix".into())
-            .spawn(move || runtime.block_on(run(sync, queued, asked, requested, files, stopped)))
+            .spawn(move || {
+                runtime.block_on(run(
+                    sync, queued, asked, requested, files, outgoing, stopped,
+                ))
+            })
             .map_err(unavailable)?;
         *worker = Some(Worker {
             thread,
@@ -217,6 +224,7 @@ impl MessagingBackend for MatrixBackend {
             asked_unread: HashSet::new(),
             pages,
             media,
+            uploads,
             known,
         });
         Ok(())
@@ -233,6 +241,20 @@ impl MessagingBackend for MatrixBackend {
             reply_to: reply_to.cloned(),
         };
         self.send(conversation, what)
+    }
+
+    fn send_file(
+        &self,
+        conversation: &ConversationId,
+        upload: &Upload,
+    ) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker.known(conversation)?;
+        let queued = (conversation.clone(), upload.clone());
+        worker.uploads.send(queued).map_err(|_| session_ended())
     }
 
     fn react(
@@ -352,6 +374,7 @@ async fn run(
     asked: mpsc::UnboundedReceiver<Mark>,
     requested: mpsc::UnboundedReceiver<PageRequest>,
     files: mpsc::UnboundedReceiver<AttachmentId>,
+    outgoing: mpsc::UnboundedReceiver<(ConversationId, Upload)>,
     stopped: oneshot::Receiver<()>,
 ) {
     let (sign_out, signed_out) = watch::channel(false);
@@ -359,6 +382,12 @@ async fn run(
         sync.client.clone(),
         sync.events.clone(),
         queued,
+        signed_out.clone(),
+    );
+    let uploading = upload::send_files(
+        sync.client.clone(),
+        sync.events.clone(),
+        outgoing,
         signed_out.clone(),
     );
     let marking = send_marks(sync.client.clone(), sync.owner.clone(), asked, signed_out);
@@ -376,7 +405,7 @@ async fn run(
     tokio::select! {
         biased;
         _ = stopped => {}
-        _ = async { tokio::join!(syncing, sending, marking) } => {}
+        _ = async { tokio::join!(syncing, sending, uploading, marking) } => {}
         _ = async { tokio::join!(loading, downloading) } => {}
     }
 }

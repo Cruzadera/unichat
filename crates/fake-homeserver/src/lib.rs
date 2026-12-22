@@ -8,7 +8,8 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -27,6 +28,8 @@ type History = (Vec<Value>, Vec<Value>);
 #[derive(Default)]
 struct Shared {
     media: Mutex<HashMap<String, Vec<u8>>>,
+    upload_limit: Mutex<Option<u64>>,
+    uploads: Mutex<Vec<(String, String, usize)>>,
     first_sync: Mutex<Option<Value>>,
     syncs: Mutex<VecDeque<(u16, Value)>>,
     sync_queued: Notify,
@@ -86,6 +89,11 @@ impl Homeserver {
             .route(
                 "/_matrix/client/v1/media/download/{server}/{media}",
                 get(media),
+            )
+            .route("/_matrix/client/v1/media/config", get(media_config))
+            .route(
+                "/_matrix/media/v3/upload",
+                post(upload).layer(DefaultBodyLimit::disable()),
             )
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -191,6 +199,16 @@ impl Homeserver {
     }
 
     /// Room, transaction, and content of every accepted or refused send.
+    /// The largest upload the server says it takes.
+    pub fn set_upload_limit(&self, bytes: u64) {
+        *self.shared.upload_limit.lock().unwrap() = Some(bytes);
+    }
+
+    /// The name, content type and size of everything uploaded.
+    pub fn uploads(&self) -> Vec<(String, String, usize)> {
+        self.shared.uploads.lock().unwrap().clone()
+    }
+
     /// Serves `bytes` as `mxc://{server}/{media}`.
     pub fn set_media(&self, media: &str, bytes: Vec<u8>) {
         self.shared
@@ -460,6 +478,33 @@ async fn media(
         Some(bytes) => bytes.into_response(),
         None => error(StatusCode::NOT_FOUND, "M_NOT_FOUND"),
     }
+}
+
+async fn media_config(State(shared): State<Arc<Shared>>, headers: HeaderMap) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    let limit = *shared.upload_limit.lock().unwrap();
+    Json(limit.map_or_else(|| json!({}), |limit| json!({"m.upload.size": limit}))).into_response()
+}
+
+async fn upload(
+    State(shared): State<Arc<Shared>>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    let name = query.get("filename").cloned().unwrap_or_default();
+    let mime = headers
+        .get("content-type")
+        .and_then(|value| value.to_str().ok());
+    let mut uploads = shared.uploads.lock().unwrap();
+    uploads.push((name, mime.unwrap_or_default().into(), body.len()));
+    let uri = format!("mxc://synthetic.test/upload{}", uploads.len());
+    Json(json!({"content_uri": uri})).into_response()
 }
 
 /// Room, name, network, latest message, and how many minutes ago it came.
