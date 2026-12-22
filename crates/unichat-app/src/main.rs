@@ -9,6 +9,7 @@ mod composer;
 mod emoji;
 mod files;
 mod images;
+mod instance;
 mod login;
 mod notify;
 mod pins;
@@ -26,6 +27,7 @@ use std::{path::PathBuf, process::ExitCode, sync::Arc};
 
 use accounts::{Accounts, MatrixAccounts, SyntheticAccounts};
 use eframe::egui;
+use fastframe_instance::Slot;
 use unichat_store::SystemSecretStore;
 
 const USAGE: &str = "Usage: unichat [--synthetic]
@@ -54,7 +56,19 @@ fn main() -> ExitCode {
     } else {
         None
     };
-    match run(title, accounts, cache) {
+    let slot = Slot::new(instance::APP_ID);
+    // Invented conversations may be looked at beside the real ones.
+    let slot = if arguments.is_empty() {
+        slot
+    } else {
+        slot.scoped("synthetic")
+    };
+    let window = instance::Window::default();
+    let _guard = match instance::claim(&slot, window.clone()) {
+        instance::Launch::Open(guard) => guard,
+        instance::Launch::Leave => return ExitCode::SUCCESS,
+    };
+    match run(title, accounts, cache, window) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("UniChat could not open its window: {error}");
@@ -73,11 +87,16 @@ fn cache_directory() -> Option<PathBuf> {
     Some(cache.join("unichat"))
 }
 
-fn run(title: &str, accounts: Arc<dyn Accounts>, cache: Option<PathBuf>) -> eframe::Result {
+fn run(
+    title: &str,
+    accounts: Arc<dyn Accounts>,
+    cache: Option<PathBuf>,
+    window: instance::Window,
+) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
-            .with_app_id("unichat")
+            .with_app_id(instance::APP_ID)
             .with_inner_size([1100.0, 720.0])
             .with_min_inner_size([480.0, 320.0]),
         ..Default::default()
@@ -85,7 +104,9 @@ fn run(title: &str, accounts: Arc<dyn Accounts>, cache: Option<PathBuf>) -> efra
     eframe::run_native(
         "unichat",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
+            // Set once: there is one window.
+            let _ = window.set(cc.egui_ctx.clone());
             theme::install(&cc.egui_ctx);
             cc.egui_ctx
                 .add_plugin(fastframe_emoji::EmojiPlugin::default());
