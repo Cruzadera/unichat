@@ -1,0 +1,258 @@
+//! The whole window over the Matrix adapter, against the fake homeserver.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use eframe::egui::{Key, Modifiers, accesskit::Role};
+use egui_kittest::{Harness, kittest::Queryable};
+use fake_homeserver::{Homeserver, PASSWORD, USER_NAME, sample_sync};
+use serde_json::json;
+use unichat_core::{Secret, SecretStore, SecretStoreError};
+
+use super::*;
+use crate::{
+    accounts::{MatrixAccounts, SyntheticAccounts},
+    theme,
+};
+
+#[derive(Clone, Default)]
+struct MemoryStore {
+    secret: Arc<Mutex<Option<Secret>>>,
+    broken: bool,
+}
+
+impl MemoryStore {
+    fn check(&self) -> Result<(), SecretStoreError> {
+        if self.broken {
+            return Err(SecretStoreError("synthetic failure".into()));
+        }
+        Ok(())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.secret.lock().unwrap().is_none()
+    }
+}
+
+impl SecretStore for MemoryStore {
+    fn load(&self) -> Result<Option<Secret>, SecretStoreError> {
+        self.check()?;
+        Ok(self.secret.lock().unwrap().clone())
+    }
+
+    fn save(&self, secret: &Secret) -> Result<(), SecretStoreError> {
+        self.check()?;
+        *self.secret.lock().unwrap() = Some(secret.clone());
+        Ok(())
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        self.check()?;
+        *self.secret.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+type Window = Harness<'static, Option<Shell>>;
+
+fn window(store: &MemoryStore) -> Window {
+    window_of(Arc::new(MatrixAccounts::new(store.clone())))
+}
+
+fn window_of(accounts: Arc<dyn Accounts>) -> Window {
+    let mut themed = false;
+    Harness::builder().with_size([900.0, 600.0]).build_ui_state(
+        move |ui, shell: &mut Option<Shell>| {
+            if !themed {
+                // New fonts take effect on the next frame.
+                theme::install(ui.ctx());
+                themed = true;
+                ui.ctx().request_repaint();
+                return;
+            }
+            let shell = shell.get_or_insert_with(|| Shell::new(ui.ctx(), accounts.clone()));
+            shell.receive();
+            shell.show(ui);
+        },
+        None,
+    )
+}
+
+/// Runs frames until a widget whose name contains `label` appears.
+fn wait_for(window: &mut Window, label: &str) {
+    let started = Instant::now();
+    while window.query_all_by_label_contains(label).next().is_none() {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{label:?} never appeared"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        window.step();
+    }
+}
+
+fn type_into(window: &mut Window, label: &str, text: &str) {
+    window.get_by_role_and_label(Role::TextInput, label).focus();
+    window.step();
+    window
+        .get_by_role_and_label(Role::TextInput, label)
+        .type_text(text);
+    window.step();
+}
+
+fn log_in(window: &mut Window, server: &Homeserver, password: &str) {
+    wait_for(window, "Address");
+    window.state_mut().as_mut().unwrap().form.address = server.url.clone();
+    type_into(window, "User", USER_NAME);
+    type_password(window, password);
+    // egui records an undo point once the text has been still for a while.
+    for _ in 0..40 {
+        window.step();
+    }
+    window.get_by_role_and_label(Role::Button, "Log in").click();
+    window.step();
+}
+
+fn type_password(window: &mut Window, password: &str) {
+    let field = |window: &Window, act: &dyn Fn(egui_kittest::Node<'_>)| {
+        act(window.get_by_role_and_label(Role::PasswordInput, "Password"));
+    };
+    field(window, &|field| field.focus());
+    window.step();
+    field(window, &|field| field.type_text(password));
+    window.step();
+}
+
+/// Asserts that undoing in the password field brings nothing back.
+fn assert_password_is_gone(window: &mut Window) {
+    type_password(window, "");
+    for _ in 0..3 {
+        window.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        window.step();
+        window.step();
+        assert_eq!(window.state().as_ref().unwrap().form.password, "");
+    }
+}
+
+fn server() -> Homeserver {
+    let server = Homeserver::start();
+    server.set_first_sync(sample_sync(1_000_000_000));
+    server
+}
+
+#[test]
+fn logging_in_lists_the_rooms_of_the_backend() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample, WhatsApp");
+    window.get_by_label("Rust Study Group, Telegram");
+    window.get_by_label("Unlabelled Room");
+    assert!(!store.is_empty());
+}
+
+#[test]
+fn a_saved_session_opens_without_logging_in() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut first = window(&store);
+    log_in(&mut first, &server, PASSWORD);
+    wait_for(&mut first, "María Sample");
+    drop(first);
+
+    let mut second = window(&store);
+    wait_for(&mut second, "María Sample");
+    assert_eq!(server.logins().len(), 1);
+}
+
+#[test]
+fn a_wrong_password_is_explained_and_cleared() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, "wrong");
+    wait_for(&mut window, "Wrong user or password");
+    let form = &window.state().as_ref().unwrap().form;
+    assert_eq!(form.user, USER_NAME);
+    assert_password_is_gone(&mut window);
+    assert!(store.is_empty());
+}
+
+#[test]
+fn logging_out_ends_and_forgets_the_session() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample");
+    window.get_by_label("Log out").click();
+    wait_for(&mut window, "Address");
+    assert_eq!(server.logouts(), 1);
+    assert!(store.is_empty());
+    assert_password_is_gone(&mut window);
+}
+
+#[test]
+fn logging_out_forgets_the_session_before_the_backend_answers() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample");
+    server.hold_logouts();
+    window.get_by_label("Log out").click();
+    wait_for(&mut window, "Logging out");
+    wait_until_empty(&store);
+}
+
+#[test]
+fn synthetic_data_offers_no_logout() {
+    let mut window = window_of(Arc::new(SyntheticAccounts));
+    wait_for(&mut window, "María Sample");
+    assert!(window.query_by_label("Log out").is_none());
+}
+
+fn wait_until_empty(store: &MemoryStore) {
+    let started = Instant::now();
+    while !store.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5), "still stored");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_revoked_session_returns_to_the_login() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample");
+    server.queue_sync_status(401, json!({"errcode": "M_UNKNOWN_TOKEN", "error": "Gone"}));
+    wait_for(&mut window, "Your session ended");
+    wait_until_empty(&store);
+    assert_password_is_gone(&mut window);
+}
+
+#[test]
+fn without_secret_storage_the_login_still_works_and_warns() {
+    let server = server();
+    let store = MemoryStore {
+        broken: true,
+        ..MemoryStore::default()
+    };
+    let mut window = window(&store);
+    wait_for(&mut window, "Could not look for a saved session");
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample");
+    window.get_by_label_contains("You will have to log in again next time");
+}
+
+#[test]
+fn an_unreachable_backend_is_not_mistaken_for_an_empty_one() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut first = window(&store);
+    log_in(&mut first, &server, PASSWORD);
+    wait_for(&mut first, "María Sample");
+    drop(first);
+    drop(server);
+
+    let mut second = window(&store);
+    wait_for(&mut second, "Cannot reach the backend");
+}

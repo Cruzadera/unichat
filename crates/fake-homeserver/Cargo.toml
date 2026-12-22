@@ -1,0 +1,17 @@
+[package]
+name = "fake-homeserver"
+description = "A fake Matrix homeserver for UniChat's tests and for trying the login by hand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+serde_json = "1"
+tokio = { version = "1.55", features = ["net", "rt-multi-thread", "sync"] }
+
+[lints]
+workspace = true

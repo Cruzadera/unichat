@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 unichat-core.workspace = true
+unichat-matrix.workspace = true
+unichat-store.workspace = true
 # glow avoids the larger wgpu dependency.
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 # Every fastframe crate must come from the same release tag.
@@ -22,6 +24,8 @@ fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 jiff = "0.2"
 
 [dev-dependencies]
+fake-homeserver.workspace = true
+serde_json = "1"
 egui_kittest = "0.38.0"
 
 [lints]
