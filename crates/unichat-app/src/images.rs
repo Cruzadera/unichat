@@ -14,6 +14,7 @@ use std::{
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::{ImageReader, Limits, imageops::FilterType};
 use unichat_core::AttachmentId;
+use unichat_store::Thumbnails;
 
 /// The most pixels a source may declare: resizing takes several bytes each.
 const MAX_SOURCE_PIXELS: u64 = 40_000_000;
@@ -31,6 +32,20 @@ pub(crate) enum Picture<'a> {
     Loading,
     Ready(&'a TextureHandle),
     Failed,
+}
+
+/// Where the bytes of a picture come from.
+enum Source {
+    Downloaded(Arc<[u8]>),
+    Cached,
+}
+
+/// What became of decoding.
+enum Decoded {
+    Picture(ColorImage),
+    Unreadable,
+    /// The cached copy cannot be used: download it again.
+    Stale,
 }
 
 enum State {
@@ -52,11 +67,13 @@ pub(crate) struct Images {
     /// Asked for and not answered: not asked for again.
     coming: HashSet<AttachmentId>,
     /// Downloaded, to be decoded in turn.
-    waiting: VecDeque<(AttachmentId, Arc<[u8]>)>,
+    waiting: VecDeque<(AttachmentId, Source)>,
+    /// `None` keeps nothing on disk.
+    pub(crate) cache: Option<Thumbnails>,
     decoding: bool,
     budget: usize,
-    decoded: Receiver<(AttachmentId, Option<ColorImage>)>,
-    decoder: Sender<(AttachmentId, Option<ColorImage>)>,
+    decoded: Receiver<(AttachmentId, Decoded)>,
+    decoder: Sender<(AttachmentId, Decoded)>,
 }
 
 impl Default for Images {
@@ -68,6 +85,7 @@ impl Default for Images {
             wanted: Vec::new(),
             coming: HashSet::new(),
             waiting: VecDeque::new(),
+            cache: None,
             decoding: false,
             budget: BUDGET,
             decoded,
@@ -116,8 +134,29 @@ impl Images {
     pub(crate) fn loaded(&mut self, ctx: &Context, id: &AttachmentId, bytes: Arc<[u8]>) {
         self.coming.remove(id);
         if self.entries.contains_key(id) {
-            self.waiting.push_back((id.clone(), bytes));
+            self.waiting
+                .push_back((id.clone(), Source::Downloaded(bytes)));
             self.decode_next(ctx);
+        }
+    }
+
+    /// Takes the picture from disk, when it is there.
+    pub(crate) fn load_cached(&mut self, ctx: &Context, id: &AttachmentId) -> bool {
+        if !self.cache.as_ref().is_some_and(|cache| cache.has(id)) {
+            return false;
+        }
+        self.coming.remove(id);
+        self.waiting.push_back((id.clone(), Source::Cached));
+        self.decode_next(ctx);
+        true
+    }
+
+    /// Removes a picture whose message was deleted.
+    pub(crate) fn forget(&mut self, id: &AttachmentId) {
+        self.entries.remove(id);
+        self.coming.remove(id);
+        if let Some(cache) = &self.cache {
+            cache.remove(id);
         }
     }
 
@@ -126,13 +165,15 @@ impl Images {
         if self.decoding {
             return;
         }
-        let Some((id, bytes)) = self.waiting.pop_front() else {
+        let Some((id, source)) = self.waiting.pop_front() else {
             return;
         };
         self.decoding = true;
         let (sender, ctx) = (self.decoder.clone(), ctx.clone());
+        let cache = self.cache.clone();
         thread::spawn(move || {
-            if sender.send((id, decode(&bytes))).is_ok() {
+            let decoded = read(&id, source, cache.as_ref());
+            if sender.send((id, decoded)).is_ok() {
                 ctx.request_repaint();
             }
         });
@@ -158,10 +199,14 @@ impl Images {
             self.decoding = false;
             if let Some(entry) = self.entries.get_mut(&id) {
                 entry.state = match picture {
-                    Some(picture) => {
+                    Decoded::Picture(picture) => {
                         State::Ready(ctx.load_texture(id.as_str(), picture, TextureOptions::LINEAR))
                     }
-                    None => State::Failed,
+                    Decoded::Unreadable => State::Failed,
+                    Decoded::Stale => {
+                        self.entries.remove(&id);
+                        continue;
+                    }
                 };
             }
         }
@@ -197,6 +242,48 @@ impl Images {
             held -= bytes;
         }
     }
+}
+
+/// Decodes, and keeps a copy of what was downloaded.
+fn read(id: &AttachmentId, source: Source, cache: Option<&Thumbnails>) -> Decoded {
+    match source {
+        Source::Downloaded(bytes) => {
+            let Some(picture) = decode(&bytes) else {
+                return Decoded::Unreadable;
+            };
+            if let Some(cache) = cache {
+                // Without it the picture is only downloaded again.
+                let _ = encode(&picture).map(|png| cache.write(id, &png));
+            }
+            Decoded::Picture(picture)
+        }
+        Source::Cached => {
+            let cached = cache.and_then(|cache| decode(&cache.read(id)?));
+            cached.map_or_else(
+                || {
+                    if let Some(cache) = cache {
+                        cache.remove(id);
+                    }
+                    Decoded::Stale
+                },
+                Decoded::Picture,
+            )
+        }
+    }
+}
+
+fn encode(picture: &ColorImage) -> Option<Vec<u8>> {
+    let [width, height] = picture.resolution().map(|side| u32::try_from(side).ok());
+    let pixels: Vec<u8> = picture
+        .pixels()
+        .iter()
+        .flat_map(|pixel| pixel.to_srgba_unmultiplied())
+        .collect();
+    let mut bytes = Cursor::new(Vec::new());
+    image::RgbaImage::from_raw(width?, height?, pixels)?
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .ok()?;
+    Some(bytes.into_inner())
 }
 
 /// `None` for what is not a picture, or is past the limits.

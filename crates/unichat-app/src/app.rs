@@ -19,6 +19,8 @@ use unichat_core::{
     ConversationList, DomainEvent, Message, MessagingBackend, Notification,
 };
 
+use unichat_store::Thumbnails;
+
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
@@ -121,6 +123,19 @@ impl UniChatApp {
         self.connection == ConnectionState::SignedOut
     }
 
+    /// Keeps the pictures seen in `cache`.
+    pub(crate) fn keep_pictures(&mut self, cache: Thumbnails) {
+        self.images.cache = Some(cache);
+    }
+
+    /// Removes what was kept of the conversations, as the session ends.
+    pub(crate) fn drop_kept_data(&self) {
+        if let Some(cache) = &self.images.cache {
+            // What stays is private to the owner; there is nobody to tell.
+            let _ = cache.clear();
+        }
+    }
+
     pub(crate) fn wants_to_log_out(&self) -> bool {
         self.log_out_requested
     }
@@ -139,6 +154,15 @@ impl UniChatApp {
             } = &event
             {
                 amend(&mut arrived, conversation_id, change);
+            }
+            if let DomainEvent::MessageChanged { change, .. } = &event
+                && change.kind == ChangeKind::Removal
+                && let Some(view) = &self.open
+                && let Some(message) = view.timeline.messages().find(|m| m.id == change.target)
+            {
+                for attachment in &message.attachments {
+                    self.images.forget(&attachment.id);
+                }
             }
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
@@ -310,6 +334,9 @@ impl UniChatApp {
             self.images.discard_wanted();
         }
         for attachment in self.images.take_wanted() {
+            if self.images.load_cached(ui.ctx(), &attachment) {
+                continue;
+            }
             if self.backend.load_media(&attachment).is_err() {
                 self.images.failed(&attachment);
             }
