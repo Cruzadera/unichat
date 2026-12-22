@@ -8,10 +8,10 @@ use std::{
 use fake_homeserver::{Homeserver, PASSWORD, TOKEN, USER};
 use serde_json::{Value, json};
 use unichat_core::{
-    AttachmentKind, BackendError,
+    AttachmentKind, BackendError, Change, ChangeKind,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
-    Conversation, ConversationId, DomainEvent, Message, MessagingBackend, Network, PageToken,
-    Secret,
+    Conversation, ConversationId, DELETED_TEXT, DomainEvent, Message, MessagingBackend, Network,
+    PageToken, Secret,
 };
 use unichat_matrix::{LoginError, MatrixBackend, RetryDelay, Session, login, logout};
 
@@ -1181,4 +1181,167 @@ fn the_owners_typing_is_told_and_taken_back() {
     );
     let unknown = room("!nope:synthetic.test");
     assert!(client.backend.set_typing(&unknown, true).is_err());
+}
+
+// Replies, edits, and reactions
+
+const MARIA: &str = "@maria:synthetic.test";
+
+fn related(id: &str, kind: &str, at: i64, content: Value) -> Value {
+    json!({"type": kind, "event_id": id, "sender": MARIA, "origin_server_ts": at, "content": content})
+}
+
+fn edit_of(id: &str, target: &str, body: &str) -> Value {
+    let content = json!({"msgtype": "m.text", "body": format!("* {body}"),
+        "m.new_content": {"msgtype": "m.text", "body": body},
+        "m.relates_to": {"rel_type": "m.replace", "event_id": target}});
+    related(id, "m.room.message", 400, content)
+}
+
+fn reaction_to(id: &str, target: &str, key: &str) -> Value {
+    let content =
+        json!({"m.relates_to": {"rel_type": "m.annotation", "event_id": target, "key": key}});
+    related(id, "m.reaction", 410, content)
+}
+
+fn redaction_of(id: &str, target: &str) -> Value {
+    let mut event = related(id, "m.room.redaction", 420, json!({}));
+    event["redacts"] = json!(target);
+    event
+}
+
+fn reply_to(id: &str, target: &str, body: &str) -> Value {
+    let content = json!({"msgtype": "m.text", "body": body,
+        "m.relates_to": {"m.in_reply_to": {"event_id": target}}});
+    related(id, "m.room.message", 430, content)
+}
+
+impl Client {
+    fn next_change(&self) -> Change {
+        loop {
+            if let DomainEvent::MessageChanged { change, .. } = self.next() {
+                return change;
+            }
+        }
+    }
+}
+
+#[test]
+fn live_edits_reactions_and_removals_change_their_message() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let events = json!([
+        edit_of("$e", "$1", "Hi there"),
+        reaction_to("$r", "$1", "👍"),
+        redaction_of("$x", "$r"),
+    ]);
+    update(&server, "s2", json!({"timeline": {"events": events}}));
+
+    let edit = client.next_change();
+    assert_eq!((edit.id.as_str(), edit.target.as_str()), ("$e", "$1"));
+    assert!(matches!(&edit.kind, ChangeKind::Edit { body, .. } if body == "Hi there"));
+    let reaction = client.next_change();
+    assert!(matches!(
+        &reaction.kind,
+        ChangeKind::Reaction { emoji, sender_name, outgoing: false }
+            if emoji == "👍" && sender_name == "maria"
+    ));
+    let removal = client.next_change();
+    assert_eq!(removal.target.as_str(), "$r");
+    assert_eq!(removal.kind, ChangeKind::Removal);
+}
+
+#[test]
+fn the_list_shows_the_latest_message_as_edited_or_deleted() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let preview = |client: &Client| client.next_updated().last_message.unwrap().text;
+    update(
+        &server,
+        "s2",
+        json!({"timeline": {"events": [edit_of("$e", "$1", "Hi there")]}}),
+    );
+    assert_eq!(preview(&client), "Hi there");
+    client.next_change();
+    update(
+        &server,
+        "s3",
+        json!({"timeline": {"events": [redaction_of("$x", "$1")]}}),
+    );
+    assert_eq!(preview(&client), DELETED_TEXT);
+}
+
+#[test]
+fn a_reply_names_its_original_without_repeating_it() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let quoted = "> <@sam:synthetic.test> Hello\n> again\n\nSure";
+    update(
+        &server,
+        "s2",
+        json!({"timeline": {"events": [reply_to("$a", "$1", quoted)]}}),
+    );
+    client.next_updated();
+    let message = client.next_message();
+    assert_eq!(message.body, "Sure");
+    assert_eq!(message.reply.unwrap().to.as_str(), "$1");
+}
+
+#[test]
+fn history_brings_the_changes_and_never_asks_for_an_original() {
+    let server = Homeserver::start();
+    let mut events = vec![text("$old", MARIA, 1, "The original")];
+    events.extend(history(60));
+    events.push(reply_to("$a", "$old", "An answer"));
+    events.push(reaction_to("$r", "$a", "👍"));
+    server.set_history(TG, vec![], events);
+    let client = Client::connected(&server);
+
+    client.load(TG, None);
+    assert_eq!(client.next_change().id.as_str(), "$r");
+    let page = client.next_page();
+    // What the server holds may since have been deleted.
+    assert_eq!(
+        page.messages.last().unwrap().reply.clone().unwrap().quote,
+        None
+    );
+}
+
+#[test]
+fn a_deleted_text_never_returns_to_the_list() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let preview = |client: &Client| client.next_updated().last_message.unwrap().text;
+    let send = |next: &str, event: Value| {
+        update(&server, next, json!({"timeline": {"events": [event]}}));
+    };
+    send("s2", edit_of("$e", "$1", "Secret"));
+    assert_eq!(preview(&client), "Secret");
+    client.next_change();
+    send("s3", redaction_of("$x", "$e"));
+    assert_eq!(preview(&client), "Hi");
+    client.next_change();
+    send("s4", redaction_of("$y", "$1"));
+    assert_eq!(preview(&client), DELETED_TEXT);
+    client.next_change();
+    send("s5", edit_of("$f", "$1", "Again"));
+    // The list does not change: the next event is the edit itself.
+    assert_eq!(client.next_change().id.as_str(), "$f");
+}
+
+#[test]
+fn a_huge_reaction_is_cut_to_one_short_line() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let key = format!("{}\n{}", "x".repeat(60_000), "y");
+    send_reaction(&server, &key);
+    let ChangeKind::Reaction { emoji, .. } = client.next_change().kind else {
+        panic!("a reaction");
+    };
+    assert_eq!(emoji, "x".repeat(16));
+}
+
+fn send_reaction(server: &Homeserver, key: &str) {
+    let events = json!([reaction_to("$r", "$1", key)]);
+    update(server, "s2", json!({"timeline": {"events": events}}));
 }

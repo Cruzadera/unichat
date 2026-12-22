@@ -19,6 +19,8 @@ pub(crate) struct TimelineView {
     jumps: u32,
     /// The first visible message and its place among the others.
     anchor: Option<(MessageId, f32)>,
+    /// The message a clicked quote leads to, brought into view when drawn.
+    go_to: Option<MessageId>,
     at_bottom: bool,
     /// The height of the history as last drawn.
     height: f32,
@@ -32,6 +34,7 @@ impl TimelineView {
             opening,
             jumps: 0,
             anchor: None,
+            go_to: None,
             at_bottom: true,
             height: 0.0,
         }
@@ -149,6 +152,7 @@ impl TimelineView {
         let mut previous: Option<&Message> = None;
         let mut first_visible = None;
         let mut moved = None;
+        let mut clicked = None;
         for message in self.timeline.messages() {
             let date = time::date(message.sent_at, &now);
             let new_day = previous.is_none_or(|p| time::date(p.sent_at, &now) != date);
@@ -166,7 +170,12 @@ impl TimelineView {
                     );
                 });
             }
-            let rect = bubble::show(ui, message, &time::clock(message.sent_at, &now));
+            let (rect, quoted) = bubble::show(ui, message, &time::clock(message.sent_at, &now));
+            clicked = clicked.or(quoted);
+            if self.go_to.as_ref() == Some(&message.id) {
+                ui.scroll_to_rect(rect, Some(Align::Center));
+                self.go_to = None;
+            }
             let place = rect.top() - top;
             if first_visible.is_none() && rect.bottom() > viewport_top {
                 first_visible = Some((message.id.clone(), place));
@@ -186,6 +195,12 @@ impl TimelineView {
             ui.scroll_with_delta(vec2(0.0, -moved));
         }
         self.anchor = first_visible;
+        // One that is not loaded leads nowhere.
+        let loaded = |id: &MessageId| self.timeline.messages().any(|m| m.id == *id);
+        if clicked.as_ref().is_some_and(loaded) {
+            self.go_to = clicked;
+            ui.ctx().request_repaint();
+        }
     }
 }
 

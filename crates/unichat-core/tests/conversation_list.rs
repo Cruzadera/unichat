@@ -30,6 +30,9 @@ fn message(conversation: &str, body: &str, sent_at: i64) -> Message {
         spans: vec![],
         attachments: vec![],
         reactions: vec![],
+        reply: None,
+        edited: false,
+        deleted: false,
     }
 }
 
