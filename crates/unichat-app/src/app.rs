@@ -167,6 +167,16 @@ impl UniChatApp {
         }
     }
 
+    /// The conversations with something waiting, leaving out the muted ones
+    /// and those the active profile hides.
+    pub(crate) fn unread_chats(&self) -> usize {
+        let chats = self.conversations.conversations().iter();
+        chats
+            .filter(|c| (c.unread_count > 0 || c.marked_unread) && !c.muted)
+            .filter(|c| self.profiles.shows(c))
+            .count()
+    }
+
     pub(crate) fn wants_to_log_out(&self) -> bool {
         self.log_out_requested
     }

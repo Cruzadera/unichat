@@ -12,7 +12,9 @@ UniChat cannot be used with real accounts yet.
 
 ## Desktop entry
 
-`packaging/unichat.desktop` names the window (`unichat`) for the launcher and the task bar. Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
+`packaging/unichat.desktop` names the window (`unichat`) for the launcher and the task bar. A tray item counts the chats waiting to be read; muted ones and those the active profile hides are not counted. Closing the window still quits.
+
+Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
 ## Development
 

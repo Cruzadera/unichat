@@ -304,3 +304,48 @@ fn an_unreachable_backend_is_not_mistaken_for_an_empty_one() {
     let mut second = window(&store);
     wait_for(&mut second, "Cannot reach the backend");
 }
+
+#[derive(Clone, Default)]
+struct Counted(Arc<Mutex<(Vec<usize>, Vec<crate::tray::Asked>)>>);
+
+impl crate::tray::Tray for Counted {
+    fn show_unread(&mut self, unread: usize) {
+        self.0.lock().unwrap().0.push(unread);
+    }
+
+    fn asked(&mut self) -> Vec<crate::tray::Asked> {
+        std::mem::take(&mut self.0.lock().unwrap().1)
+    }
+}
+
+#[test]
+fn unread_chats_reach_the_tray_and_quitting_there_closes_the_window() {
+    let mut window = window_of(Arc::new(SyntheticAccounts));
+    let counted = Counted::default();
+    let started = Instant::now();
+    while window.query_by_label("Settings").is_none() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        window.step();
+    }
+    let shell = window.state_mut().as_mut().unwrap();
+    shell.tray = Some(Box::new(counted.clone()));
+    shell.tend_tray();
+    let waiting = match &shell.screen {
+        Screen::Conversations(app) => app.unread_chats(),
+        _ => 0,
+    };
+    assert!(waiting > 1);
+    assert_eq!(counted.0.lock().unwrap().0, [waiting]);
+    // Told only when it changes.
+    shell.tend_tray();
+    assert_eq!(counted.0.lock().unwrap().0.len(), 1);
+    shell.screen = Screen::LogIn;
+    shell.tend_tray();
+    assert_eq!(counted.0.lock().unwrap().0, [waiting, 0]);
+    counted.0.lock().unwrap().1.push(crate::tray::Asked::Quit);
+    shell.tend_tray();
+    window.step();
+    let root = &window.output().viewport_output[&eframe::egui::ViewportId::ROOT];
+    let closes = eframe::egui::ViewportCommand::Close;
+    assert!(root.commands.contains(&closes), "{:?}", root.commands);
+}

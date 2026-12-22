@@ -38,7 +38,7 @@ pub(crate) fn claim(slot: &Slot, window: Window) -> Launch {
     }
 }
 
-fn show(ctx: &Context) {
+pub(crate) fn show(ctx: &Context) {
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
     // Wayland does not let a window take the focus by itself.
