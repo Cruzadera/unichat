@@ -312,6 +312,7 @@ fn reactions(name: &str) -> Vec<Reaction> {
         (name, "🎉", false),
     ]
     .map(|(sender, emoji, outgoing)| Reaction {
+        ids: vec![MessageId::new(format!("synthetic-{sender}-{emoji}"))],
         sender: ContactId::new(sender),
         sender_name: sender.into(),
         outgoing,
@@ -330,7 +331,12 @@ impl MessagingBackend for SyntheticBackend {
         Ok(())
     }
 
-    fn send_text(&self, conversation: &ConversationId, body: &str) -> Result<(), BackendError> {
+    fn send_text(
+        &self,
+        conversation: &ConversationId,
+        body: &str,
+        _: Option<&MessageId>,
+    ) -> Result<(), BackendError> {
         let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
         let sink = sink
             .as_ref()
@@ -364,6 +370,14 @@ impl MessagingBackend for SyntheticBackend {
     }
 
     fn set_typing(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn react(&self, _: &ConversationId, _: &MessageId, _: &str) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn unreact(&self, _: &ConversationId, _: &MessageId) -> Result<(), BackendError> {
         Ok(())
     }
 

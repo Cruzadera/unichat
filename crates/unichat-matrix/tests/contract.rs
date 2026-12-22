@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use unichat_core::{
     AttachmentKind, BackendError, Change, ChangeKind,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
-    Conversation, ConversationId, DELETED_TEXT, DomainEvent, Message, MessagingBackend, Network,
-    PageToken, Secret,
+    Conversation, ConversationId, DELETED_TEXT, DomainEvent, Message, MessageId, MessagingBackend,
+    Network, PageToken, Secret,
 };
 use unichat_matrix::{LoginError, MatrixBackend, RetryDelay, Session, login, logout};
 
@@ -459,8 +459,8 @@ fn texts_are_sent_in_order_with_distinct_transactions() {
     let server = Homeserver::start();
     let client = Client::connected(&server);
     let room = ConversationId::new("!tg:synthetic.test");
-    client.backend.send_text(&room, "One").unwrap();
-    client.backend.send_text(&room, "Two").unwrap();
+    client.backend.send_text(&room, "One", None).unwrap();
+    client.backend.send_text(&room, "Two", None).unwrap();
     let started = Instant::now();
     while server.sent().len() < 2 && started.elapsed() < PATIENCE {
         std::thread::sleep(Duration::from_millis(5));
@@ -478,12 +478,13 @@ fn a_refused_text_is_reported_with_its_body() {
     server.refuse_sends();
     let client = Client::connected(&server);
     let room = ConversationId::new("!tg:synthetic.test");
-    client.backend.send_text(&room, "Lost?").unwrap();
+    client.backend.send_text(&room, "Lost?", None).unwrap();
     match client.next() {
         DomainEvent::SendFailed {
             conversation_id,
             body,
             error,
+            ..
         } => {
             assert_eq!(conversation_id, room);
             assert_eq!(body, "Lost?");
@@ -499,8 +500,8 @@ fn texts_pending_when_the_session_is_revoked_are_reported() {
     server.hold_sends();
     let client = Client::connected(&server);
     let room = ConversationId::new("!tg:synthetic.test");
-    client.backend.send_text(&room, "In flight").unwrap();
-    client.backend.send_text(&room, "Queued").unwrap();
+    client.backend.send_text(&room, "In flight", None).unwrap();
+    client.backend.send_text(&room, "Queued", None).unwrap();
     while server.sent().is_empty() {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -522,13 +523,13 @@ fn sending_needs_a_running_backend_and_a_known_conversation() {
     let client = Client::connected(&server);
     let unknown = ConversationId::new("!unknown:synthetic.test");
     assert_eq!(
-        client.backend.send_text(&unknown, "Hi"),
+        client.backend.send_text(&unknown, "Hi", None),
         Err(BackendError::UnknownConversation(unknown.clone()))
     );
     client.backend.stop();
     let known = ConversationId::new("!tg:synthetic.test");
     assert!(matches!(
-        client.backend.send_text(&known, "Hi"),
+        client.backend.send_text(&known, "Hi", None),
         Err(BackendError::Unavailable(_))
     ));
 }
@@ -781,7 +782,10 @@ fn conversations_load_concurrently_without_delaying_sync_or_sending() {
     client.load(TG, None);
     client.load(WA, None);
     assert_eq!(client.next_page().conversation, room(WA));
-    client.backend.send_text(&room(TG), "Still sends").unwrap();
+    client
+        .backend
+        .send_text(&room(TG), "Still sends", None)
+        .unwrap();
     server.queue_sync(json!({"next_batch": "s2", "rooms": {"leave": {WA: {}}}}));
     assert!(matches!(client.next(), DomainEvent::ConversationRemoved(_)));
     let started = Instant::now();
@@ -1344,4 +1348,62 @@ fn a_huge_reaction_is_cut_to_one_short_line() {
 fn send_reaction(server: &Homeserver, key: &str) {
     let events = json!([reaction_to("$r", "$1", key)]);
     update(server, "s2", json!({"timeline": {"events": events}}));
+}
+
+// Replying and reacting
+
+fn sent_contents(server: &Homeserver, count: usize) -> Vec<Value> {
+    let started = Instant::now();
+    while server.sent().len() < count {
+        assert!(started.elapsed() < PATIENCE, "{:?}", server.sent());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server.sent().into_iter().map(|sent| sent.2).collect()
+}
+
+#[test]
+fn a_reply_a_reaction_and_its_removal_reach_the_server_in_order() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let message = MessageId::new("$1");
+    client
+        .backend
+        .send_text(&room(WA), "Sure", Some(&message))
+        .unwrap();
+    client.backend.react(&room(WA), &message, "👍").unwrap();
+    client
+        .backend
+        .unreact(&room(WA), &MessageId::new("$r"))
+        .unwrap();
+    assert_eq!(
+        sent_contents(&server, 3),
+        [
+            json!({"msgtype": "m.text", "body": "Sure",
+                   "m.relates_to": {"m.in_reply_to": {"event_id": "$1"}}}),
+            json!({"type": "m.reaction", "content": {"m.relates_to":
+                   {"rel_type": "m.annotation", "event_id": "$1", "key": "👍"}}}),
+            json!({"redacts": "$r"}),
+        ]
+    );
+}
+
+#[test]
+fn a_refused_reply_or_reaction_is_reported() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    server.refuse_sends();
+    let message = MessageId::new("$1");
+    client
+        .backend
+        .send_text(&room(WA), "Sure", Some(&message))
+        .unwrap();
+    client.backend.react(&room(WA), &message, "👍").unwrap();
+    client.backend.unreact(&room(WA), &message).unwrap();
+    assert!(matches!(
+        client.next(),
+        DomainEvent::SendFailed { reply_to: Some(to), .. } if to == message
+    ));
+    for _ in 0..2 {
+        assert!(matches!(client.next(), DomainEvent::ReactionFailed { .. }));
+    }
 }

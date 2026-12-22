@@ -29,9 +29,14 @@ impl MessagingBackend for Recording {
         self.inner.start(events)
     }
 
-    fn send_text(&self, id: &ConversationId, body: &str) -> Result<(), BackendError> {
+    fn send_text(
+        &self,
+        id: &ConversationId,
+        body: &str,
+        reply_to: Option<&MessageId>,
+    ) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("send_text");
-        self.inner.send_text(id, body)
+        self.inner.send_text(id, body, reply_to)
     }
 
     fn load_messages(
@@ -53,6 +58,19 @@ impl MessagingBackend for Recording {
 
     fn set_typing(&self, id: &ConversationId, typing: bool) -> Result<(), BackendError> {
         self.inner.set_typing(id, typing)
+    }
+
+    fn react(
+        &self,
+        id: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+    ) -> Result<(), BackendError> {
+        self.inner.react(id, message, emoji)
+    }
+
+    fn unreact(&self, id: &ConversationId, reaction: &MessageId) -> Result<(), BackendError> {
+        self.inner.unreact(id, reaction)
     }
 
     fn stop(&self) {
@@ -204,7 +222,7 @@ fn a_message_arriving_later_moves_its_conversation_up() {
     harness
         .state()
         .backend
-        .send_text(&ConversationId::new("2"), "Hello")
+        .send_text(&ConversationId::new("2"), "Hello", None)
         .unwrap();
     harness.run();
     assert_eq!(rows(&harness)[0], "Rust Study Group, Telegram");
@@ -240,6 +258,8 @@ struct Scripted {
     /// The conversations marked, and how.
     marked: Arc<Mutex<Vec<(String, String)>>>,
     typed: Arc<Mutex<Vec<(String, String)>>>,
+    /// Reactions, their removals and the replies sent.
+    requests: Arc<Mutex<Vec<String>>>,
 }
 
 /// A conversation and the `before` token of a page asked for.
@@ -253,7 +273,16 @@ impl MessagingBackend for Scripted {
         Ok(())
     }
 
-    fn send_text(&self, id: &ConversationId, body: &str) -> Result<(), BackendError> {
+    fn send_text(
+        &self,
+        id: &ConversationId,
+        body: &str,
+        reply_to: Option<&MessageId>,
+    ) -> Result<(), BackendError> {
+        if let Some(to) = reply_to {
+            let request = format!("{id}: {body} answering {to}");
+            self.requests.lock().unwrap().push(request);
+        }
         if *self.refuses.lock().unwrap() {
             return Err(BackendError::Unavailable("synthetic refusal".into()));
         }
@@ -283,6 +312,23 @@ impl MessagingBackend for Scripted {
         let notice = if typing { "writing" } else { "stopped" };
         let notice = (id.to_string(), notice.into());
         self.typed.lock().unwrap().push(notice);
+        Ok(())
+    }
+
+    fn react(
+        &self,
+        id: &ConversationId,
+        message: &MessageId,
+        emoji: &str,
+    ) -> Result<(), BackendError> {
+        let request = format!("{id}: {emoji} to {message}");
+        self.requests.lock().unwrap().push(request);
+        Ok(())
+    }
+
+    fn unreact(&self, id: &ConversationId, reaction: &MessageId) -> Result<(), BackendError> {
+        let request = format!("{id}: take back {reaction}");
+        self.requests.lock().unwrap().push(request);
         Ok(())
     }
 
@@ -804,6 +850,7 @@ fn a_text_that_was_not_sent_can_be_sent_again_or_discarded() {
     let (mut window, backend) = scripted();
     open(&mut window, MARIA);
     let failed = |body: &str| DomainEvent::SendFailed {
+        reply_to: None,
         conversation_id: ConversationId::new("1"),
         body: body.into(),
         error: BackendError::Unavailable("synthetic".into()),

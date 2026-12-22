@@ -49,7 +49,12 @@ impl MessagingBackend for FakeBackend {
         Ok(())
     }
 
-    fn send_text(&self, id: &ConversationId, body: &str) -> Result<(), BackendError> {
+    fn send_text(
+        &self,
+        id: &ConversationId,
+        body: &str,
+        _: Option<&MessageId>,
+    ) -> Result<(), BackendError> {
         let sink = self.sink.lock().unwrap();
         let sink = sink
             .as_ref()
@@ -70,6 +75,14 @@ impl MessagingBackend for FakeBackend {
     }
 
     fn set_typing(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn react(&self, _: &ConversationId, _: &MessageId, _: &str) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn unreact(&self, _: &ConversationId, _: &MessageId) -> Result<(), BackendError> {
         Ok(())
     }
 
@@ -108,7 +121,7 @@ fn a_sent_message_comes_back_as_an_event() {
         .unwrap();
 
     let id = ConversationId::new("t1");
-    backend.send_text(&id, "Hello").unwrap();
+    backend.send_text(&id, "Hello", None).unwrap();
 
     let list = list.lock().unwrap();
     let preview = list.conversations()[0].last_message.as_ref().unwrap();
@@ -121,12 +134,12 @@ fn sending_reports_unknown_conversations_and_stopped_backends() {
     backend.start(Arc::new(|_: DomainEvent| {})).unwrap();
     let unknown = ConversationId::new("nope");
     assert_eq!(
-        backend.send_text(&unknown, "Hi"),
+        backend.send_text(&unknown, "Hi", None),
         Err(BackendError::UnknownConversation(unknown.clone()))
     );
     backend.stop();
     assert!(matches!(
-        backend.send_text(&unknown, "Hi"),
+        backend.send_text(&unknown, "Hi", None),
         Err(BackendError::Unavailable(_))
     ));
 }

@@ -78,6 +78,10 @@ impl Homeserver {
                 put(account_data),
             )
             .route("/_matrix/client/v3/rooms/{room}/typing/{user}", put(typing))
+            .route(
+                "/_matrix/client/v3/rooms/{room}/redact/{event}/{txn}",
+                put(redact),
+            )
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -352,7 +356,11 @@ async fn send(
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
     }
-    assert_eq!(kind, "m.room.message");
+    // A reaction keeps its type beside its content, to be told apart.
+    let content = match kind.as_str() {
+        "m.room.message" => content,
+        _ => json!({"type": kind, "content": content}),
+    };
     shared.sent.lock().unwrap().push((room, txn, content));
     if *shared.hold_sends.lock().unwrap() {
         std::future::pending::<()>().await;
@@ -402,6 +410,22 @@ async fn typing(
     let notice = (room, "typing".to_owned(), content);
     shared.marks.lock().unwrap().push(notice);
     Json(json!({})).into_response()
+}
+
+async fn redact(
+    State(shared): State<Arc<Shared>>,
+    Path((room, event, txn)): Path<(String, String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    let removal = json!({"redacts": event});
+    shared.sent.lock().unwrap().push((room, txn, removal));
+    if *shared.refuse_sends.lock().unwrap() {
+        return error(StatusCode::FORBIDDEN, "M_FORBIDDEN");
+    }
+    Json(json!({"event_id": "$removed"})).into_response()
 }
 
 /// Room, name, network, latest message, and how many minutes ago it came.

@@ -207,6 +207,9 @@ pub struct Attachment {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaction {
+    /// The events that made it, to take it back. The same emoji sent twice
+    /// shows once.
+    pub ids: Vec<MessageId>,
     pub sender: ContactId,
     pub sender_name: String,
     /// Whether the account owner reacted.

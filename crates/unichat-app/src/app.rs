@@ -136,6 +136,7 @@ impl UniChatApp {
                     conversation_id,
                     body,
                     error,
+                    ..
                 } => {
                     self.composer
                         .failed(conversation_id.clone(), body.clone(), error.clone());
@@ -404,7 +405,7 @@ impl UniChatApp {
                         self.writing.stop(|id, typing| {
                             let _ = backend.set_typing(id, typing);
                         });
-                        if let Err(error) = self.backend.send_text(&conversation.id, &body) {
+                        if let Err(error) = self.backend.send_text(&conversation.id, &body, None) {
                             self.composer.failed(conversation.id.clone(), body, error);
                             ui.ctx().request_repaint();
                         }

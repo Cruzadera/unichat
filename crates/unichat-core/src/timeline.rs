@@ -506,9 +506,12 @@ fn with(message: &Message, changes: &[&Change]) -> Message {
                 sender_name,
                 outgoing,
             } => {
-                let again = |r: &Reaction| r.sender == change.sender && r.emoji == *emoji;
-                if !message.reactions.iter().any(again) {
+                let again = |r: &&mut Reaction| r.sender == change.sender && r.emoji == *emoji;
+                if let Some(reaction) = message.reactions.iter_mut().find(again) {
+                    reaction.ids.push(change.id.clone());
+                } else {
                     message.reactions.push(Reaction {
+                        ids: vec![change.id.clone()],
                         sender: change.sender.clone(),
                         sender_name: sender_name.clone(),
                         outgoing: *outgoing,
