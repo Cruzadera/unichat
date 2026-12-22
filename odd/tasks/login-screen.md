@@ -12,9 +12,11 @@ Assumption: `--synthetic` keeps the invented conversations available without any
 
 ## Tasks
 
-- [ ] T1 (S1): share the fake homeserver as a development crate that can also be run by hand. Route: inline.
-- [ ] T2 (S1, S2): accounts port, login screen, and connection of the window to the adapter. Route: inline.
+- [x] T1 (S1): share the fake homeserver as a development crate that can also be run by hand. Route: inline.
+- [x] T2 (S1, S2): accounts port, login screen, and connection of the window to the adapter. Route: inline.
 
 ## Log
 
 - **L1** (2026-12-22), original request verbatim: "Ya esta mergeado, continua", accepting the proposal "Lo siguiente es la #14: pantalla de login y conectar la ventana al adaptador, todavía contra el servidor falso."
+- **L2**: T2 RED 7 of 7 window tests failing on an empty shell, then GREEN. The built program was also run on Wayland against the fake homeserver and a disposable GNOME Keyring: the first run logged in, the second restored the session.
+- **L3**: Risk: item 2 (credentials and session handling), so T2 gets an independent verifier.

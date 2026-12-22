@@ -13,6 +13,8 @@ publish = false
 [workspace.dependencies]
 fake-homeserver = { path = "crates/fake-homeserver" }
 unichat-core = { path = "crates/unichat-core" }
+unichat-matrix = { path = "crates/unichat-matrix" }
+unichat-store = { path = "crates/unichat-store" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -12,6 +12,7 @@ pub(crate) const SELECTED: Color32 = Color32::from_rgb(0x2c, 0x32, 0x40);
 pub(crate) const TEXT: Color32 = Color32::from_rgb(0xec, 0xee, 0xf3);
 pub(crate) const MUTED_TEXT: Color32 = Color32::from_rgb(0x9a, 0xa2, 0xb3);
 pub(crate) const ACCENT: Color32 = Color32::from_rgb(0xf2, 0xc4, 0x4d);
+pub(crate) const WARNING: Color32 = Color32::from_rgb(0xf0, 0x9a, 0x7a);
 pub(crate) const ON_ACCENT: Color32 = Color32::from_rgb(0x1b, 0x1b, 0x1b);
 pub(crate) const AVATAR: Color32 = Color32::from_rgb(0x3a, 0x42, 0x54);
 

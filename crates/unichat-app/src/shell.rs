@@ -1,0 +1,152 @@
+//! The whole window: opening the account, logging in, and the conversations.
+
+use std::{
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, Sender},
+    },
+    thread,
+};
+
+use eframe::egui::{CentralPanel, Context, Frame, Margin, RichText, Ui};
+
+use crate::{
+    accounts::{Account, Accounts},
+    app::UniChatApp,
+    login::LoginForm,
+    theme,
+};
+
+pub(crate) struct Shell {
+    ctx: Context,
+    accounts: Arc<dyn Accounts>,
+    screen: Screen,
+    form: LoginForm,
+    /// Results of the account calls, which block and so run on other threads.
+    outcomes: Receiver<Outcome>,
+    outcome_sender: Sender<Outcome>,
+}
+
+enum Screen {
+    /// Waiting for an account call, described for the owner.
+    Waiting(&'static str),
+    LogIn,
+    Conversations(Box<UniChatApp>),
+}
+
+enum Outcome {
+    Opened(Account),
+    /// Nobody is logged in, perhaps for a reason worth telling.
+    LoggedOut(Option<String>),
+}
+
+impl Shell {
+    pub(crate) fn new(ctx: &Context, accounts: Arc<dyn Accounts>) -> Self {
+        let (outcome_sender, outcomes) = mpsc::channel();
+        let shell = Self {
+            ctx: ctx.clone(),
+            accounts,
+            screen: Screen::Waiting("Opening your session…"),
+            form: LoginForm::default(),
+            outcomes,
+            outcome_sender,
+        };
+        shell.call(|accounts| match accounts.restore() {
+            Ok(Some(account)) => Outcome::Opened(account),
+            Ok(None) => Outcome::LoggedOut(None),
+            Err(error) => Outcome::LoggedOut(Some(error)),
+        });
+        shell
+    }
+
+    /// Runs a blocking account call away from the interface.
+    fn call(&self, call: impl FnOnce(&dyn Accounts) -> Outcome + Send + 'static) {
+        let accounts = self.accounts.clone();
+        let sender = self.outcome_sender.clone();
+        let ctx = self.ctx.clone();
+        thread::spawn(move || {
+            // Fails only once the window is gone.
+            if sender.send(call(&*accounts)).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn receive(&mut self) {
+        while let Ok(outcome) = self.outcomes.try_recv() {
+            self.form.busy = false;
+            self.form.notice = None;
+            self.screen = match outcome {
+                Outcome::Opened(account) => match UniChatApp::new(&self.ctx, account) {
+                    Ok(app) => Screen::Conversations(Box::new(app)),
+                    Err(error) => self.log_in_because(Some(error.to_string())),
+                },
+                Outcome::LoggedOut(reason) => self.log_in_because(reason),
+            };
+        }
+        if let Screen::Conversations(app) = &mut self.screen {
+            app.receive_events();
+            if app.is_signed_out() {
+                self.screen = Screen::Waiting("Closing your session…");
+                self.call(|accounts| {
+                    let ended = "Your session ended. Log in again.";
+                    Outcome::LoggedOut(Some(match accounts.forget() {
+                        Ok(()) => ended.into(),
+                        Err(error) => format!("{ended} {error}"),
+                    }))
+                });
+            }
+        }
+    }
+
+    fn log_in_because(&mut self, reason: Option<String>) -> Screen {
+        self.form.notice = reason;
+        Screen::LogIn
+    }
+
+    fn show(&mut self, ui: &mut Ui) {
+        let content = CentralPanel::default().frame(
+            Frame::new()
+                .fill(theme::CONTENT)
+                .inner_margin(Margin::same(16)),
+        );
+        match &mut self.screen {
+            Screen::Waiting(what) => {
+                content.show(ui, |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(RichText::new(*what).color(theme::MUTED_TEXT));
+                    });
+                });
+            }
+            Screen::LogIn => {
+                let submitted = content.show(ui, |ui| self.form.show(ui)).inner;
+                if let Some(credentials) = submitted {
+                    self.call(move |accounts| match accounts.log_in(&credentials) {
+                        Ok(account) => Outcome::Opened(account),
+                        Err(error) => Outcome::LoggedOut(Some(error)),
+                    });
+                }
+            }
+            Screen::Conversations(app) => {
+                app.show(ui);
+                if app.wants_to_log_out() {
+                    self.screen = Screen::Waiting("Logging out…");
+                    self.call(|accounts| Outcome::LoggedOut(accounts.log_out().err()));
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for Shell {
+    fn logic(&mut self, _ctx: &Context, _frame: &mut eframe::Frame) {
+        self.receive();
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+#[cfg(test)]
+mod tests;

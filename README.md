@@ -6,15 +6,24 @@ UniChat is an early-stage desktop messaging project for Linux. Its goal is to br
 
 UniChat cannot be used with real accounts yet.
 
-- **Working:** a window that lists invented WhatsApp and Telegram conversations together, with network badges, unread counts, and search by name.
-- **Built, but not connected to the window:** login, synchronization, and text sending over the Matrix client API, tested only against a fake server, and session storage in KWallet or GNOME Keyring.
-- **Missing:** a login screen, message history, and the message composer.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, and a live list of WhatsApp and Telegram conversations with network badges and search by name.
+- **Missing:** message history, the message composer, and unread counts from the backend.
+- **Not tried yet:** a real TuiMessenger backend.
 
 ## Development
 
 Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
 
+To see the window with invented conversations and nothing else:
+
 ```sh
+cargo run -p unichat-app -- --synthetic
+```
+
+To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out.
+
+```sh
+cargo run -p fake-homeserver
 cargo run -p unichat-app
 ```
 
@@ -35,6 +44,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 | `unichat-matrix` | Matrix client adapter for the port. Accepts only a backend on this computer. |
 | `unichat-store` | The backend session, in the system's secret storage. Later, configuration, profiles, and cache. |
 | `unichat-app` | Desktop interface. |
+| `fake-homeserver` | A fake backend with invented data, for tests and for trying the login. |
 
 ## Approach
 
@@ -49,7 +59,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - [x] Decide the license and the proof-of-concept scope.
 - [x] Build the unified conversation list on synthetic data.
 - [x] Validate login and synchronization against a fake server.
-- [ ] Connect the window to the Matrix adapter, with a login screen.
+- [x] Connect the window to the Matrix adapter, with a login screen.
 - [ ] Connect to a real TuiMessenger backend, once its operating mode is settled.
 - [ ] Show message history and send messages from the window.
 - [ ] Add profiles, notifications, media, and KDE integration.

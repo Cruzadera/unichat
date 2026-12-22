@@ -57,7 +57,15 @@ fn window(conversations: Vec<Conversation>) -> (Harness<'static, UniChatApp>, Ca
         inner: SyntheticBackend::new(conversations),
         calls: calls.clone(),
     };
-    let app = UniChatApp::new(&ctx, Box::new(backend)).unwrap();
+    let app = UniChatApp::new(
+        &ctx,
+        Account {
+            user: "Synthetic owner".into(),
+            backend: Box::new(backend),
+            notice: None,
+        },
+    )
+    .unwrap();
     let mut themed = false;
     let mut harness = Harness::builder().with_size([900.0, 600.0]).build_ui_state(
         move |ui, app: &mut UniChatApp| {
@@ -89,6 +97,7 @@ fn rows(harness: &Harness<'_, UniChatApp>) -> Vec<String> {
     harness
         .query_all_by_role(Role::Button)
         .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label != "Log out")
         .collect()
 }
 
