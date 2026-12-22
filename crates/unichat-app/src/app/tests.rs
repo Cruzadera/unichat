@@ -314,6 +314,9 @@ fn message(conversation: &str, n: i64) -> Message {
         spans: Vec::new(),
         attachments: Vec::new(),
         reactions: Vec::new(),
+        reply: None,
+        edited: false,
+        deleted: false,
     }
 }
 

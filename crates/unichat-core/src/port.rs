@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use crate::{Conversation, ConversationId, Message, PageToken};
+use crate::{Change, Conversation, ConversationId, Message, PageToken};
 
 /// What the application needs from a messaging backend.
 ///
@@ -68,6 +68,11 @@ pub enum DomainEvent {
     ConversationRemoved(ConversationId),
     /// A new message. Unread counts arrive in `ConversationUpdated`.
     MessageReceived(Message),
+    /// An edit, reaction or removal, live or found in history.
+    MessageChanged {
+        conversation_id: ConversationId,
+        change: Change,
+    },
     /// A page of history that was asked for.
     HistoryLoaded {
         conversation_id: ConversationId,

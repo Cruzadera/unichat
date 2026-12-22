@@ -287,6 +287,9 @@ fn message(
         body,
         attachments,
         reactions: Vec::new(),
+        reply: None,
+        edited: false,
+        deleted: false,
     })
 }
 

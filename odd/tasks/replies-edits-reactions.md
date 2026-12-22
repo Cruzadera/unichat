@@ -17,7 +17,7 @@ Backend facts: relations and redactions are separate events, originals are not r
 
 ## Tasks
 
-- [ ] T1. Core: model and timeline apply changes in any arrival order (S3-S6). Inline.
+- [x] T1. Core: model and timeline apply changes in any arrival order (S3-S6). Inline.
 - [ ] T2. Matrix adapter: parse relations from sync and history, fetch quoted originals missing from a page, keep the preview right (S3-S7). Inline.
 - [ ] T3. Window: quote, "edited", reaction pill, deleted bubble (S2-S6). Inline.
 

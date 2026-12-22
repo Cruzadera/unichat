@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ContactId, Timestamp};
+use crate::{Change, ChangeKind, ContactId, DELETED_TEXT, Reply, Timestamp};
 
 fn room() -> ConversationId {
     ConversationId::new("room")
@@ -18,6 +18,9 @@ fn message(n: i64) -> Message {
         spans: Vec::new(),
         attachments: Vec::new(),
         reactions: Vec::new(),
+        reply: None,
+        edited: false,
+        deleted: false,
     }
 }
 
@@ -342,4 +345,144 @@ fn a_busy_conversation_does_not_ask_for_the_newest_page_forever() {
         timeline.apply(&loaded(None, newest - 50..newest));
     }
     assert_eq!(shown(&timeline), range(newest - 50..newest));
+}
+
+// Changes to messages
+
+fn change(id: &str, target: i64, at: i64, kind: ChangeKind) -> DomainEvent {
+    DomainEvent::MessageChanged {
+        conversation_id: room(),
+        change: Change {
+            id: MessageId::new(id),
+            target: MessageId::new(target.to_string()),
+            sender: ContactId::new("sam"),
+            sent_at: Timestamp::from_millis(at),
+            kind,
+        },
+    }
+}
+
+fn edit(body: &str) -> ChangeKind {
+    ChangeKind::Edit {
+        body: body.into(),
+        spans: Vec::new(),
+    }
+}
+
+fn reaction(emoji: &str) -> ChangeKind {
+    ChangeKind::Reaction {
+        emoji: emoji.into(),
+        sender_name: "Sam".into(),
+        outgoing: false,
+    }
+}
+
+fn at(timeline: &Timeline, n: i64) -> Message {
+    let id = MessageId::new(n.to_string());
+    timeline
+        .messages()
+        .find(|message| message.id == id)
+        .cloned()
+        .expect("a kept message")
+}
+
+fn emojis(message: &Message) -> Vec<&str> {
+    message.reactions.iter().map(|r| r.emoji.as_str()).collect()
+}
+
+fn open() -> Timeline {
+    let mut timeline = Timeline::new(room());
+    timeline.take_request();
+    timeline
+}
+
+#[test]
+fn the_newest_edit_by_its_sender_replaces_the_text() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..3));
+    timeline.apply(&change("e2", 1, 20, edit("Second")));
+    timeline.apply(&change("e1", 1, 10, edit("First")));
+    let mut forged = change("x", 1, 30, edit("Forged"));
+    if let DomainEvent::MessageChanged { change, .. } = &mut forged {
+        change.sender = ContactId::new("mallory");
+    }
+    timeline.apply(&forged);
+    let message = at(&timeline, 1);
+    assert_eq!((message.body.as_str(), message.edited), ("Second", true));
+    assert!(!at(&timeline, 2).edited);
+
+    timeline.apply(&change("r", 0, 40, ChangeKind::Removal));
+    let mut removal = change("r2", 0, 41, ChangeKind::Removal);
+    if let DomainEvent::MessageChanged { change, .. } = &mut removal {
+        change.target = MessageId::new("e2");
+    }
+    timeline.apply(&removal);
+    assert_eq!(at(&timeline, 1).body, "First");
+}
+
+#[test]
+fn reactions_are_added_once_and_taken_back() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..2));
+    timeline.apply(&change("a", 1, 10, reaction("👍")));
+    timeline.apply(&change("a", 1, 10, reaction("👍")));
+    timeline.apply(&change("again", 1, 11, reaction("👍")));
+    timeline.apply(&change("b", 1, 12, reaction("🎉")));
+    assert_eq!(emojis(&at(&timeline, 1)), ["👍", "🎉"]);
+    for (id, target) in [("r1", "a"), ("r2", "again")] {
+        let mut removal = change(id, 1, 20, ChangeKind::Removal);
+        if let DomainEvent::MessageChanged { change, .. } = &mut removal {
+            change.target = MessageId::new(target);
+        }
+        timeline.apply(&removal);
+    }
+    assert_eq!(emojis(&at(&timeline, 1)), ["🎉"]);
+}
+
+#[test]
+fn a_change_known_before_its_message_applies_when_it_loads() {
+    let mut timeline = open();
+    timeline.apply(&change("e", 1, 10, edit("Fixed")));
+    timeline.apply(&loaded(None, 3..5));
+    timeline.load_older();
+    timeline.take_request();
+    timeline.apply(&loaded(Some(3), 1..3));
+    assert_eq!(at(&timeline, 1).body, "Fixed");
+    // Loading the newest page again keeps it.
+    timeline.apply(&missed());
+    timeline.take_request();
+    timeline.apply(&loaded(None, 1..5));
+    assert_eq!(at(&timeline, 1).body, "Fixed");
+}
+
+#[test]
+fn a_removed_message_keeps_nothing_of_its_content() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..2));
+    timeline.apply(&change("a", 1, 10, reaction("👍")));
+    timeline.apply(&change("r", 1, 11, ChangeKind::Removal));
+    timeline.apply(&change("e", 1, 12, edit("Too late")));
+    let message = at(&timeline, 1);
+    assert!(message.deleted && !message.edited);
+    assert_eq!(message.body, "");
+    assert!(message.reactions.is_empty());
+}
+
+#[test]
+fn a_reply_quotes_the_message_it_answers_as_it_is_now() {
+    let mut timeline = open();
+    let mut answer = message(2);
+    answer.reply = Some(Reply {
+        to: MessageId::new("1"),
+        quote: None,
+    });
+    timeline.apply(&loaded(None, 1..2));
+    timeline.apply(&DomainEvent::MessageReceived(answer));
+    let quoted = |timeline: &Timeline| at(timeline, 2).reply.unwrap().quote.unwrap();
+    assert_eq!(quoted(&timeline).text, "Message 1");
+    assert_eq!(quoted(&timeline).sender_name, "Sam");
+    timeline.apply(&change("e", 1, 10, edit("Edited")));
+    assert_eq!(quoted(&timeline).text, "Edited");
+    timeline.apply(&change("r", 1, 11, ChangeKind::Removal));
+    assert_eq!(quoted(&timeline).text, DELETED_TEXT);
 }

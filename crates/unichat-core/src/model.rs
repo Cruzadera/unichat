@@ -103,6 +103,55 @@ pub struct Message {
     pub spans: Vec<Span>,
     pub attachments: Vec<Attachment>,
     pub reactions: Vec<Reaction>,
+    /// The message this one answers.
+    pub reply: Option<Reply>,
+    /// The text is not the one first sent.
+    pub edited: bool,
+    /// It was deleted: nothing of its content is kept.
+    pub deleted: bool,
+}
+
+/// The text that stands for a deleted message.
+pub const DELETED_TEXT: &str = "This message was deleted";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub to: MessageId,
+    /// Absent while the answered message is not known.
+    pub quote: Option<Quote>,
+}
+
+/// What a reply shows of the message it answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Quote {
+    pub sender_name: String,
+    pub outgoing: bool,
+    pub text: String,
+}
+
+/// Something done to a message after it was sent. It may be known before the
+/// message itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// Its own id, by which it can be taken back.
+    pub id: MessageId,
+    pub target: MessageId,
+    pub sender: ContactId,
+    pub sent_at: Timestamp,
+    pub kind: ChangeKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangeKind {
+    /// Only its sender can replace a message's text.
+    Edit { body: String, spans: Vec<Span> },
+    Reaction {
+        emoji: String,
+        sender_name: String,
+        outgoing: bool,
+    },
+    /// Takes back a message, a reaction or an edit.
+    Removal,
 }
 
 impl Message {
@@ -159,6 +208,9 @@ pub struct Attachment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaction {
     pub sender: ContactId,
+    pub sender_name: String,
+    /// Whether the account owner reacted.
+    pub outgoing: bool,
     pub emoji: String,
 }
 

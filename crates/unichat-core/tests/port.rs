@@ -36,6 +36,9 @@ fn message(body: &str, outgoing: bool) -> Message {
         spans: vec![],
         attachments: vec![],
         reactions: vec![],
+        reply: None,
+        edited: false,
+        deleted: false,
     }
 }
 

@@ -10,9 +10,9 @@ mod timeline;
 
 pub use conversation_list::ConversationList;
 pub use model::{
-    Attachment, AttachmentId, AttachmentKind, Contact, ContactId, Conversation, ConversationId,
-    Message, MessageId, MessagePreview, Network, Notification, PageToken, Reaction, Span,
-    SpanStyle, Timestamp,
+    Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, Contact, ContactId, Conversation,
+    ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Notification,
+    PageToken, Quote, Reaction, Reply, Span, SpanStyle, Timestamp,
 };
 pub use port::{BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend};
 pub use secret::{Secret, SecretStore, SecretStoreError};
