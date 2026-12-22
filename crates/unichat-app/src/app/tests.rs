@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use eframe::egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton,
-    TouchPhase, accesskit::Role, pos2, vec2,
+    TouchPhase, ViewportId, accesskit::Role, pos2, vec2,
 };
 use egui_kittest::{
     Harness,
@@ -14,7 +14,7 @@ use unichat_core::{
 };
 
 use super::*;
-use crate::{synthetic::SyntheticBackend, time};
+use crate::{settings::Settings, synthetic::SyntheticBackend, time};
 
 /// Counts what the interface asks of the backend.
 struct Recording {
@@ -42,6 +42,14 @@ impl MessagingBackend for Recording {
         self.inner.load_messages(id, before)
     }
 
+    fn mark_read(&self, id: &ConversationId, receipt: bool) -> Result<(), BackendError> {
+        self.inner.mark_read(id, receipt)
+    }
+
+    fn mark_unread(&self, id: &ConversationId) -> Result<(), BackendError> {
+        self.inner.mark_unread(id)
+    }
+
     fn stop(&self) {
         self.calls.lock().unwrap().push("stop");
         self.inner.stop();
@@ -59,6 +67,7 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
         }),
         unread_count,
         muted: false,
+        marked_unread: false,
     }
 }
 
@@ -82,6 +91,13 @@ pub(crate) fn plain_emoji() {
 }
 
 fn window_with(backend: Box<dyn MessagingBackend>) -> Harness<'static, UniChatApp> {
+    window_set(backend, Settings::load(None))
+}
+
+fn window_set(
+    backend: Box<dyn MessagingBackend>,
+    settings: Settings,
+) -> Harness<'static, UniChatApp> {
     plain_emoji();
     let ctx = Context::default();
     theme::install(&ctx);
@@ -93,6 +109,7 @@ fn window_with(backend: Box<dyn MessagingBackend>) -> Harness<'static, UniChatAp
             has_session: false,
             notice: None,
         },
+        settings,
     )
     .unwrap();
     let mut themed = false;
@@ -129,6 +146,7 @@ fn rows(harness: &Harness<'_, UniChatApp>) -> Vec<String> {
     harness
         .query_all_by_role(Role::Button)
         .filter_map(|node| node.accesskit_node().label())
+        .filter(|label| label != "Settings")
         .collect()
 }
 
@@ -214,6 +232,8 @@ struct Scripted {
     /// The conversations and texts sent.
     sent: Arc<Mutex<Vec<(String, String)>>>,
     refuses: Arc<Mutex<bool>>,
+    /// The conversations marked, and how.
+    marked: Arc<Mutex<Vec<(String, String)>>>,
 }
 
 /// A conversation and the `before` token of a page asked for.
@@ -235,6 +255,21 @@ impl MessagingBackend for Scripted {
             .lock()
             .unwrap()
             .push((id.to_string(), body.into()));
+        Ok(())
+    }
+
+    fn mark_read(&self, id: &ConversationId, receipt: bool) -> Result<(), BackendError> {
+        let mark = if receipt { "read" } else { "read privately" };
+        self.marked
+            .lock()
+            .unwrap()
+            .push((id.to_string(), mark.into()));
+        Ok(())
+    }
+
+    fn mark_unread(&self, id: &ConversationId) -> Result<(), BackendError> {
+        let mark = (id.to_string(), "unread".into());
+        self.marked.lock().unwrap().push(mark);
         Ok(())
     }
 
@@ -277,8 +312,17 @@ fn scripted() -> (Window, Scripted) {
     (window_with(Box::new(backend.clone())), backend)
 }
 
+/// The label of a row loses its unread count once the conversation is read.
 fn open(window: &mut Window, row: &str) {
-    window.get_by_label(row).click();
+    let name = row.split(", ").next().unwrap();
+    window
+        .query_all_by_role(Role::Button)
+        .find(|node| {
+            let label = node.accesskit_node().label();
+            label.is_some_and(|label| label.starts_with(name))
+        })
+        .unwrap()
+        .click();
     window.run();
 }
 
@@ -833,4 +877,147 @@ fn the_composer_fits_the_smallest_window() {
     let field = window.get_by_label("Message").rect();
     assert!(send.right() <= 480.0, "{send:?}");
     assert!(field.width() > 80.0, "{field:?}");
+}
+
+// Read markers
+
+impl Scripted {
+    fn marked(&self) -> Vec<(String, String)> {
+        self.marked.lock().unwrap().clone()
+    }
+}
+
+fn focus(window: &mut Window, focused: bool) {
+    let viewports = &mut window.input_mut().viewports;
+    viewports.entry(ViewportId::ROOT).or_default().focused = Some(focused);
+    window.run();
+}
+
+/// Right-clicks the row of `name` and chooses `item`.
+fn choose(window: &mut Window, name: &str, item: &str) {
+    window
+        .query_all_by_role(Role::Button)
+        .find(|node| {
+            let label = node.accesskit_node().label();
+            label.is_some_and(|label| label.starts_with(name))
+        })
+        .unwrap()
+        .click_secondary();
+    window.run();
+    window.get_by_label(item).click();
+    window.run();
+}
+
+/// What the backend says of María after something happened.
+fn marias(unread: u32) -> DomainEvent {
+    DomainEvent::ConversationUpdated(conversation(1, Network::WhatsApp, "María Sample", unread))
+}
+
+#[test]
+fn opening_a_conversation_marks_it_read() {
+    let (mut window, backend) = scripted();
+    assert!(backend.marked().is_empty());
+    open(&mut window, MARIA);
+    assert_eq!(backend.marked(), [text("1", "read")]);
+    window.get_by_label("María Sample, WhatsApp");
+    // A conversation with nothing unread needs no mark.
+    open(&mut window, RUST);
+    assert_eq!(backend.marked().len(), 1);
+}
+
+#[test]
+fn what_arrives_is_read_only_while_the_window_has_the_focus() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.emit(&mut window, marias(1));
+    assert_eq!(backend.marked().len(), 2);
+
+    focus(&mut window, false);
+    backend.emit(&mut window, marias(3));
+    assert_eq!(backend.marked().len(), 2);
+    window.get_by_label("María Sample, WhatsApp, 3 unread");
+
+    focus(&mut window, true);
+    assert_eq!(backend.marked().len(), 3);
+    window.get_by_label("María Sample, WhatsApp");
+}
+
+#[test]
+fn a_conversation_marked_unread_stays_so_until_it_is_opened_again() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    choose(&mut window, "María Sample", "Mark as unread");
+    assert_eq!(backend.marked()[1..], [text("1", "unread")]);
+    window.get_by_label("María Sample, WhatsApp, 1 unread");
+    open(&mut window, MARIA);
+    assert_eq!(backend.marked()[2..], [text("1", "read")]);
+}
+
+#[test]
+fn something_new_in_a_conversation_kept_unread_is_read_as_usual() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    choose(&mut window, "María Sample", "Mark as unread");
+    backend.emit(&mut window, DomainEvent::MessageReceived(message("1", 10)));
+    backend.emit(&mut window, marias(2));
+    assert_eq!(backend.marked().last(), Some(&text("1", "read")));
+}
+
+#[test]
+fn a_conversation_can_be_marked_read_without_opening_it() {
+    let (mut window, backend) = scripted();
+    choose(&mut window, "María Sample", "Mark as read");
+    assert_eq!(backend.marked(), [text("1", "read")]);
+    window.get_by_label("María Sample, WhatsApp");
+    assert!(window.query_by_label("Message").is_none());
+}
+
+#[test]
+fn turning_read_receipts_off_marks_privately_and_is_remembered() {
+    let directory = std::env::temp_dir().join(format!("unichat-settings-{}", std::process::id()));
+    let path = directory.join("settings.conf");
+    let backend = Scripted::default();
+    let mut window = window_set(
+        Box::new(backend.clone()),
+        Settings::load(Some(path.clone())),
+    );
+    window.get_by_label("Settings").click();
+    window.run();
+    window.get_by_label("Privacy");
+    window.get_by_label("Send read receipts").click();
+    window.run();
+    open(&mut window, MARIA);
+    assert_eq!(backend.marked(), [text("1", "read privately")]);
+    assert!(!Settings::load(Some(path)).send_read_receipts);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+/// María with only the mark, as a server or the phone reports it.
+fn marias_marked() -> DomainEvent {
+    let mut conversation = conversation(1, Network::WhatsApp, "María Sample", 1);
+    conversation.marked_unread = true;
+    DomainEvent::ConversationUpdated(conversation)
+}
+
+#[test]
+fn marking_another_conversation_unread_leaves_the_open_one_unread() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    choose(&mut window, "María Sample", "Mark as unread");
+    choose(&mut window, "Rust Study Group", "Mark as unread");
+    assert_eq!(
+        backend.marked()[1..],
+        [text("1", "unread"), text("2", "unread")]
+    );
+}
+
+#[test]
+fn a_mark_made_on_the_phone_is_not_undone_by_the_open_conversation() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.emit(&mut window, marias_marked());
+    assert_eq!(backend.marked().len(), 1);
+    window.get_by_label("María Sample, WhatsApp, 1 unread");
+    open(&mut window, MARIA);
+    assert_eq!(backend.marked()[1..], [text("1", "read")]);
 }

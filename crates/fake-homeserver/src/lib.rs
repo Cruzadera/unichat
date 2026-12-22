@@ -36,6 +36,7 @@ struct Shared {
     refuse_sends: Mutex<bool>,
     hold_sends: Mutex<bool>,
     hold_logouts: Mutex<bool>,
+    marks: Mutex<Vec<(String, String, Value)>>,
     abandoned_polls: Mutex<Option<mpsc::Sender<()>>>,
     histories: Mutex<HashMap<String, History>>,
     message_answers: Mutex<HashMap<String, VecDeque<(u16, Value)>>>,
@@ -67,6 +68,14 @@ impl Homeserver {
             .route(
                 "/_matrix/client/v3/rooms/{room}/send/{kind}/{txn}",
                 put(send),
+            )
+            .route(
+                "/_matrix/client/v3/rooms/{room}/read_markers",
+                post(read_markers),
+            )
+            .route(
+                "/_matrix/client/v3/user/{user}/rooms/{room}/account_data/{kind}",
+                put(account_data),
             )
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -174,6 +183,12 @@ impl Homeserver {
     /// Room, transaction, and content of every accepted or refused send.
     pub fn sent(&self) -> Vec<(String, String, Value)> {
         self.shared.sent.lock().unwrap().clone()
+    }
+
+    /// Room, `read_markers` or the account data type, and content of every
+    /// mark the client made.
+    pub fn marks(&self) -> Vec<(String, String, Value)> {
+        self.shared.marks.lock().unwrap().clone()
     }
 
     pub fn refuse_sends(&self) {
@@ -345,6 +360,33 @@ async fn send(
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN");
     }
     Json(json!({"event_id": "$sent"})).into_response()
+}
+
+async fn read_markers(
+    State(shared): State<Arc<Shared>>,
+    Path(room): Path<String>,
+    headers: HeaderMap,
+    Json(content): Json<Value>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    let mark = (room, "read_markers".to_owned(), content);
+    shared.marks.lock().unwrap().push(mark);
+    Json(json!({})).into_response()
+}
+
+async fn account_data(
+    State(shared): State<Arc<Shared>>,
+    Path((_, room, kind)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    Json(content): Json<Value>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    shared.marks.lock().unwrap().push((room, kind, content));
+    Json(json!({})).into_response()
 }
 
 /// Room, name, network, latest message, and how many minutes ago it came.

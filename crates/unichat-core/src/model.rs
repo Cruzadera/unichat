@@ -76,6 +76,8 @@ pub struct Conversation {
     pub last_message: Option<MessagePreview>,
     pub unread_count: u32,
     pub muted: bool,
+    /// `unread_count` is only the owner's mark: nothing new is waiting.
+    pub marked_unread: bool,
 }
 
 /// The latest message as the conversation list shows it.

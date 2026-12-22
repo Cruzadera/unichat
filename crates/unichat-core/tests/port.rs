@@ -20,6 +20,7 @@ fn conversation() -> Conversation {
         last_message: None,
         unread_count: 0,
         muted: false,
+        marked_unread: false,
     }
 }
 
@@ -54,6 +55,14 @@ impl MessagingBackend for FakeBackend {
             return Err(BackendError::UnknownConversation(id.clone()));
         }
         sink.emit(DomainEvent::MessageReceived(message(body, true)));
+        Ok(())
+    }
+
+    fn mark_read(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn mark_unread(&self, _: &ConversationId) -> Result<(), BackendError> {
         Ok(())
     }
 

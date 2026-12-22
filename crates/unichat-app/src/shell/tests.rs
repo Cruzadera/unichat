@@ -76,7 +76,8 @@ fn window_of(accounts: Arc<dyn Accounts>) -> Window {
                     ui.ctx().request_repaint();
                     return;
                 }
-                let shell = shell.get_or_insert_with(|| Shell::new(ui.ctx(), accounts.clone()));
+                let shell =
+                    shell.get_or_insert_with(|| Shell::new(ui.ctx(), accounts.clone(), None));
                 shell.receive();
                 shell.show(ui);
             },

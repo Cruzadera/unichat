@@ -165,6 +165,7 @@ impl SyntheticBackend {
                     }),
                     unread_count,
                     muted,
+                    marked_unread: false,
                 },
             )
             .collect()
@@ -318,6 +319,14 @@ impl MessagingBackend for SyntheticBackend {
             attachments: Vec::new(),
             reactions: Vec::new(),
         }));
+        Ok(())
+    }
+
+    fn mark_read(&self, _: &ConversationId, _: bool) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn mark_unread(&self, _: &ConversationId) -> Result<(), BackendError> {
         Ok(())
     }
 

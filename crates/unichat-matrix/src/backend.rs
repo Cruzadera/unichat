@@ -1,5 +1,6 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
+    collections::{BTreeMap, HashMap},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -50,7 +51,7 @@ pub struct MatrixBackend {
 }
 
 /// The conversations a text can go to; `None` until the first sync.
-type Known = Arc<Mutex<Option<HashSet<ConversationId>>>>;
+type Known = Arc<Mutex<Option<HashMap<ConversationId, ReadState>>>>;
 
 #[derive(Debug)]
 struct Worker {
@@ -58,6 +59,9 @@ struct Worker {
     stop: oneshot::Sender<()>,
     stopped: Arc<AtomicBool>,
     texts: mpsc::UnboundedSender<Text>,
+    marks: mpsc::UnboundedSender<Mark>,
+    /// Marked unread from here, which the server may not have echoed yet.
+    asked_unread: HashSet<ConversationId>,
     pages: mpsc::UnboundedSender<PageRequest>,
     known: Known,
 }
@@ -83,6 +87,24 @@ struct Text {
     body: String,
 }
 
+/// Marks have their own queue: they keep their order and never delay a text.
+#[derive(Debug)]
+enum Mark {
+    Read {
+        conversation_id: ConversationId,
+        read: ReadState,
+        receipt: bool,
+    },
+    Unread(ConversationId),
+}
+
+/// What marking a conversation needs to know about it.
+#[derive(Clone, Debug)]
+struct ReadState {
+    latest: Option<String>,
+    marked_unread: bool,
+}
+
 #[derive(Debug)]
 struct PageRequest {
     conversation_id: ConversationId,
@@ -90,13 +112,13 @@ struct PageRequest {
 }
 
 impl Worker {
-    fn check_known(&self, conversation: &ConversationId) -> Result<(), BackendError> {
+    fn known(&self, conversation: &ConversationId) -> Result<ReadState, BackendError> {
         match &*lock(&self.known) {
             None => Err(BackendError::Unavailable("not synchronized yet".into())),
-            Some(known) if !known.contains(conversation) => {
-                Err(BackendError::UnknownConversation(conversation.clone()))
-            }
-            Some(_) => Ok(()),
+            Some(known) => known
+                .get(conversation)
+                .cloned()
+                .ok_or_else(|| BackendError::UnknownConversation(conversation.clone())),
         }
     }
 }
@@ -130,6 +152,7 @@ impl MessagingBackend for MatrixBackend {
         let client = Arc::new(Client::new(&self.session)?);
         let (stop, stopped) = oneshot::channel();
         let (texts, queued) = mpsc::unbounded_channel();
+        let (marks, asked) = mpsc::unbounded_channel();
         let (pages, requested) = mpsc::unbounded_channel();
         let known = Known::default();
         let is_stopped = Arc::new(AtomicBool::new(false));
@@ -146,13 +169,15 @@ impl MessagingBackend for MatrixBackend {
         };
         let thread = thread::Builder::new()
             .name("matrix".into())
-            .spawn(move || runtime.block_on(run(sync, queued, requested, stopped)))
+            .spawn(move || runtime.block_on(run(sync, queued, asked, requested, stopped)))
             .map_err(unavailable)?;
         *worker = Some(Worker {
             thread,
             stop,
             stopped: is_stopped,
             texts,
+            marks,
+            asked_unread: HashSet::new(),
             pages,
             known,
         });
@@ -164,12 +189,38 @@ impl MessagingBackend for MatrixBackend {
         let Some(worker) = &*worker else {
             return Err(BackendError::Unavailable("not started".into()));
         };
-        worker.check_known(conversation)?;
+        worker.known(conversation)?;
         let text = Text {
             conversation_id: conversation.clone(),
             body: body.into(),
         };
         worker.texts.send(text).map_err(|_| session_ended())
+    }
+
+    fn mark_read(&self, conversation: &ConversationId, receipt: bool) -> Result<(), BackendError> {
+        let mut worker = lock(&self.worker);
+        let Some(worker) = &mut *worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        let mut read = worker.known(conversation)?;
+        read.marked_unread |= worker.asked_unread.remove(conversation);
+        let mark = Mark::Read {
+            conversation_id: conversation.clone(),
+            read,
+            receipt,
+        };
+        worker.marks.send(mark).map_err(|_| session_ended())
+    }
+
+    fn mark_unread(&self, conversation: &ConversationId) -> Result<(), BackendError> {
+        let mut worker = lock(&self.worker);
+        let Some(worker) = &mut *worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker.known(conversation)?;
+        worker.asked_unread.insert(conversation.clone());
+        let mark = Mark::Unread(conversation.clone());
+        worker.marks.send(mark).map_err(|_| session_ended())
     }
 
     fn load_messages(
@@ -181,7 +232,7 @@ impl MessagingBackend for MatrixBackend {
         let Some(worker) = &*worker else {
             return Err(BackendError::Unavailable("not started".into()));
         };
-        worker.check_known(conversation)?;
+        worker.known(conversation)?;
         let request = PageRequest {
             conversation_id: conversation.clone(),
             before: before.cloned(),
@@ -215,11 +266,18 @@ impl Drop for MatrixBackend {
 async fn run(
     mut sync: Sync,
     queued: mpsc::UnboundedReceiver<Text>,
+    asked: mpsc::UnboundedReceiver<Mark>,
     requested: mpsc::UnboundedReceiver<PageRequest>,
     stopped: oneshot::Receiver<()>,
 ) {
     let (sign_out, signed_out) = watch::channel(false);
-    let sending = send_texts(sync.client.clone(), sync.events.clone(), queued, signed_out);
+    let sending = send_texts(
+        sync.client.clone(),
+        sync.events.clone(),
+        queued,
+        signed_out.clone(),
+    );
+    let marking = send_marks(sync.client.clone(), sync.owner.clone(), asked, signed_out);
     let loading = load_pages(
         sync.client.clone(),
         sync.events.clone(),
@@ -233,7 +291,7 @@ async fn run(
     tokio::select! {
         biased;
         _ = stopped => {}
-        _ = async { tokio::join!(syncing, sending) } => {}
+        _ = async { tokio::join!(syncing, sending, marking) } => {}
         _ = loading => {}
     }
 }
@@ -281,7 +339,7 @@ async fn load_pages(
 }
 
 /// Sends queued texts one at a time, so that they keep their order. Once
-/// signed out, reports every text left as failed and ends.
+/// the session is revoked, those left are reported as failed.
 async fn send_texts(
     client: Arc<Client>,
     events: Events,
@@ -322,6 +380,44 @@ async fn send_texts(
     queued.close();
     while let Ok(text) = queued.try_recv() {
         failed(text, ApiError::SignedOut);
+    }
+}
+
+/// Makes the queued marks in order until the session ends. One that fails is
+/// dropped: the server keeps the conversation as it was.
+async fn send_marks(
+    client: Arc<Client>,
+    owner: String,
+    mut asked: mpsc::UnboundedReceiver<Mark>,
+    mut signed_out: watch::Receiver<bool>,
+) {
+    let marking = async {
+        while let Some(mark) = asked.recv().await {
+            match mark {
+                Mark::Read {
+                    conversation_id,
+                    read,
+                    receipt,
+                } => {
+                    let room = conversation_id.as_str();
+                    if let Some(latest) = read.latest {
+                        let _ = client.read_markers(room, &latest, receipt).await;
+                    }
+                    if read.marked_unread {
+                        let _ = client.set_marked_unread(&owner, room, false).await;
+                    }
+                }
+                Mark::Unread(conversation_id) => {
+                    let room = conversation_id.as_str();
+                    let _ = client.set_marked_unread(&owner, room, true).await;
+                }
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = signed_out.wait_for(|out| *out) => {}
+        () = marking => {}
     }
 }
 
@@ -427,7 +523,15 @@ impl Sync {
             .iter()
             .filter_map(|(id, room)| room.conversation(id))
             .collect();
-        *lock(&self.known) = Some(conversations.iter().map(|c| c.id.clone()).collect());
+        let known = conversations.iter().filter_map(|conversation| {
+            let unread = &rooms.get(conversation.id.as_str())?.unread;
+            let read = ReadState {
+                latest: unread.latest().map(str::to_owned),
+                marked_unread: unread.is_marked_unread(),
+            };
+            Some((conversation.id.clone(), read))
+        });
+        *lock(&self.known) = Some(known.collect());
         if is_first {
             // Everything in the first sync is history: one snapshot covers it.
             changes = vec![DomainEvent::ConversationsReplaced(conversations)];
