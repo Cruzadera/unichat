@@ -1,0 +1,28 @@
+[package]
+name = "unichat-app"
+description = "UniChat desktop interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "unichat"
+path = "src/main.rs"
+
+[dependencies]
+unichat-core.workspace = true
+# glow avoids the larger wgpu dependency.
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+# Every fastframe crate must come from the same release tag.
+fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
+jiff = "0.2"
+
+[dev-dependencies]
+egui_kittest = "0.38.0"
+
+[lints]
+workspace = true

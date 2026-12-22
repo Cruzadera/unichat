@@ -1,0 +1,218 @@
+//! The unified conversation list.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Response, Role, ScrollArea,
+    Sense, Stroke, Ui, WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
+};
+use jiff::Zoned;
+use unichat_core::{Conversation, ConversationId, Network};
+
+use crate::{theme, time};
+
+const ROW_HEIGHT: f32 = 64.0;
+const AVATAR_RADIUS: f32 = 21.0;
+const PADDING: f32 = 10.0;
+
+/// Draws the visible rows and returns the conversation clicked, if any.
+pub(crate) fn conversations(
+    ui: &mut Ui,
+    conversations: &[&Conversation],
+    selected: Option<&ConversationId>,
+    now: &Zoned,
+) -> Option<ConversationId> {
+    let mut clicked = None;
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ScrollArea::vertical().auto_shrink(false).show_rows(
+        ui,
+        ROW_HEIGHT,
+        conversations.len(),
+        |ui, visible| {
+            for conversation in &conversations[visible] {
+                let is_selected = selected == Some(&conversation.id);
+                if row(ui, conversation, is_selected, now).clicked() {
+                    clicked = Some(conversation.id.clone());
+                }
+            }
+        },
+    );
+    clicked
+}
+
+fn row(ui: &mut Ui, conversation: &Conversation, selected: bool, now: &Zoned) -> Response {
+    let size = vec2(ui.available_width(), ROW_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            Role::Button,
+            ui.is_enabled(),
+            selected,
+            accessible_name(conversation),
+        )
+    });
+
+    let painter = ui.painter_at(rect);
+    let background = if selected {
+        theme::SELECTED
+    } else if response.hovered() {
+        theme::HOVERED
+    } else {
+        theme::SIDEBAR
+    };
+    painter.rect_filled(rect, CornerRadius::same(8), background);
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            CornerRadius::same(8),
+            Stroke::new(1.5, theme::ACCENT),
+            eframe::egui::StrokeKind::Inside,
+        );
+    }
+
+    let avatar = pos2(rect.left() + PADDING + AVATAR_RADIUS, rect.center().y);
+    paint_avatar(&painter, avatar, conversation, background);
+
+    let left = avatar.x + AVATAR_RADIUS + 12.0;
+    let right = rect.right() - PADDING;
+    let name_y = rect.top() + 21.0;
+    let preview_y = rect.top() + 43.0;
+
+    let mut name_right = right;
+    let mut preview_right = right;
+    if let Some(last) = &conversation.last_message {
+        let sent_at = painter.text(
+            pos2(right, name_y),
+            Align2::RIGHT_CENTER,
+            time::short(last.sent_at, now),
+            theme::regular(12.0),
+            theme::MUTED_TEXT,
+        );
+        name_right = sent_at.left() - 8.0;
+    }
+    if conversation.unread_count > 0 {
+        preview_right = paint_unread(&painter, pos2(right, preview_y), conversation).left() - 8.0;
+    }
+
+    paint_line(
+        &painter,
+        pos2(left, name_y),
+        name_right,
+        &conversation.name,
+        theme::semibold(14.5),
+        theme::TEXT,
+    );
+    if let Some(last) = &conversation.last_message {
+        paint_line(
+            &painter,
+            pos2(left, preview_y),
+            preview_right,
+            &last.text,
+            theme::regular(13.0),
+            theme::MUTED_TEXT,
+        );
+    }
+    response
+}
+
+/// What a screen reader says for a row; the row itself is only painted.
+fn accessible_name(conversation: &Conversation) -> String {
+    let mut name = conversation.name.clone();
+    match conversation.network {
+        Network::WhatsApp => name.push_str(", WhatsApp"),
+        Network::Telegram => name.push_str(", Telegram"),
+        Network::Unknown => {}
+    }
+    if conversation.unread_count > 0 {
+        name.push_str(&format!(", {} unread", conversation.unread_count));
+    }
+    if conversation.muted {
+        name.push_str(", muted");
+    }
+    name
+}
+
+fn paint_avatar(painter: &Painter, center: Pos2, conversation: &Conversation, behind: Color32) {
+    painter.circle_filled(center, AVATAR_RADIUS, theme::AVATAR);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        initials(&conversation.name),
+        theme::semibold(14.0),
+        theme::TEXT,
+    );
+    if let Some((color, text)) = theme::network_badge(conversation.network) {
+        let badge = Rect::from_center_size(center + vec2(14.0, 14.0), vec2(22.0, 14.0));
+        // The ring separates the badge from the avatar.
+        painter.rect_filled(badge.expand(2.0), CornerRadius::same(9), behind);
+        painter.rect_filled(badge, CornerRadius::same(7), color);
+        painter.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            text,
+            theme::semibold(9.0),
+            Color32::WHITE,
+        );
+    }
+}
+
+fn paint_unread(painter: &Painter, right_center: Pos2, conversation: &Conversation) -> Rect {
+    let (fill, color) = if conversation.muted {
+        (theme::AVATAR, theme::TEXT)
+    } else {
+        (theme::ACCENT, theme::ON_ACCENT)
+    };
+    let count = match conversation.unread_count {
+        count @ 0..=999 => count.to_string(),
+        _ => "999+".into(),
+    };
+    let galley = painter.layout_no_wrap(count, theme::semibold(11.5), color);
+    let size = vec2((galley.size().x + 12.0).max(20.0), 20.0);
+    let pill = Rect::from_min_size(right_center - vec2(size.x, size.y / 2.0), size);
+    painter.rect_filled(pill, CornerRadius::same(10), fill);
+    painter.galley(pill.center() - galley.size() / 2.0, galley, color);
+    pill
+}
+
+/// One line of text, vertically centred on `left_center`, cut with "…" at `right`.
+fn paint_line(
+    painter: &Painter,
+    left_center: Pos2,
+    right: f32,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) {
+    let mut job = LayoutJob::simple_singleline(text.replace('\n', " "), font, color);
+    job.wrap = TextWrapping::truncate_at_width((right - left_center.x).max(0.0));
+    let galley: Arc<Galley> = painter.layout_job(job);
+    painter.galley(
+        left_center - vec2(0.0, galley.size().y / 2.0),
+        galley,
+        color,
+    );
+}
+
+/// The first letter of the first two words that start with one.
+fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|word| word.chars().next())
+        .filter(|c| c.is_alphanumeric())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_skip_words_without_a_leading_letter() {
+        assert_eq!(initials("María Sample"), "MS");
+        assert_eq!(initials("Dentist (fictional)"), "D");
+        assert_eq!(initials("🎉"), "");
+    }
+}
