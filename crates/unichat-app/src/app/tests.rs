@@ -101,6 +101,7 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
         unread_count,
         muted: false,
         marked_unread: false,
+        avatar: None,
     }
 }
 
@@ -2229,6 +2230,25 @@ fn the_composer_controls_share_a_line() {
     for rect in two {
         assert!((rect.bottom() - two[1].bottom()).abs() < 1.0, "{two:?}");
     }
+}
+
+#[test]
+fn only_the_pictures_of_rows_on_screen_are_asked_for() {
+    let (mut window, backend) = scripted();
+    let many = (0..200)
+        .map(|index| {
+            let mut one = conversation(100 + index, Network::Telegram, "Synthetic", 0);
+            one.avatar = Some(AttachmentId::new(format!(
+                "mxc://synthetic.test/face{index}"
+            )));
+            one
+        })
+        .collect();
+    backend.emit(&mut window, DomainEvent::ConversationsReplaced(many));
+    let asked = backend.requests();
+    let faces = asked.iter().filter(|request| request.starts_with("media "));
+    let faces = faces.count();
+    assert!((1..30).contains(&faces), "{faces} of 200");
 }
 
 #[test]

@@ -26,6 +26,10 @@ const MAX_SOURCE_SIDE: u32 = 16_384;
 const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 /// The longest side of what is kept; a bubble never shows more.
 const MAX_SIDE: u32 = 720;
+/// The same for a face in the list: twice its size, for dense screens.
+const PORTRAIT_SIDE: u32 = 96;
+/// Stands for the message of a picture that belongs to none.
+const PORTRAIT: &str = "portrait";
 /// Pixels kept for pictures that are off screen, in bytes.
 const BUDGET: usize = 48 * 1024 * 1024;
 
@@ -166,6 +170,17 @@ impl Images {
         self.owners.insert(id.clone(), owner);
     }
 
+    /// Notes that `id` is the face of a conversation: kept small, and on disk.
+    pub(crate) fn portrait(&mut self, id: &AttachmentId, conversation: &ConversationId) {
+        let owner = (conversation.clone(), MessageId::new(PORTRAIT));
+        self.owners.insert(id.clone(), owner);
+    }
+
+    fn is_portrait(&self, id: &AttachmentId) -> bool {
+        let owner = self.owners.get(id);
+        owner.is_some_and(|(_, message)| message.as_str() == PORTRAIT)
+    }
+
     fn thumbnail(&self, id: &AttachmentId) -> Option<Thumbnail> {
         let (conversation, message) = self.owners.get(id)?;
         Some(Thumbnail::new(conversation, message, id))
@@ -200,8 +215,13 @@ impl Images {
         self.decoding = true;
         let (sender, ctx) = (self.decoder.clone(), ctx.clone());
         let cache = self.cache.clone().zip(self.thumbnail(&id));
+        let side = if self.is_portrait(&id) {
+            PORTRAIT_SIDE
+        } else {
+            MAX_SIDE
+        };
         thread::spawn(move || {
-            let decoded = read(source, cache.as_ref());
+            let decoded = read(source, cache.as_ref(), side);
             if sender.send((id, decoded)).is_ok() {
                 ctx.request_repaint();
             }
@@ -247,9 +267,18 @@ impl Images {
     pub(crate) fn evict(&mut self) {
         // What left the screen before arriving, or failed, is forgotten: it is
         // asked for again when seen.
+        // A face stays wanted: it is small, and scrolling would ask for it
+        // over and over.
         let frame = self.frame;
-        self.entries
-            .retain(|_, entry| entry.seen == frame || matches!(entry.state, State::Ready(_)));
+        let faces: HashSet<AttachmentId> = self
+            .entries
+            .keys()
+            .filter(|id| self.is_portrait(id))
+            .cloned()
+            .collect();
+        self.entries.retain(|id, entry| {
+            entry.seen == frame || matches!(entry.state, State::Ready(_)) || faces.contains(id)
+        });
         let entries = &self.entries;
         self.waiting.retain(|(id, _)| entries.contains_key(id));
         let mut hidden: Vec<(u64, AttachmentId, usize)> = self
@@ -274,10 +303,10 @@ impl Images {
 }
 
 /// Decodes, and keeps a copy of what was downloaded.
-fn read(source: Source, cache: Option<&(Thumbnails, Thumbnail)>) -> Decoded {
+fn read(source: Source, cache: Option<&(Thumbnails, Thumbnail)>, side: u32) -> Decoded {
     match source {
         Source::Downloaded(bytes) => {
-            let Some(picture) = decode(&bytes) else {
+            let Some(picture) = decode(&bytes, side) else {
                 return Decoded::Unreadable;
             };
             if let Some((cache, thumbnail)) = cache {
@@ -287,7 +316,7 @@ fn read(source: Source, cache: Option<&(Thumbnails, Thumbnail)>) -> Decoded {
             Decoded::Picture(picture)
         }
         Source::Cached => {
-            let cached = cache.and_then(|(cache, thumbnail)| decode(&cache.read(thumbnail)?));
+            let cached = cache.and_then(|(cache, thumbnail)| decode(&cache.read(thumbnail)?, side));
             cached.map_or_else(
                 || {
                     if let Some((cache, thumbnail)) = cache {
@@ -316,7 +345,7 @@ fn encode(picture: &ColorImage) -> Option<Vec<u8>> {
 }
 
 /// `None` for what is not a picture, or is past the limits.
-fn decode(bytes: &[u8]) -> Option<ColorImage> {
+fn decode(bytes: &[u8], side: u32) -> Option<ColorImage> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -338,8 +367,8 @@ fn decode(bytes: &[u8]) -> Option<ColorImage> {
     if picture.width() == 0 || picture.height() == 0 {
         return None;
     }
-    if picture.width().max(picture.height()) > MAX_SIDE {
-        picture = picture.resize(MAX_SIDE, MAX_SIDE, FilterType::Triangle);
+    if picture.width().max(picture.height()) > side {
+        picture = picture.resize(side, side, FilterType::Triangle);
     }
     let picture = picture.to_rgba8();
     let size = [picture.width() as usize, picture.height() as usize];
@@ -377,10 +406,10 @@ mod tests {
 
     #[test]
     fn a_large_picture_is_scaled_down_and_a_bomb_refused() {
-        let picture = decode(&png(2_000, 1_000)).unwrap();
+        let picture = decode(&png(2_000, 1_000), MAX_SIDE).unwrap();
         assert_eq!(picture.resolution(), [720, 360]);
-        assert!(decode(&png(MAX_SOURCE_SIDE + 1, 1)).is_none());
-        assert!(decode(b"not a picture").is_none());
+        assert!(decode(&png(MAX_SOURCE_SIDE + 1, 1), MAX_SIDE).is_none());
+        assert!(decode(b"not a picture", MAX_SIDE).is_none());
     }
 
     #[test]
@@ -479,7 +508,35 @@ mod tests {
     fn a_picture_without_size_or_with_too_many_pixels_is_refused() {
         // A GIF of one empty frame.
         let empty = b"GIF89a\0\0\0\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\0\0\0\0\0\x02\x02D\x01\0;";
-        assert!(decode(empty).is_none());
-        assert!(decode(&png(8_000, 6_000)).is_none());
+        assert!(decode(empty, MAX_SIDE).is_none());
+        assert!(decode(&png(8_000, 6_000), MAX_SIDE).is_none());
+    }
+
+    #[test]
+    fn a_face_is_kept_small_and_asked_for_once_however_the_list_scrolls() {
+        let ctx = Context::default();
+        let mut images = Images::default();
+        let conversation = ConversationId::new("1");
+        images.portrait(&id(1), &conversation);
+        assert!(images.thumbnail(&id(1)).is_some(), "kept on disk");
+        frame(&mut images, &ctx, &[1]);
+        assert_eq!(images.take_wanted(), [id(1)]);
+        // Its row leaves before the picture arrives, and comes back.
+        frame(&mut images, &ctx, &[]);
+        images.loaded(&ctx, &id(1), png(640, 640).into());
+        settle(&mut images, &ctx, 1);
+        let Picture::Ready(texture) = images.see(&id(1)) else {
+            panic!("the face");
+        };
+        assert_eq!(texture.resolution(), [96, 96]);
+        assert!(images.take_wanted().is_empty());
+        // One that failed waits for a reconnection, not for the next scroll.
+        images.portrait(&id(2), &conversation);
+        frame(&mut images, &ctx, &[2]);
+        images.failed(&id(2));
+        images.take_wanted();
+        frame(&mut images, &ctx, &[]);
+        frame(&mut images, &ctx, &[2]);
+        assert!(images.take_wanted().is_empty());
     }
 }

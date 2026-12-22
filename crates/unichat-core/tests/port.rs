@@ -22,6 +22,7 @@ fn conversation() -> Conversation {
         unread_count: 0,
         muted: false,
         marked_unread: false,
+        avatar: None,
     }
 }
 

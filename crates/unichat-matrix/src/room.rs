@@ -23,6 +23,9 @@ pub(crate) struct Room {
     alias: String,
     /// Display names, by user ID.
     members: BTreeMap<String, String>,
+    /// The room's picture, and those of its members.
+    avatar: Option<String>,
+    faces: BTreeMap<String, String>,
     heroes: Vec<String>,
     /// The network each bridge event names, by event type and state key.
     bridges: BTreeMap<(String, String), Network>,
@@ -188,9 +191,14 @@ impl Room {
         match kind {
             "m.room.create" => self.is_space = content["type"] == "m.space",
             "m.room.name" => self.name = text("name"),
+            "m.room.avatar" => self.avatar = picture(content, "url"),
             "m.room.canonical_alias" => self.alias = text("alias"),
             "m.room.member" => {
                 self.members.insert(key.into(), text("displayname"));
+                match picture(content, "avatar_url") {
+                    Some(url) => self.faces.insert(key.into(), url),
+                    None => self.faces.remove(key),
+                };
             }
             // The second is the older name, which bridges still send.
             "m.bridge" | "uk.half-shot.bridge" => {
@@ -219,6 +227,7 @@ impl Room {
             unread_count: self.unread.count(),
             muted: muted(self.muted_until),
             marked_unread: self.unread.only_marked(),
+            avatar: self.picture().map(AttachmentId::new),
         })
     }
 
@@ -229,6 +238,15 @@ impl Room {
             Some(first) if networks.all(|other| other == first) => first,
             _ => Network::Unknown,
         }
+    }
+
+    /// The room's picture, or the other person's where there is only one.
+    fn picture(&self) -> Option<&str> {
+        let other = match self.heroes.as_slice() {
+            [only] => self.faces.get(only),
+            _ => None,
+        };
+        self.avatar.as_ref().or(other).map(String::as_str)
     }
 
     fn display_name(&self) -> String {
@@ -252,6 +270,13 @@ impl Room {
             heroes.join(", ")
         }
     }
+}
+
+/// The address of a picture on the backend, when `content` names one.
+fn picture(content: &Value, field: &str) -> Option<String> {
+    let url = content[field].as_str()?;
+    let plain = !url.chars().any(char::is_control);
+    (url.starts_with("mxc://") && plain).then(|| url.to_owned())
 }
 
 /// The readable events; a malformed one is skipped.
@@ -572,5 +597,39 @@ mod tests {
         let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
         let preview = received.messages[0].attachments[0].preview.clone();
         assert_eq!(preview.unwrap().as_str(), "mxc://synthetic.test/2");
+    }
+
+    #[test]
+    fn a_room_shows_its_picture_or_the_only_other_persons() {
+        let update = |state: serde_json::Value, heroes: &[&str]| {
+            let raw = json!({"summary": {"m.heroes": heroes}, "state": {"events": state}});
+            let mut room = Room::default();
+            room.receive(
+                "!r",
+                serde_json::from_value(raw).unwrap(),
+                "@me:synthetic.test",
+            );
+            let avatar = room.conversation("!r").unwrap().avatar;
+            avatar.map(|id| id.to_string())
+        };
+        let face = |user: &str, url: &str| json!({"type": "m.room.member", "state_key": user, "content": {"avatar_url": url}});
+        let own = json!({"type": "m.room.avatar", "state_key": "", "content": {"url": "mxc://synthetic.test/room"}});
+        let (ada, bo) = ("@ada:synthetic.test", "@bo:synthetic.test");
+        let faces = [
+            face(ada, "mxc://synthetic.test/ada"),
+            face(bo, "mxc://synthetic.test/bo"),
+        ];
+        let ada_only = Some("mxc://synthetic.test/ada".to_owned());
+        assert_eq!(update(json!(faces), &[ada]), ada_only);
+        assert_eq!(update(json!(faces), &[ada, bo]), None);
+        let with_own = json!([own, faces[0]]);
+        assert_eq!(
+            update(with_own, &[ada]),
+            Some("mxc://synthetic.test/room".to_owned())
+        );
+        assert_eq!(
+            update(json!([face(ada, "https://example.invalid/a.png")]), &[ada]),
+            None
+        );
     }
 }

@@ -15,6 +15,7 @@ fn conversation(id: &str, network: Network, name: &str, sent_at: i64) -> Convers
         unread_count: 0,
         muted: false,
         marked_unread: false,
+        avatar: None,
     }
 }
 
