@@ -6,8 +6,8 @@ Name:           unichat
 Version:        0.1.0
 Release:        1%{?dist}
 Summary:        WhatsApp and Telegram in one window
-# UniChat's own license. The crates and fonts built into the program carry
-# theirs, which have to be listed before the package is given to anyone.
+# UniChat's own license. Those of the crates and fonts built into the program
+# are in THIRD-PARTY-NOTICES.txt.
 License:        MIT
 URL:            https://github.com/Cruzadera/unichat
 Source0:        %{name}-%{version}.tar.gz
@@ -15,6 +15,7 @@ Source0:        %{name}-%{version}.tar.gz
 BuildRequires:  cargo >= 1.98
 BuildRequires:  rust >= 1.98
 BuildRequires:  gcc
+BuildRequires:  python3
 
 # Loaded while running, so rpm does not find them by itself.
 Requires:       libwayland-client
@@ -46,6 +47,7 @@ of this package.
 
 %build
 cargo build --release --locked -p unichat-app --target-dir target
+python3 scripts/third-party-notices.py THIRD-PARTY-NOTICES.txt
 
 %install
 install -Dpm0755 target/release/unichat %{buildroot}%{_bindir}/unichat
@@ -53,7 +55,7 @@ install -Dpm0644 packaging/unichat.desktop %{buildroot}%{_datadir}/applications/
 install -Dpm0644 assets/unichat.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/unichat.svg
 
 %files
-%license LICENSE
+%license LICENSE THIRD-PARTY-NOTICES.txt
 %doc README.md
 %{_bindir}/unichat
 %{_datadir}/applications/unichat.desktop

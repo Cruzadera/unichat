@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Writes the licenses of everything built into UniChat: the crates it links,
+and the fonts some of them carry. Fails when one ships no license text."""
+
+import json
+import pathlib
+import subprocess
+import sys
+
+TEXTS = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE", "OFL", "UFL")
+
+
+def metadata():
+    command = ["cargo", "metadata", "--format-version", "1", "--locked",
+               "--filter-platform", "x86_64-unknown-linux-gnu"]
+    return json.loads(subprocess.check_output(command))
+
+
+def linked(data):
+    """The packages `unichat-app` links: not build or test dependencies."""
+    nodes = {node["id"]: node for node in data["resolve"]["nodes"]}
+    ids = {package["name"]: package["id"] for package in data["packages"]}
+    seen, waiting = set(), [ids["unichat-app"]]
+    while waiting:
+        current = waiting.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for dependency in nodes[current]["deps"]:
+            if any(kind["kind"] is None for kind in dependency["dep_kinds"]):
+                waiting.append(dependency["pkg"])
+    return seen
+
+
+def is_license(path, directory):
+    """By its name, or as the text that goes with a font."""
+    name = path.name.upper()
+    if path.suffix == ".rs" or not path.is_file():
+        return False
+    if name.startswith(TEXTS) or "LICENSE" in name:
+        return True
+    folders = path.relative_to(directory).parts[:-1]
+    return path.suffix == ".txt" and any(f in ("fonts", "assets") for f in folders)
+
+
+def texts(directory):
+    """License files in a crate, its fonts, or the repository it came from."""
+    found = [path for path in sorted(directory.rglob("*"))
+             if is_license(path, directory)]
+    for parent in directory.parents:
+        if found or parent.name in ("checkouts", "src", "registry"):
+            break
+        found = [path for path in sorted(parent.glob("*"))
+                 if path.is_file() and path.name.upper().startswith(TEXTS)]
+    return found
+
+
+def main(out):
+    data = metadata()
+    wanted = linked(data)
+    own = set(data["workspace_members"])
+    # One copy of each text, with everything it covers.
+    covers, packages, missing, apache = {}, 0, [], None
+    for package in sorted(data["packages"], key=lambda p: (p["name"], p["version"])):
+        if package["id"] not in wanted or package["id"] in own:
+            continue
+        packages += 1
+        directory = pathlib.Path(package["manifest_path"]).parent
+        title = f"{package['name']} {package['version']} ({package['license']})"
+        files = texts(directory)
+        if not files:
+            if "Apache-2.0" not in (package["license"] or ""):
+                sys.exit(f"no license text, and not under Apache-2.0: {title}")
+            missing.append(title)
+        for path in files:
+            text = path.read_text(errors="replace").strip()
+            if apache is None and "Version 2.0, January 2004" in text:
+                apache = text
+            covers.setdefault(text, []).append(f"{title}: {path.name}")
+    if missing:
+        if apache is None:
+            sys.exit("no copy of the Apache License was found")
+        covers[apache] += [f"{title}: ships no text, used under Apache-2.0" for title in missing]
+    sections = [f"{'=' * 72}\n" + "\n".join(titles) + f"\n{'-' * 72}\n{text}\n"
+                for text, titles in covers.items()]
+    header = ("Third-party software and fonts built into UniChat.\n\n"
+              "The Rust standard library is also part of it, under MIT OR Apache-2.0.\n\n")
+    pathlib.Path(out).write_text(header + "\n".join(sections))
+    print(f"{packages} packages, {len(covers)} license texts: {out}")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

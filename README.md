@@ -42,9 +42,18 @@ Plasma takes the window and task bar icon from an installed desktop entry. After
 
 The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.md) describes the steps. Nothing has been released yet.
 
-## RPM package
+## Packages
 
-`scripts/build-rpm.sh` builds a package for Fedora from the committed files into `target/rpm`, without installing or publishing it. It needs `rpmbuild`, the Rust toolchain and the network or a filled Cargo cache.
+No release has been published yet. A release holds an RPM for Fedora, an AppImage for other distributions (x86_64) and their checksums. To build them from a checkout:
+
+- `scripts/build-rpm.sh`, into `target/rpm`, from the committed files; needs `rpmbuild`.
+- `scripts/build-appimage.sh`, into `target/appimage`; needs `curl`.
+
+Neither installs or publishes anything.
+
+Both need from the system: a Wayland or X11 session with OpenGL, a secret service (KWallet or GNOME Keyring) to keep the session, the desktop portals to open files, a status tray for the unread count, and a TuiMessenger backend on the same computer.
+
+The AppImage adds its launcher entry and icon only when asked: `./UniChat-*.AppImage --install-desktop-entry` (and `--remove-desktop-entry`).
 
 ## Development
 
@@ -99,7 +108,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - [x] Connect to a real TuiMessenger backend.
 - [x] Show message history in the window.
 - [x] Send messages from the window.
-- [ ] Add profiles, notifications, media, and KDE integration.
+- [x] Add profiles, notifications, media, and KDE integration.
 
 The [GitHub issue tracker](https://github.com/Cruzadera/unichat/issues) holds the audit backlog. A backlog item is not approval to change an existing backend installation.
 
