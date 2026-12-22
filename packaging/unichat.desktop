@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=UniChat
+GenericName=Messaging
+Comment=WhatsApp and Telegram in one window
+Exec=unichat
+Icon=unichat
+Terminal=false
+Categories=Network;InstantMessaging;
+Keywords=chat;whatsapp;telegram;
+StartupWMClass=unichat
+SingleMainWindow=true

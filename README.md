@@ -10,6 +10,10 @@ UniChat cannot be used with real accounts yet.
 - **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
 - **Not tried yet:** a real TuiMessenger backend.
 
+## Desktop entry
+
+`packaging/unichat.desktop` names the window (`unichat`) for the launcher and the task bar. Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
+
 ## Development
 
 Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
