@@ -6,7 +6,7 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         mpsc::{Receiver, Sender, channel},
     },
     thread,
@@ -21,6 +21,31 @@ pub(crate) trait Opener: Send + Sync {
     fn open(&self, path: &Path) -> bool;
 }
 
+/// What UniChat hands to the desktop. Anything else, programs and launchers
+/// among them, is not opened: the name and the bytes come from someone else.
+const OPENED: [&str; 37] = [
+    "3gp", "7z", "aac", "avi", "bmp", "csv", "doc", "docx", "epub", "flac", "gif", "gz", "ics",
+    "jpeg", "jpg", "m4a", "md", "mkv", "mov", "mp3", "mp4", "odp", "ods", "odt", "ogg", "opus",
+    "pdf", "png", "ppt", "pptx", "rtf", "txt", "vcf", "wav", "webm", "webp", "xls",
+];
+const OPENED_TOO: [&str; 3] = ["xlsx", "zip", "tar"];
+const VIDEO: [&str; 6] = ["3gp", "avi", "mkv", "mov", "mp4", "webm"];
+
+fn extension(name: &str) -> String {
+    let name = unichat_store::safe_name(name);
+    let end = name.rsplit_once('.').map_or("", |(_, end)| end);
+    end.to_ascii_lowercase()
+}
+
+pub(crate) fn can_open(name: &str) -> bool {
+    let end = extension(name);
+    OPENED.contains(&end.as_str()) || OPENED_TOO.contains(&end.as_str())
+}
+
+pub(crate) fn is_video(name: &str) -> bool {
+    VIDEO.contains(&extension(name).as_str())
+}
+
 /// The desktop portal, which also works from inside a sandbox.
 pub(crate) struct Portal;
 
@@ -29,7 +54,10 @@ impl Opener for Portal {
         let Ok(file) = File::open(path) else {
             return false;
         };
-        let opened = zbus::blocking::Connection::session().and_then(|bus| {
+        // Kept: the portal drops what a caller asked for when it leaves.
+        static BUS: OnceLock<Option<zbus::blocking::Connection>> = OnceLock::new();
+        let bus = BUS.get_or_init(|| zbus::blocking::Connection::session().ok());
+        bus.as_ref().is_some_and(|bus| {
             let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
             bus.call_method(
                 Some("org.freedesktop.portal.Desktop"),
@@ -38,8 +66,8 @@ impl Opener for Portal {
                 "OpenFile",
                 &("", zbus::zvariant::Fd::from(&file), options),
             )
-        });
-        opened.is_ok()
+            .is_ok()
+        })
     }
 }
 
@@ -101,6 +129,9 @@ impl Files {
         attachment: &Attachment,
     ) -> bool {
         let id = &attachment.id;
+        if !can_open(&attachment.file_name) {
+            return false;
+        }
         if self.asked.contains_key(id) {
             return false;
         }

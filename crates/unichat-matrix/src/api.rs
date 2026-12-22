@@ -299,6 +299,7 @@ fn http_client() -> Result<reqwest::Client, ApiError> {
 
 /// The largest attachment downloaded to be shown.
 const MEDIA_LIMIT: usize = 100 * 1024 * 1024;
+const MEDIA_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 impl Client {
     /// The bytes of the attachment `uri`, an `mxc://` address.
@@ -320,7 +321,9 @@ impl Client {
         let url = self
             .homeserver
             .client_v1(&["media", "download", server, id]);
-        let mut response = self.authorized(self.http.get(url)).send().await?;
+        // The limit covers the whole body, which may be large.
+        let request = self.http.get(url).timeout(MEDIA_TIMEOUT);
+        let mut response = self.authorized(request).send().await?;
         if !response.status().is_success() {
             let status = response.status();
             return Err(ApiError::BadResponse(format!("status {status}")));

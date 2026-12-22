@@ -14,7 +14,7 @@ use secret_service::{
 };
 use unichat_core::{Secret, SecretStore, SecretStoreError};
 
-pub use downloads::Downloads;
+pub use downloads::{Downloads, safe_name};
 pub use pins::{load_pins, save_pins};
 pub use profiles::{load_profiles, save_profiles};
 pub use thumbnails::{Thumbnail, Thumbnails};

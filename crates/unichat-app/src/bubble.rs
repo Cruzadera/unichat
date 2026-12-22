@@ -12,10 +12,11 @@ use eframe::egui::{
 use unichat_core::{
     Attachment, AttachmentKind, DELETED_TEXT, Message, MessageId, Reaction, Reply, Span, SpanStyle,
 };
+use unichat_store::safe_name;
 
 use crate::{
     actions::{self, Action},
-    files::{Files, Status},
+    files::{self, Files, Status},
     images::{Images, Picture},
     theme,
 };
@@ -161,14 +162,16 @@ pub(crate) fn show(
     let mut videos = Vec::new();
     for (attachment, area) in photos.iter().zip(&areas) {
         if attachment.kind == AttachmentKind::Video {
-            let id = ui.scope_id().with(("play", attachment.id.as_str()));
+            let id = ui
+                .scope_id()
+                .with(("play", message.id.as_str(), attachment.id.as_str()));
             let play = ui.interact(*area, id, Sense::click());
-            let name = format!("Open video: {}", attachment.file_name);
+            let name = format!("Open video: {}", safe_name(&attachment.file_name));
             play.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             if play.clicked() {
                 open = Some((*attachment).clone());
             }
-            videos.push(*area);
+            videos.push((*area, files.status(&attachment.id)));
         }
     }
     let pill = reactions(ui, message, bubble);
@@ -201,8 +204,8 @@ pub(crate) fn show(
         images.belongs(&still.id, message);
         paint_photo(ui, &still, area, images);
     }
-    for area in videos {
-        paint_play(ui, area);
+    for (area, status) in videos {
+        paint_play(ui, area, status);
     }
     for (attachment, area) in card_areas {
         paint_card(ui, attachment, area, files.status(&attachment.id));
@@ -240,7 +243,10 @@ fn photos(message: &Message) -> impl Iterator<Item = &Attachment> {
 fn drawn(attachment: &Attachment) -> bool {
     match attachment.kind {
         AttachmentKind::Image => true,
-        AttachmentKind::Video => attachment.preview.is_some(),
+        // Only what is really a video hides its name behind a picture.
+        AttachmentKind::Video => {
+            attachment.preview.is_some() && files::is_video(&attachment.file_name)
+        }
         AttachmentKind::Audio | AttachmentKind::File => false,
     }
 }
@@ -284,13 +290,14 @@ fn sense_card(
         .with(("card", message.id.as_str(), attachment.id.as_str()));
     let response = ui.interact(area, id, Sense::click());
     let state = match files.status(&attachment.id) {
+        _ if !files::can_open(&attachment.file_name) => ", not opened by UniChat",
         Status::Idle => "",
         Status::Downloading => ", downloading",
         Status::Failed => ", could not be opened",
     };
     let name = format!(
         "Open {}, {}{state}",
-        attachment.file_name,
+        safe_name(&attachment.file_name),
         detail(attachment)
     );
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
@@ -310,14 +317,23 @@ fn paint_card(ui: &Ui, attachment: &Attachment, area: Rect, status: Status) {
         theme::ACCENT,
     );
     let at = pos2(area.left() + 56.0, area.center().y);
-    painter.text(
-        at,
-        Align2::LEFT_BOTTOM,
-        &attachment.file_name,
-        theme::regular(14.0),
-        theme::TEXT,
-    );
+    // Shortened in the middle: the end says what kind of file it is.
+    let room = area.right() - at.x - 8.0;
+    let name: Vec<char> = safe_name(&attachment.file_name).chars().collect();
+    let layout = |text: String| painter.layout_no_wrap(text, theme::regular(14.0), theme::TEXT);
+    let mut shown = layout(name.iter().collect());
+    let mut head = name.len().saturating_sub(10);
+    while shown.size().x > room && head > 0 {
+        head -= 1;
+        let tail = name.len().saturating_sub(9);
+        let parts = name[..head].iter().chain(&['…']).chain(&name[tail..]);
+        shown = layout(parts.collect());
+    }
+    painter.galley(at - vec2(0.0, shown.size().y), shown, theme::TEXT);
     let below = match status {
+        _ if !files::can_open(&attachment.file_name) => {
+            "UniChat does not open this kind of file".into()
+        }
         Status::Idle => detail(attachment),
         Status::Downloading => "Downloading…".into(),
         Status::Failed => "Could not be opened. Click to retry.".into(),
@@ -331,7 +347,7 @@ fn paint_card(ui: &Ui, attachment: &Attachment, area: Rect, status: Status) {
     );
 }
 
-fn paint_play(ui: &Ui, area: Rect) {
+fn paint_play(ui: &Ui, area: Rect, status: Status) {
     let painter = ui.painter();
     let center = area.center();
     painter.circle_filled(center, 22.0, theme::CONTENT.gamma_multiply(0.8));
@@ -345,6 +361,18 @@ fn paint_play(ui: &Ui, area: Rect) {
         theme::TEXT,
         Stroke::NONE,
     ));
+    let note = match status {
+        Status::Idle => return,
+        Status::Downloading => "Downloading…",
+        Status::Failed => "Could not be opened. Click to retry.",
+    };
+    painter.text(
+        center + vec2(0.0, 40.0),
+        Align2::CENTER_CENTER,
+        note,
+        theme::regular(12.0),
+        theme::TEXT,
+    );
 }
 
 /// The room a card takes.

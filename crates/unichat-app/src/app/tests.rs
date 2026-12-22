@@ -1998,3 +1998,28 @@ fn a_document_or_video_is_downloaded_once_and_handed_to_the_desktop() {
     assert!(!path.exists());
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_program_is_not_opened_and_does_not_hide_behind_a_video_picture() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..3);
+    history[0].attachments = vec![file("doc", AttachmentKind::File, "a.desktop", None)];
+    let exe = file(
+        "clip",
+        AttachmentKind::Video,
+        "holiday.mp4\u{200b}.exe",
+        Some("still"),
+    );
+    history[1].attachments = vec![exe];
+    backend.answer(&mut window, "1", None, history, None);
+    let before = backend.requests().len();
+    for card in [
+        "Open a.desktop, File · 2 KB, not opened by UniChat",
+        "Open holiday.mp4.exe, Video · 2 KB, not opened by UniChat",
+    ] {
+        window.get_by_label(card).click();
+        window.run();
+    }
+    assert_eq!(backend.requests().len(), before);
+}

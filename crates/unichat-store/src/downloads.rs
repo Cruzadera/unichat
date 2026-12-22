@@ -31,15 +31,25 @@ struct Refused {
     messages: HashSet<String>,
 }
 
-/// The name a sender gave, made safe to be a file of its own.
-fn safe_name(name: &str) -> String {
+/// Characters that can make a name read as something else.
+fn disguises(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}'
+                | '\u{feff}' | '\u{fff9}'..='\u{fffb}'
+        )
+}
+
+/// The name a sender gave, made safe to be a file of its own and to be shown.
+pub fn safe_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    // Control and direction characters can disguise what a file is.
-    let shown = last.chars().filter(|c| {
-        !c.is_control() && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-    });
-    let shown: String = shown.collect();
-    let shown = shown.trim().trim_start_matches('.');
+    let shown: String = last.chars().filter(|c| !disguises(*c)).collect();
+    let shown = shown
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
     // The end is kept: it says what kind of file it is.
     let mut start = shown.len().saturating_sub(120);
     while !shown.is_char_boundary(start) {
@@ -98,14 +108,21 @@ impl Downloads {
             .create(&directory)?;
         fs::set_permissions(&self.directory, Permissions::from_mode(0o700))?;
         let path = directory.join(safe_name(name));
-        let _ = fs::remove_file(&path);
+        // No safe name starts with a dot. Only a whole file takes the name.
+        let partial = directory.join(".partial");
+        let _ = fs::remove_file(&partial);
         // Never executable, whatever it claims to be.
-        OpenOptions::new()
+        let written = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&path)?
-            .write_all(bytes)?;
+            .open(&partial)
+            .and_then(|mut file| file.write_all(bytes))
+            .and_then(|()| fs::rename(&partial, &path));
+        if let Err(error) = written {
+            let _ = fs::remove_file(&partial);
+            return Err(error);
+        }
         self.trim(&directory)?;
         Ok(Some(path))
     }
@@ -208,6 +225,18 @@ mod tests {
             0o600
         );
         assert_eq!(store.find(&conversation, &message, "../x.sh"), Some(path));
+        store.clear().unwrap();
+    }
+
+    #[test]
+    fn a_write_that_fails_leaves_what_was_there() {
+        let store = store("partial");
+        let (conversation, message) = ids("a");
+        let write = |bytes| store.write(&conversation, &message, "a", bytes);
+        let path = write(b"whole").unwrap().unwrap();
+        fs::create_dir(path.with_file_name(".partial")).unwrap();
+        assert!(write(b"other").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"whole");
         store.clear().unwrap();
     }
 
