@@ -119,6 +119,7 @@ impl TimelineView {
         if !self.timeline.is_at_latest() {
             self.timeline.load_latest();
         }
+        self.seeking = None;
         // A new scroll area starts at the bottom.
         self.jumps += 1;
         self.anchor = None;
@@ -151,8 +152,14 @@ impl TimelineView {
             text.append(&title, 0.0, TextFormat::simple(font, theme::ACCENT));
             let font = theme::regular(13.0);
             text.append(&line, 0.0, TextFormat::simple(font, theme::TEXT));
-            let button = Button::new(text)
-                .truncate()
+            // Two rows, each cut rather than wrapped: a button's own
+            // truncation would keep only the title.
+            let padding = 2.0 * ui.spacing().button_padding.x;
+            text.wrap.max_width = ui.available_width() - padding;
+            text.wrap.max_rows = 2;
+            text.wrap.break_anywhere = true;
+            let galley = ui.painter().layout_job(text);
+            let button = Button::new(galley)
                 .fill(theme::FIELD)
                 .min_size(vec2(ui.available_width(), 0.0));
             if ui.add(button).clicked() {

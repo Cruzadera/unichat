@@ -8,7 +8,7 @@ use std::sync::{
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ConnectionState,
     ContactId, Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId,
-    MessagePreview, MessagingBackend, Network, PageToken, Reaction, Reply, Span, SpanStyle,
+    MessagePreview, MessagingBackend, Network, PageToken, Pinned, Reaction, Reply, Span, SpanStyle,
     Timestamp, Upload,
 };
 
@@ -168,7 +168,15 @@ impl SyntheticBackend {
                     muted,
                     marked_unread: false,
                     avatar: (index == 1).then(|| AttachmentId::new("mxc://synthetic.test/avatar")),
-                    pinned: Vec::new(),
+                    // A direct chat and a group, each with a pin.
+                    pinned: match index {
+                        1 | 2 => vec![Pinned {
+                            id: MessageId::new("synthetic-pin"),
+                            sender_name: "María Sample".into(),
+                            text: "The address is 1 Example Street, the second door on the left after the bakery".into(),
+                        }],
+                        _ => Vec::new(),
+                    },
                 },
             )
             .collect()

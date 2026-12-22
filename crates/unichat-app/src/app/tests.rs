@@ -2301,7 +2301,9 @@ fn a_pinned_message_is_shown_and_gone_to_loading_older_ones() {
         Some("t100"),
     );
     assert_eq!(backend.asked().len(), 1);
-    window.get_by_label_contains("Ada: The address").click();
+    let bar = window.get_by_label_contains("Ada: The address");
+    assert!(bar.rect().height() > 30.0, "the message has its own row");
+    bar.click();
     window.run();
     let older = ("1".to_owned(), Some("t100".to_owned()));
     assert_eq!(backend.asked(), [newest("1"), older]);
