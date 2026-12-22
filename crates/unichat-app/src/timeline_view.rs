@@ -8,6 +8,8 @@ use crate::{bubble, theme, time};
 
 /// How close to the top of the history the view asks for older messages.
 const NEAR_TOP: f32 = 300.0;
+/// Keeps the scroll bar off the outgoing messages.
+const SCROLL_BAR_ROOM: f32 = 10.0;
 
 pub(crate) struct TimelineView {
     pub(crate) timeline: Timeline,
@@ -49,6 +51,7 @@ impl TimelineView {
             .animated(false)
             .show(ui, |ui| {
                 let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
+                ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
                 self.show_messages(ui, name);
                 drawn_at
             });

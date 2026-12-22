@@ -255,3 +255,70 @@ fn a_failed_page_waits_to_be_retried() {
     timeline.retry();
     assert_eq!(timeline.take_request(), Some(None));
 }
+
+#[test]
+fn a_live_message_from_before_the_newest_page_leaves_no_hidden_gap() {
+    let mut timeline = Timeline::new(room());
+    timeline.take_request();
+    timeline.apply(&live(100));
+    timeline.apply(&missed());
+    timeline.apply(&loaded(None, 51..101));
+    assert_eq!(timeline.take_request(), Some(None));
+    timeline.apply(&loaded(None, 200..250));
+    assert_eq!(shown(&timeline), range(200..250));
+
+    timeline.load_older();
+    timeline.take_request();
+    timeline.apply(&loaded(Some(200), 50..200));
+    assert_eq!(shown(&timeline), range(50..250));
+}
+
+#[test]
+fn older_messages_never_evict_the_ones_next_to_them() {
+    let mut timeline = opened(950..1000);
+    for n in 1000..1350 {
+        timeline.apply(&live(n));
+    }
+    load_older(&mut timeline);
+    assert_eq!(shown(&timeline), range(900..1300));
+    assert!(!timeline.is_at_latest());
+}
+
+#[test]
+fn live_messages_do_not_retry_a_failed_newest_page() {
+    let mut timeline = opened(0..50);
+    for n in 50..=400 {
+        timeline.apply(&live(n));
+    }
+    assert_eq!(timeline.take_request(), Some(None));
+    timeline.apply(&failed(None));
+    for n in 401..410 {
+        timeline.apply(&live(n));
+        assert_eq!(timeline.take_request(), None);
+    }
+    timeline.retry();
+    assert_eq!(timeline.take_request(), Some(None));
+}
+
+#[test]
+fn empty_pages_that_lead_in_circles_end_the_history() {
+    let mut timeline = opened(100..150);
+    let mut requests = 0;
+    loop {
+        timeline.load_older();
+        let Some(before) = timeline.take_request() else {
+            break;
+        };
+        requests += 1;
+        assert!(requests < 10, "endless requests");
+        let next = if before == Some(token(1)) { 2 } else { 1 };
+        timeline.apply(&DomainEvent::HistoryLoaded {
+            conversation_id: room(),
+            before,
+            messages: Vec::new(),
+            older: Some(token(next)),
+        });
+    }
+    assert!(!timeline.has_older());
+    assert_eq!(shown(&timeline), range(100..150));
+}

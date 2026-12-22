@@ -1,5 +1,7 @@
 //! Matrix's HTML formatting as spans of styled text.
 
+use std::sync::Arc;
+
 use unichat_core::{Span, SpanStyle};
 
 /// Longer addresses stay plain text, which bounds what every span repeats.
@@ -86,7 +88,7 @@ fn entity(text: &str) -> Option<(char, usize)> {
 }
 
 /// The `href` among a tag's attributes, when it is a web or mail address.
-fn link(mut attributes: &str) -> Option<String> {
+fn link(mut attributes: &str) -> Option<Arc<str>> {
     let is_space = |c: char| c.is_ascii_whitespace() || c == '/';
     loop {
         attributes = attributes.trim_start_matches(is_space);
@@ -118,7 +120,7 @@ fn link(mut attributes: &str) -> Option<String> {
     }
 }
 
-fn address(value: &str) -> Option<String> {
+fn address(value: &str) -> Option<Arc<str>> {
     let mut address = String::new();
     let mut rest = value.trim();
     while let Some(first) = rest.chars().next() {
@@ -133,7 +135,7 @@ fn address(value: &str) -> Option<String> {
     ["http", "https", "mailto"]
         .iter()
         .any(|allowed| scheme.eq_ignore_ascii_case(allowed))
-        .then_some(address)
+        .then(|| address.into())
 }
 
 /// Collects the text of the tags seen so far. Counters, not a tree, so that
@@ -151,7 +153,7 @@ struct Writer {
     reply: u32,
     /// The next number of each open list; `None` for unnumbered ones.
     lists: Vec<Option<u32>>,
-    link: Option<String>,
+    link: Option<Arc<str>>,
     /// Line breaks owed before the next text.
     breaks: u32,
     /// Collapsed whitespace owed before the next text.

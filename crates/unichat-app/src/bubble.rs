@@ -1,9 +1,9 @@
 //! One message as a bubble of selectable text with links.
 
-use std::ops::Range;
+use std::sync::Arc;
 
 use eframe::egui::{
-    Color32, CornerRadius, CursorIcon, FontId, Galley, OpenUrl, Rect, Response, Role, Sense,
+    Color32, CornerRadius, CursorIcon, FontId, Galley, OpenUrl, Pos2, Rect, Response, Role, Sense,
     Stroke, TextFormat, Ui, Vec2, WidgetInfo, pos2, text::LayoutJob,
     text_selection::LabelSelectionState, vec2,
 };
@@ -14,6 +14,8 @@ use crate::theme;
 const PADDING: Vec2 = vec2(10.0, 7.0);
 const TEXT_SIZE: f32 = 14.5;
 const TIME_SIZE: f32 = 11.0;
+/// That of the font at `TEXT_SIZE`; every glyph of a message has it.
+const LINE_HEIGHT: f32 = 17.0;
 /// Of the width of the timeline.
 const MAX_WIDTH: f32 = 0.7;
 
@@ -82,38 +84,36 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> Rect {
 }
 
 /// Shows the address of the link under the pointer and opens it on a click.
-fn follow_link(ui: &Ui, response: Response, galley: &Galley, links: &[Link], at: Vec2) {
+fn follow_link(ui: &Ui, response: Response, galley: &Galley, links: &[Arc<str>], at: Vec2) {
     let Some(pointer) = response.hover_pos().or(response.interact_pointer_pos()) else {
         return;
     };
-    let Some(index) = character_at(galley, pointer - at) else {
-        return;
-    };
-    let Some((_, address)) = links.iter().find(|(range, _)| range.contains(&index)) else {
+    let Some(address) = link_at(galley, links, pointer - at) else {
         return;
     };
     ui.set_cursor_icon(CursorIcon::PointingHand);
     if response.clicked() {
-        ui.ctx().open_url(OpenUrl::new_tab(address));
+        ui.ctx().open_url(OpenUrl::new_tab(&**address));
     }
-    response.on_hover_text_at_pointer(address);
+    response.on_hover_text_at_pointer(&**address);
 }
 
-/// The character drawn at `position`, not merely the closest one.
-fn character_at(galley: &Galley, position: eframe::egui::Pos2) -> Option<usize> {
-    let mut before = 0;
-    for row in &galley.rows {
-        if row.rect().y_range().contains(position.y) {
-            let x = position.x - row.pos.x;
-            return row
-                .glyphs
-                .iter()
-                .position(|glyph| (glyph.pos.x..glyph.pos.x + glyph.advance_width).contains(&x))
-                .map(|index| before + index);
-        }
-        before += row.glyphs.len() + usize::from(row.ends_with_newline);
-    }
-    None
+/// The address of the link drawn at `position`, not merely the closest one.
+fn link_at<'a>(galley: &Galley, links: &'a [Arc<str>], position: Pos2) -> Option<&'a Arc<str>> {
+    let row = galley
+        .rows
+        .iter()
+        .find(|row| row.rect().y_range().contains(position.y))?;
+    let x = position.x - row.pos.x;
+    let glyph = row
+        .glyphs
+        .iter()
+        .find(|glyph| (glyph.pos.x..glyph.pos.x + glyph.advance_width).contains(&x))?;
+    let index = glyph
+        .line_height
+        .to_bits()
+        .checked_sub(link_mark(0).to_bits())?;
+    links.get(index as usize)
 }
 
 /// The attachments as lines of their own, then the text.
@@ -199,30 +199,35 @@ fn linkified(text: &str) -> Vec<Span> {
 
 /// Drops what closes the sentence around an address rather than the address.
 fn without_punctuation(mut address: &str) -> &str {
+    let surplus = |close: char, open: char| {
+        let closed = address.matches(close).count();
+        closed.saturating_sub(address.matches(open).count())
+    };
+    let mut parentheses = surplus(')', '(');
+    let mut brackets = surplus(']', '[');
     while let Some(last) = address.chars().last() {
-        let closes = |open: char| address.matches(last).count() > address.matches(open).count();
-        let trailing = match last {
-            '.' | ',' | ';' | ':' | '!' | '?' | '\'' => true,
-            ')' => closes('('),
-            ']' => closes('['),
-            _ => false,
-        };
-        if !trailing {
-            break;
+        match last {
+            '.' | ',' | ';' | ':' | '!' | '?' | '\'' => {}
+            ')' if parentheses > 0 => parentheses -= 1,
+            ']' if brackets > 0 => brackets -= 1,
+            _ => break,
         }
         address = &address[..address.len() - last.len_utf8()];
     }
     address
 }
 
-/// The characters of a link and its address.
-type Link = (Range<usize>, String);
+/// The line height that marks the glyphs of a link. Galleys keep no other trace
+/// of where a glyph came from, and right-to-left text has more glyphs than
+/// characters, so they cannot be counted. The difference is far below a pixel.
+fn link_mark(index: usize) -> f32 {
+    f32::from_bits(LINE_HEIGHT.to_bits() + 1 + index as u32)
+}
 
-fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Link>) {
+fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Arc<str>>) {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width - 2.0 * PADDING.x;
     let mut links = Vec::new();
-    let mut characters = 0;
     for span in spans {
         let style = span.style;
         let font: FontId = if style.code {
@@ -244,7 +249,13 @@ fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Link>) {
                 Stroke::NONE
             }
         };
+        let mut line_height = LINE_HEIGHT;
+        if let Some(address) = &span.link {
+            line_height = link_mark(links.len());
+            links.push(address.clone());
+        }
         let format = TextFormat {
+            line_height: Some(line_height),
             italics: style.italic,
             strikethrough: line(style.strikethrough),
             underline: line(span.link.is_some()),
@@ -256,11 +267,6 @@ fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Link>) {
             ..TextFormat::simple(font, color)
         };
         job.append(&span.text, 0.0, format);
-        let end = characters + span.text.chars().count();
-        if let Some(address) = &span.link {
-            links.push((characters..end, address.clone()));
-        }
-        characters = end;
     }
     (job, links)
 }
@@ -273,7 +279,10 @@ mod tests {
         let spans = linkified(text);
         let joined: String = spans.iter().map(|span| span.text.as_str()).collect();
         assert_eq!(joined, text);
-        spans.into_iter().filter_map(|span| span.link).collect()
+        spans
+            .into_iter()
+            .filter_map(|span| span.link.map(|link| link.to_string()))
+            .collect()
     }
 
     #[test]
@@ -294,6 +303,45 @@ mod tests {
             "javascript:x",
         ] {
             assert!(links(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn hostile_punctuation_takes_linear_time() {
+        let started = std::time::Instant::now();
+        assert_eq!(
+            links(&format!("http://a.test{}", ")".repeat(60_000))),
+            ["http://a.test"]
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+
+    #[test]
+    fn links_are_found_exactly_where_they_are_drawn() {
+        let ctx = eframe::egui::Context::default();
+        theme::install(&ctx);
+        for before in ["Plain ", "é 😀 ", "שלום ", "مرحبا ", "नमस्ते "] {
+            let text = format!("{before}http://a.test middle http://b.test after");
+            let mut hit = [String::new(), String::new()];
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                hit = Default::default();
+                let (job, links) = layout(&linkified(&text), 200.0);
+                let galley = ui.painter().layout_job(job);
+                assert!(galley.rows.len() > 1);
+                for row in &galley.rows {
+                    for glyph in &row.glyphs {
+                        let center = pos2(
+                            row.pos.x + glyph.pos.x + glyph.advance_width / 2.0,
+                            row.rect().center().y,
+                        );
+                        if let Some(link) = link_at(&galley, &links, center) {
+                            hit[usize::from(**link == *"http://b.test")].push(glyph.chr);
+                        }
+                    }
+                }
+            });
+            output.textures_delta.clear();
+            assert_eq!(hit, ["http://a.test", "http://b.test"], "{before}");
         }
     }
 }

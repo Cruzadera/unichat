@@ -171,6 +171,17 @@ impl SyntheticBackend {
     }
 }
 
+/// The conversations with more than one other person.
+const GROUPS: [&str; 7] = [
+    "Rust Study Group",
+    "Example Family",
+    "Weekend Hikers",
+    "Fedora Fans",
+    "Book Club",
+    "Synth Makers",
+    "Old Flatmates",
+];
+
 /// Invented messages ending with the conversation's latest one.
 fn history(conversation: &Conversation) -> Vec<Message> {
     const LINES: [&str; 6] = [
@@ -188,15 +199,18 @@ fn history(conversation: &Conversation) -> Vec<Message> {
         .rev()
         .map(|age| {
             let outgoing = age % 3 == 1;
+            let sender = if outgoing {
+                OWNER
+            } else if GROUPS.contains(&conversation.name.as_str()) {
+                ["Noor Example", "Sam Specimen"][age / 7 % 2]
+            } else {
+                &conversation.name
+            };
             let mut message = Message {
                 id: MessageId::new(format!("{}-{age}", conversation.id)),
                 conversation_id: conversation.id.clone(),
-                sender: ContactId::new(if outgoing { OWNER } else { "synthetic-contact" }),
-                sender_name: if outgoing {
-                    "Synthetic owner".into()
-                } else {
-                    ["Noor Example", "Sam Specimen"][age / 7 % 2].into()
-                },
+                sender: ContactId::new(sender),
+                sender_name: sender.into(),
                 outgoing,
                 sent_at: Timestamp::from_millis(
                     last.sent_at.as_millis() - age as i64 * 47 * 60_000,
@@ -237,7 +251,7 @@ fn format_text(message: &mut Message) {
         code: true,
         ..SpanStyle::default()
     };
-    let link = Some("https://example.test/tickets".to_owned());
+    let link = Some(Arc::from("https://example.test/tickets"));
     message.spans = [
         ("Do ", SpanStyle::default(), None),
         ("not", bold, None),

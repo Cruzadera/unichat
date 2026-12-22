@@ -39,10 +39,14 @@ Out of scope: composer (#21), replies, edits, and reactions (#22), read markers 
 
 ## Tasks
 
-- [ ] T1 (S1): core types, `Timeline`, adapter paging and gaps. Route: delegated (context backstop).
-- [ ] T2 (S2): markup, bubbles, and the timeline view. Route: delegated together with T1.
+- [x] T1 (S1): core types, `Timeline`, adapter paging and gaps. Route: delegated (context backstop).
+- [x] T2 (S2): markup, bubbles, and the timeline view. Route: delegated together with T1.
 
 ## Log
 
 - **L1** (2026-12-22), requests verbatim: "si esta todo bien, continua entonces", after the proposal "Arranco con el historial (#19) y las burbujas de mensajes (#20), para que al hacer clic en un chat se lea la conversación."
 - **L2**: Checked in mautrix-whatsapp and mautrix-telegram v0.2611.0: both send formatting as `formatted_body` HTML. TuiMessenger pages only backwards (`dir=b`).
+- **L3**: T1 and T2 written by one delegated writer, RED before GREEN per area (`fb967b0`). Both a group and a direct conversation were looked at in the real window on Wayland with synthetic data.
+- **L4**: The independent verifier found four blockers: a live message shown before a hidden gap, eviction of the messages on screen, quadratic time on hostile punctuation, and misplaced links after right-to-left text. Fixed, with regression tests, together with automatic retries of a failed page, circular tokens, and copied link addresses.
+- **L5**: Known limits: after a failed reload of the newest page, older pages load only once "Try again" succeeds. All kept messages are laid out in every frame; the verifier measured 11 ms for 400 long ones with links in an optimized build. egui's own text selection is still imprecise in right-to-left text.
+- **L6**: Risk: items 2 (content written by others), 3 (the port), 4 (concurrent loads), and 5 (seven transitive dependencies through eframe's `links` and `clipboard`).

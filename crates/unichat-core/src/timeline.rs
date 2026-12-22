@@ -37,6 +37,8 @@ pub struct Timeline {
     arrived: Vec<Message>,
     /// The newest page under way may predate a gap.
     stale: bool,
+    /// The requests since the last page with messages, to notice a circle.
+    fruitless: Vec<PageToken>,
 }
 
 #[derive(Debug)]
@@ -70,6 +72,7 @@ impl Timeline {
             detached: false,
             arrived: Vec::new(),
             stale: false,
+            fruitless: Vec::new(),
         };
         timeline.want(None);
         timeline
@@ -158,8 +161,8 @@ impl Timeline {
                 older,
             } if self.is_under_way(conversation_id, before) => {
                 self.request = None;
-                if before.is_some() {
-                    self.add_older(messages, older.clone());
+                if let Some(before) = before {
+                    self.add_older(before, messages, older.clone());
                 } else {
                     self.replace(messages, older.clone());
                 }
@@ -216,9 +219,14 @@ impl Timeline {
     }
 
     fn receive(&mut self, message: &Message) {
-        if self.request.as_ref().is_some_and(|r| r.before.is_none()) {
+        if let Some(Request {
+            before: None,
+            state,
+        }) = &self.request
+        {
             if self.arrived.len() == MAX_MESSAGES {
                 self.arrived.remove(0);
+                self.stale |= matches!(state, State::Sent);
             }
             self.arrived.push(message.clone());
         }
@@ -235,6 +243,7 @@ impl Timeline {
     fn replace(&mut self, messages: &[Message], older: Option<PageToken>) {
         self.pages.clear();
         self.detached = false;
+        self.fruitless.clear();
         let mut messages = self.unknown(messages);
         messages.drain(..messages.len().saturating_sub(MAX_MESSAGES));
         for message in &self.arrived {
@@ -242,6 +251,11 @@ impl Timeline {
                 let after = messages
                     .iter()
                     .rposition(|known| known.sent_at <= message.sent_at);
+                // Between it and the page others may be missing; it comes with
+                // the older pages.
+                if after.is_none() && older.is_some() && !messages.is_empty() {
+                    continue;
+                }
                 messages.insert(after.map_or(0, |index| index + 1), message.clone());
             }
         }
@@ -254,20 +268,33 @@ impl Timeline {
         self.evict_oldest();
     }
 
-    fn add_older(&mut self, messages: &[Message], older: Option<PageToken>) {
+    fn add_older(&mut self, before: &PageToken, messages: &[Message], older: Option<PageToken>) {
         let mut messages = self.unknown(messages);
         if messages.is_empty() {
+            self.fruitless.push(before.clone());
             if let Some(oldest) = self.pages.front_mut() {
-                oldest.older = older;
+                oldest.older = older.filter(|older| !self.fruitless.contains(older));
             }
             return;
         }
+        self.fruitless.clear();
         messages.drain(..messages.len().saturating_sub(MAX_MESSAGES));
         self.pages.push_front(Page { older, messages });
-        while self.len() > MAX_MESSAGES {
-            self.pages.pop_back();
+        // Only as many as needed: the page may be on screen.
+        let mut excess = self.len().saturating_sub(MAX_MESSAGES);
+        if excess > 0 {
             self.detached = true;
             self.arrived.clear();
+        }
+        while excess > 0
+            && let Some(newest) = self.pages.back_mut()
+        {
+            let kept = newest.messages.len().saturating_sub(excess);
+            excess -= newest.messages.len() - kept;
+            newest.messages.truncate(kept);
+            if kept == 0 {
+                self.pages.pop_back();
+            }
         }
     }
 
@@ -293,7 +320,10 @@ impl Timeline {
                 }
             } else if let Some(page) = self.pages.front_mut() {
                 page.messages.drain(..page.messages.len() - MAX_MESSAGES);
-                self.load_latest();
+                // A failed one waits for its retry.
+                if self.request.as_ref().is_none_or(|r| r.before.is_some()) {
+                    self.want(None);
+                }
             }
         }
     }

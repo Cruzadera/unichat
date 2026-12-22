@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 macro_rules! string_id {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
@@ -127,7 +127,7 @@ pub struct Span {
     pub text: String,
     pub style: SpanStyle,
     /// The address the text leads to.
-    pub link: Option<String>,
+    pub link: Option<Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
