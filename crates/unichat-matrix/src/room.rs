@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 use unichat_core::{
-    Attachment, AttachmentId, AttachmentKind, ContactId, Conversation, ConversationId, Message,
-    MessageId, MessagePreview, Network, Timestamp,
+    Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
+    ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Reply, Timestamp,
 };
 
 use crate::{
@@ -27,12 +27,16 @@ pub(crate) struct Room {
     bridges: BTreeMap<(String, String), Network>,
     is_space: bool,
     last_message: Option<MessagePreview>,
+    /// Its id and sender, to follow its edits and removal.
+    latest: Option<(MessageId, ContactId)>,
     pub(crate) unread: Unread,
 }
 
 /// What one sync response brought for a room.
 pub(crate) struct Received {
     pub(crate) messages: Vec<Message>,
+    /// Edits, reactions and removals.
+    pub(crate) changes: Vec<Change>,
     /// The server sent the room from its beginning, so old messages may be
     /// among the received ones.
     pub(crate) is_whole_room: bool,
@@ -51,6 +55,8 @@ struct Event {
     #[serde(default)]
     origin_server_ts: i64,
     state_key: Option<String>,
+    /// The event a redaction takes back.
+    redacts: Option<String>,
     #[serde(default)]
     content: Value,
 }
@@ -62,6 +68,7 @@ impl Room {
         }
         let mut received = Received {
             messages: Vec::new(),
+            changes: Vec::new(),
             is_whole_room: false,
             typing: None,
         };
@@ -87,8 +94,13 @@ impl Room {
                     .is_none_or(|last| last.sent_at <= message.sent_at);
                 if is_latest {
                     self.last_message = Some(message.preview());
+                    self.latest = Some((message.id.clone(), message.sender.clone()));
                 }
                 received.messages.push(message);
+            }
+            if let Some(change) = change(&event, owner, &self.members) {
+                self.follow(&change);
+                received.changes.push(change);
             }
         }
         for event in update.ephemeral.events {
@@ -110,6 +122,23 @@ impl Room {
             self.unread.account_data(kind, &event["content"]);
         }
         received
+    }
+
+    /// Keeps the preview of the latest message true after `change`.
+    fn follow(&mut self, change: &Change) {
+        let (Some(preview), Some((id, sender))) = (&mut self.last_message, &self.latest) else {
+            return;
+        };
+        if *id != change.target {
+            return;
+        }
+        match &change.kind {
+            ChangeKind::Edit { body, .. } if *sender == change.sender => {
+                preview.text = body.clone();
+            }
+            ChangeKind::Removal => preview.text = DELETED_TEXT.into(),
+            _ => {}
+        }
     }
 
     fn set_state(&mut self, kind: &str, key: &str, content: &Value) {
@@ -196,24 +225,85 @@ fn events(raw: Vec<Value>) -> impl Iterator<Item = Event> {
 }
 
 /// The messages of a page of history that came newest first, with the member
-/// events that came with it, oldest first.
+/// events that came with it, oldest first, and the changes found in it.
 pub(crate) fn history(
     room: &str,
     chunk: Vec<Value>,
     state: Vec<Value>,
     owner: &str,
-) -> Vec<Message> {
+) -> (Vec<Message>, Vec<Change>) {
     let mut known = Room::default();
     for event in events(state) {
         if let Some(key) = &event.state_key {
             known.set_state(&event.kind, key, &event.content);
         }
     }
-    let mut messages: Vec<_> = events(chunk)
-        .filter_map(|event| message(room, &event, owner, &known.members))
-        .collect();
+    let mut messages = Vec::new();
+    let mut changes = Vec::new();
+    for event in events(chunk) {
+        messages.extend(message(room, &event, owner, &known.members));
+        changes.extend(change(&event, owner, &known.members));
+    }
     messages.reverse();
-    messages
+    changes.reverse();
+    (messages, changes)
+}
+
+/// A single event, as a reply quotes it.
+pub(crate) fn single(room: &str, event: Value, owner: &str) -> Option<Message> {
+    let event = serde_json::from_value(event).ok()?;
+    message(room, &event, owner, &BTreeMap::new())
+}
+
+/// The edit, reaction or removal an event carries.
+fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Option<Change> {
+    let relation = &event.content["m.relates_to"];
+    let (target, kind) = match event.kind.as_str() {
+        "m.room.redaction" => {
+            let target = event.redacts.as_deref();
+            let target = target.or_else(|| event.content["redacts"].as_str())?;
+            (target, ChangeKind::Removal)
+        }
+        "m.reaction" if relation["rel_type"] == "m.annotation" => {
+            let kind = ChangeKind::Reaction {
+                emoji: relation["key"].as_str()?.into(),
+                sender_name: sender_name(members, &event.sender),
+                outgoing: event.sender == owner,
+            };
+            (relation["event_id"].as_str()?, kind)
+        }
+        "m.room.message" if relation["rel_type"] == "m.replace" => {
+            let new = &event.content["m.new_content"];
+            let body = new["body"].as_str()?;
+            let formatted = new["formatted_body"]
+                .as_str()
+                .filter(|_| new["format"] == "org.matrix.custom.html");
+            let kind = ChangeKind::Edit {
+                body: body.into(),
+                spans: formatted.map(html::spans).unwrap_or_default(),
+            };
+            (relation["event_id"].as_str()?, kind)
+        }
+        _ => return None,
+    };
+    Some(Change {
+        id: MessageId::new(&event.event_id),
+        target: MessageId::new(target),
+        sender: ContactId::new(&event.sender),
+        sent_at: Timestamp::from_millis(event.origin_server_ts),
+        kind,
+    })
+}
+
+/// A reply's text without the copy of the original some senders put first.
+fn without_quote(body: String) -> String {
+    if !body.starts_with("> <") {
+        return body;
+    }
+    match body.split_once("\n\n") {
+        Some((quote, rest)) if quote.lines().all(|line| line.starts_with('>')) => rest.into(),
+        _ => body,
+    }
 }
 
 fn network(protocol: &str) -> Network {
@@ -273,6 +363,20 @@ fn message(
         }
         _ => (content.body, Vec::new()),
     };
+    let relation = &event.content["m.relates_to"];
+    // A thread message names the previous one only for clients without threads.
+    let reply = relation["m.in_reply_to"]["event_id"]
+        .as_str()
+        .filter(|_| relation["is_falling_back"] != true)
+        .map(|to| Reply {
+            to: MessageId::new(to),
+            quote: None,
+        });
+    let body = if reply.is_some() {
+        without_quote(body)
+    } else {
+        body
+    };
     let formatted = event.content["formatted_body"]
         .as_str()
         .filter(|_| event.content["format"] == "org.matrix.custom.html" && !body.is_empty());
@@ -287,7 +391,7 @@ fn message(
         body,
         attachments,
         reactions: Vec::new(),
-        reply: None,
+        reply,
         edited: false,
         deleted: false,
     })

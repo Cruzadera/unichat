@@ -339,12 +339,21 @@ async fn load_pages(
         loading.spawn(async move {
             let room = conversation_id.as_str();
             let event = match history::page(&client, room, before.as_ref(), &owner).await {
-                Ok((messages, older)) => DomainEvent::HistoryLoaded {
-                    conversation_id,
-                    before,
-                    messages,
-                    older,
-                },
+                Ok(page) => {
+                    // Before the page, so that it shows as it is now.
+                    for change in page.changes {
+                        events.emit(DomainEvent::MessageChanged {
+                            conversation_id: conversation_id.clone(),
+                            change,
+                        });
+                    }
+                    DomainEvent::HistoryLoaded {
+                        conversation_id,
+                        before,
+                        messages: page.messages,
+                        older: page.older,
+                    }
+                }
                 Err(error) => DomainEvent::HistoryFailed {
                     conversation_id,
                     before,
@@ -536,6 +545,12 @@ impl Sync {
                     .filter(|message| is_news(message.sent_at))
                     .map(DomainEvent::MessageReceived),
             );
+            changes.extend(received.changes.into_iter().map(|change| {
+                DomainEvent::MessageChanged {
+                    conversation_id: ConversationId::new(id.as_str()),
+                    change,
+                }
+            }));
             // After the messages: who is still writing outlasts them.
             if let Some(names) = received.typing {
                 typing.push(DomainEvent::TypingChanged {
