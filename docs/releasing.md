@@ -1,6 +1,6 @@
 # Releasing
 
-No release exists yet. Pushing a tag publishes: the release workflow builds the RPM and the AppImage and creates the GitHub release with their checksums. So the tag needs the owner's authorization at the time; nothing else in this repository publishes.
+Pushing a tag publishes: the release workflow builds the RPM and the AppImage and creates the GitHub release with their checksums. So the tag needs the owner's authorization at the time; nothing else in this repository publishes.
 
 ## Versions
 

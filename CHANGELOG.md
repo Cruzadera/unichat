@@ -1,8 +1,12 @@
 # Changelog
 
-What changes for someone using UniChat. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/). Nothing has been released yet.
+What changes for someone using UniChat. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-22
+
+The first release. UniChat needs a TuiMessenger backend on the same computer.
 
 ### Added
 
@@ -22,6 +26,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Known limits
 
-- Not yet validated against a real backend.
+- Tried with real accounts by one person, on Fedora KDE Plasma. Sending to Telegram was not tried.
+- Moving stickers are files, polls cannot be voted on, and pinned messages need a backend that lists them.
 - Messages cannot be edited or deleted from UniChat.
 - Video and audio are not played in the window, and files cannot be dragged onto it under Wayland.
