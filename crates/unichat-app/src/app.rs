@@ -16,12 +16,13 @@ use eframe::egui::{
 use jiff::Zoned;
 use unichat_core::{
     BackendError, ConnectionState, Conversation, ConversationId, ConversationList, DomainEvent,
-    Message, MessagingBackend,
+    Message, MessagingBackend, Notification,
 };
 
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    notify::{Notifier, Silent},
     pins::Pins,
     profiles::ProfileBar,
     settings::Settings,
@@ -47,6 +48,8 @@ pub(crate) struct UniChatApp {
     composer: Composer,
     profiles: ProfileBar,
     pins: Pins,
+    pub(crate) notifier: Arc<dyn Notifier>,
+    ctx: Context,
     /// The open conversation; only its messages are kept.
     open: Option<TimelineView>,
     openings: u64,
@@ -76,6 +79,7 @@ impl UniChatApp {
             notice,
         } = account;
         let (sender, events) = mpsc::channel();
+        let window = ctx.clone();
         let ctx = ctx.clone();
         backend.start(Arc::new(move |event: DomainEvent| {
             // Fails only once the window is gone, when nobody needs the event.
@@ -95,6 +99,8 @@ impl UniChatApp {
             composer: Composer::default(),
             profiles: ProfileBar::load(settings.profiles_path()),
             pins: Pins::load(settings.pins_path()),
+            notifier: Arc::new(Silent),
+            ctx: window,
             open: None,
             openings: 0,
             awaiting_latest: HashSet::new(),
@@ -117,7 +123,10 @@ impl UniChatApp {
     }
 
     pub(crate) fn receive_events(&mut self) {
-        for event in self.events.try_iter() {
+        while let Ok(event) = self.events.try_recv() {
+            if let DomainEvent::MessageReceived(message) = &event {
+                self.announce(message);
+            }
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;
@@ -191,6 +200,29 @@ impl UniChatApp {
             if let Some(view) = &mut self.open {
                 view.timeline.apply(&event);
             }
+        }
+    }
+
+    /// Notifies of a new message, unless it is the owner's, muted, hidden by
+    /// the profile, or already being looked at.
+    fn announce(&self, message: &Message) {
+        if !self.settings.notifications {
+            return;
+        }
+        let id = &message.conversation_id;
+        let focused = self
+            .ctx
+            .input(|input| input.viewport().focused.unwrap_or(true));
+        let watched = focused && !self.in_settings && self.selected.as_ref() == Some(id);
+        let notification = self
+            .conversation(id)
+            .filter(|conversation| !watched && self.profiles.shows(conversation))
+            .and_then(|conversation| Notification::for_message(conversation, message));
+        if let Some(mut notification) = notification {
+            if !self.settings.notification_preview {
+                notification.body = "New message".into();
+            }
+            self.notifier.notify(&notification);
         }
     }
 

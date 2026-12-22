@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use crate::notify::Notifier;
 use eframe::egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton,
     TouchPhase, ViewportId, accesskit::Role, pos2, vec2,
@@ -10,8 +11,8 @@ use egui_kittest::{
 };
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
-    EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, PageToken, Reply,
-    Span, Timestamp,
+    EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, Notification,
+    PageToken, Reply, Span, Timestamp,
 };
 
 use super::*;
@@ -1693,4 +1694,81 @@ fn pinned_conversations_stay_on_top_the_latest_first_and_after_a_reload() {
     row_menu(&mut window, &third, "Unpin");
     assert_eq!(listed(&window), [second, first, third]);
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+// Notifications
+
+/// The titles and bodies announced.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<(String, String)>>>);
+
+impl Notifier for Heard {
+    fn notify(&self, notification: &Notification) {
+        let heard = (notification.title.clone(), notification.body.clone());
+        self.0.lock().unwrap().push(heard);
+    }
+}
+
+fn listening() -> (Window, Scripted, Heard) {
+    let (mut window, backend) = scripted();
+    let heard = Heard::default();
+    window.state_mut().notifier = Arc::new(heard.clone());
+    (window, backend, heard)
+}
+
+/// A new message in the conversation `id`.
+fn arrives(window: &mut Window, backend: &Scripted, id: &str, outgoing: bool) {
+    let mut message = messages(id, 1..2).remove(0);
+    message.outgoing = outgoing;
+    message.body = "Hello".into();
+    backend.emit(window, DomainEvent::MessageReceived(message));
+}
+
+fn count(heard: &Heard) -> usize {
+    heard.0.lock().unwrap().len()
+}
+
+#[test]
+fn a_new_message_is_announced_unless_it_is_ones_own_or_being_looked_at() {
+    let (mut window, backend, heard) = listening();
+    arrives(&mut window, &backend, "1", false);
+    let announced = ("María Sample".to_owned(), "Hello".to_owned());
+    assert_eq!(*heard.0.lock().unwrap(), [announced]);
+    arrives(&mut window, &backend, "1", true);
+    open(&mut window, MARIA);
+    arrives(&mut window, &backend, "1", false);
+    assert_eq!(count(&heard), 1);
+    arrives(&mut window, &backend, "2", false);
+    assert_eq!(count(&heard), 2);
+}
+
+#[test]
+fn muted_conversations_and_those_outside_the_profile_stay_quiet() {
+    let (mut window, backend, heard) = listening();
+    let mut muted = both_networks().remove(0);
+    muted.muted = true;
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(muted));
+    arrives(&mut window, &backend, "1", false);
+    assert_eq!(count(&heard), 0);
+
+    new_profile(&mut window, "Work", &["Telegram"]);
+    let mut unmuted = both_networks().remove(0);
+    unmuted.muted = false;
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(unmuted));
+    arrives(&mut window, &backend, "1", false);
+    assert_eq!(count(&heard), 0);
+    arrives(&mut window, &backend, "2", false);
+    assert_eq!(count(&heard), 1);
+}
+
+#[test]
+fn notifications_can_be_turned_off_or_keep_the_text_to_themselves() {
+    let (mut window, backend, heard) = listening();
+    press(&mut window, "Settings");
+    press(&mut window, "Show message text");
+    arrives(&mut window, &backend, "1", false);
+    assert_eq!(heard.0.lock().unwrap()[0].1, "New message");
+    press(&mut window, "Desktop notifications");
+    arrives(&mut window, &backend, "1", false);
+    assert_eq!(count(&heard), 1);
 }

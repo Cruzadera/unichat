@@ -1407,3 +1407,23 @@ fn a_refused_reply_or_reaction_is_reported() {
         assert!(matches!(client.next(), DomainEvent::ReactionFailed { .. }));
     }
 }
+
+#[test]
+fn a_mute_made_elsewhere_mutes_the_conversation_until_it_ends() {
+    let server = Homeserver::start();
+    server.set_first_sync(first_sync());
+    let client = Client::connected(&server);
+    let mute = |until: i64| account_data("com.beeper.mute", json!({"muted_until": until}));
+    let muted = || loop {
+        if let DomainEvent::ConversationUpdated(conversation) = client.next() {
+            return conversation.muted;
+        }
+    };
+    update(&server, "s2", mute(-1));
+    assert!(muted());
+    // One that already ended.
+    update(&server, "s3", mute(1_000));
+    assert!(!muted());
+    update(&server, "s4", mute(i64::MAX));
+    assert!(muted());
+}

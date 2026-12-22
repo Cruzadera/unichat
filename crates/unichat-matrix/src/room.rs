@@ -1,6 +1,7 @@
 //! Turns Matrix room events into domain values.
 
 use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,6 +31,16 @@ pub(crate) struct Room {
     /// What the preview follows: the message it shows.
     latest: Option<Latest>,
     pub(crate) unread: Unread,
+    /// From `com.beeper.mute`: when it ends, -1 for never, 0 when not muted.
+    muted_until: i64,
+}
+
+/// Whether a mute that ends at `until`, in milliseconds, still holds.
+fn muted(until: i64) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64);
+    until == -1 || until > now
 }
 
 /// The latest message, as far as the preview needs it.
@@ -135,6 +146,9 @@ impl Room {
         }
         for event in update.account_data.events {
             let kind = event["type"].as_str().unwrap_or_default();
+            if kind == "com.beeper.mute" {
+                self.muted_until = event["content"]["muted_until"].as_i64().unwrap_or(0);
+            }
             self.unread.account_data(kind, &event["content"]);
         }
         received
@@ -203,7 +217,7 @@ impl Room {
             name: self.display_name(),
             last_message: self.last_message.clone(),
             unread_count: self.unread.count(),
-            muted: false,
+            muted: muted(self.muted_until),
             marked_unread: self.unread.only_marked(),
         })
     }

@@ -15,6 +15,7 @@ use crate::{
     accounts::{Account, Accounts},
     app::UniChatApp,
     login::LoginForm,
+    notify::{Notifier, Silent},
     settings::Settings,
     theme,
 };
@@ -25,6 +26,7 @@ pub(crate) struct Shell {
     /// Where the settings are kept.
     settings: Option<PathBuf>,
     screen: Screen,
+    notifier: Arc<dyn Notifier>,
     form: LoginForm,
     /// Results of the account calls, which block and so run on other threads.
     outcomes: Receiver<Outcome>,
@@ -56,6 +58,7 @@ impl Shell {
             accounts,
             settings,
             screen: Screen::Waiting("Opening your session…"),
+            notifier: Arc::new(Silent),
             form: LoginForm::default(),
             outcomes,
             outcome_sender,
@@ -66,6 +69,12 @@ impl Shell {
             Err(error) => Outcome::LoggedOut(Some(error)),
         });
         shell
+    }
+
+    /// Announces new messages through `notifier`.
+    pub(crate) fn notifying(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = notifier;
+        self
     }
 
     /// Runs a blocking account call away from the interface.
@@ -89,7 +98,10 @@ impl Shell {
                 Outcome::Opened(account) => {
                     match UniChatApp::new(&self.ctx, account, Settings::load(self.settings.clone()))
                     {
-                        Ok(app) => Screen::Conversations(Box::new(app)),
+                        Ok(mut app) => {
+                            app.notifier = self.notifier.clone();
+                            Screen::Conversations(Box::new(app))
+                        }
                         Err(error) => self.log_in_because(Some(error.to_string())),
                     }
                 }
