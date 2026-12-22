@@ -1,11 +1,14 @@
 use std::{
     collections::{BTreeMap, HashSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use unichat_core::{
     BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessagingBackend,
     Timestamp,
@@ -49,8 +52,24 @@ type Known = Arc<Mutex<Option<HashSet<ConversationId>>>>;
 struct Worker {
     thread: JoinHandle<()>,
     stop: oneshot::Sender<()>,
+    stopped: Arc<AtomicBool>,
     texts: mpsc::UnboundedSender<Text>,
     known: Known,
+}
+
+/// The event sink, silent once the backend is stopped.
+#[derive(Clone)]
+struct Events {
+    sink: Arc<dyn EventSink>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Events {
+    fn emit(&self, event: DomainEvent) {
+        if !self.stopped.load(Ordering::Acquire) {
+            self.sink.emit(event);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -89,9 +108,13 @@ impl MessagingBackend for MatrixBackend {
         let (stop, stopped) = oneshot::channel();
         let (texts, queued) = mpsc::unbounded_channel();
         let known = Known::default();
+        let is_stopped = Arc::new(AtomicBool::new(false));
         let sync = Sync {
             client,
-            events,
+            events: Events {
+                sink: events,
+                stopped: is_stopped.clone(),
+            },
             owner: self.session.user_id.clone(),
             retry: self.retry,
             known: known.clone(),
@@ -104,6 +127,7 @@ impl MessagingBackend for MatrixBackend {
         *worker = Some(Worker {
             thread,
             stop,
+            stopped: is_stopped,
             texts,
             known,
         });
@@ -136,6 +160,7 @@ impl MessagingBackend for MatrixBackend {
         let Some(worker) = lock(&self.worker).take() else {
             return;
         };
+        worker.stopped.store(true, Ordering::Release);
         // Fails only when the worker already ended.
         let _ = worker.stop.send(());
         // An event sink may stop the backend from the worker's own thread,
@@ -152,49 +177,74 @@ impl Drop for MatrixBackend {
     }
 }
 
-/// Runs until stopped or signed out. Dropping the requests in flight cancels them.
+/// Runs until stopped or signed out. Stopping drops the requests in flight,
+/// which cancels them.
 async fn run(
     mut sync: Sync,
     queued: mpsc::UnboundedReceiver<Text>,
     stopped: oneshot::Receiver<()>,
 ) {
-    let (client, events) = (sync.client.clone(), sync.events.clone());
+    let (sign_out, signed_out) = watch::channel(false);
+    let sending = send_texts(sync.client.clone(), sync.events.clone(), queued, signed_out);
+    let syncing = async {
+        sync.run().await;
+        let _ = sign_out.send(true);
+    };
     tokio::select! {
         biased;
         _ = stopped => {}
-        () = sync.run() => {}
-        () = send_texts(client, events, queued) => {}
+        _ = async { tokio::join!(syncing, sending) } => {}
     }
 }
 
-/// Sends queued texts one at a time, so that they keep their order.
+/// Sends queued texts one at a time, so that they keep their order. Once
+/// signed out, reports every text left as failed and ends.
 async fn send_texts(
     client: Arc<Client>,
-    events: Arc<dyn EventSink>,
+    events: Events,
     mut queued: mpsc::UnboundedReceiver<Text>,
+    mut signed_out: watch::Receiver<bool>,
 ) {
+    let failed = |text: Text, error: ApiError| {
+        events.emit(DomainEvent::SendFailed {
+            conversation_id: text.conversation_id,
+            body: text.body,
+            error: error.into(),
+        });
+    };
     // The server drops a repeated transaction, so they must differ between runs.
     let run = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let mut number = 0_u64;
-    while let Some(text) = queued.recv().await {
+    loop {
+        let text = tokio::select! {
+            biased;
+            _ = signed_out.wait_for(|out| *out) => break,
+            text = queued.recv() => text,
+        };
+        let Some(text) = text else { return };
         number += 1;
         let transaction = format!("unichat-{run}-{number}");
-        let room = text.conversation_id.as_str();
-        if let Err(error) = client.send_text(room, &transaction, &text.body).await {
-            events.emit(DomainEvent::SendFailed {
-                conversation_id: text.conversation_id,
-                body: text.body,
-                error: error.into(),
-            });
+        let sent = tokio::select! {
+            biased;
+            _ = signed_out.wait_for(|out| *out) => Err(ApiError::SignedOut),
+            sent = client.send_text(text.conversation_id.as_str(), &transaction, &text.body) => sent,
+        };
+        if let Err(error) = sent {
+            failed(text, error);
         }
+    }
+    // Closed first, so that a later send is refused instead of forgotten.
+    queued.close();
+    while let Ok(text) = queued.try_recv() {
+        failed(text, ApiError::SignedOut);
     }
 }
 
 struct Sync {
     client: Arc<Client>,
-    events: Arc<dyn EventSink>,
+    events: Events,
     owner: String,
     retry: RetryDelay,
     known: Known,

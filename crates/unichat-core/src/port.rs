@@ -18,6 +18,10 @@ pub trait MessagingBackend: Send + Sync {
 
     /// Stops delivering events and drops texts that were not sent yet.
     /// Stopping a stopped backend does nothing.
+    ///
+    /// No new event is delivered once this returns. The exception is a call
+    /// made while another thread is already stopping the backend, or from the
+    /// sink itself: it does not wait for the event being delivered.
     fn stop(&self);
 }
 

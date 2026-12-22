@@ -24,3 +24,6 @@ Out of scope: a login screen, using the adapter from the window (#14), unread co
 - **L3**: T1 checked against a real, disposable GNOME Keyring. The first run failed ("Connection support is lacking") because the blocking API needs the `rt-default` runtime; fixed and passing.
 - **L4**: T2 RED 21 of 21 contract tests failing on an empty skeleton, then GREEN together with 7 room mapping tests.
 - **L5**: Risk: items 2 (credentials) and 4 (concurrency), so T2 gets an independent verifier.
+- **L6**: The independent verifier found S1-S4 met and one blocker: texts pending when the session was revoked vanished without `SendFailed`. Fixed, together with events delivered after the sink stopped the backend, a password echoed from a rejected address, and `null` collections failing a sync. Each has a regression test that failed first.
+- **L7**: Known limits, left to their issues: gaps after a limited sync (#19), previews after edits and deletions (#22), stickers (#33). A new conversation's first message is not announced when it is older than the newest message elsewhere.
+- **L8**: Recheck with the verifier's own probes: 9 of 10 pass. The other expects a second, simultaneous `stop()` to wait for the event being delivered; the port now documents that it does not, because waiting could deadlock with the sink. 24 contract tests, 96 repeated runs without a failure.

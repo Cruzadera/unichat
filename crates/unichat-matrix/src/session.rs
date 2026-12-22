@@ -87,8 +87,9 @@ impl Homeserver {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoginError {
     WrongCredentials,
-    /// Only `http` addresses of this computer are supported.
-    UnsupportedAddress(String),
+    /// Only `http` addresses of this computer are supported. The address is
+    /// left out, as it may hold a password.
+    UnsupportedAddress,
     Unavailable(String),
 }
 
@@ -96,8 +97,8 @@ impl fmt::Display for LoginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WrongCredentials => f.write_str("wrong username or password"),
-            Self::UnsupportedAddress(address) => {
-                write!(f, "not an http address on this computer: {address}")
+            Self::UnsupportedAddress => {
+                f.write_str("the address is not a plain http address of this computer")
             }
             Self::Unavailable(reason) => write!(f, "could not log in: {reason}"),
         }
@@ -109,8 +110,7 @@ impl std::error::Error for LoginError {}
 /// Logs in as a new device of UniChat's own. Blocks until the server answers,
 /// so call it away from the interface thread, and outside any Tokio runtime.
 pub fn login(address: &str, user: &str, password: &Secret) -> Result<Session, LoginError> {
-    let homeserver =
-        Homeserver::parse(address).ok_or_else(|| LoginError::UnsupportedAddress(address.into()))?;
+    let homeserver = Homeserver::parse(address).ok_or(LoginError::UnsupportedAddress)?;
     let response = api::block_on(Client::login(&homeserver, user, password));
     match response {
         Ok(response) => Ok(Session {

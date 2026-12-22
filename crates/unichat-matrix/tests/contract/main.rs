@@ -143,10 +143,13 @@ fn only_loopback_addresses_are_accepted() {
         "nonsense",
     ] {
         let result = login(address, "owner", &Secret::new(PASSWORD));
+        let error = result.expect_err(address);
         assert!(
-            matches!(result, Err(LoginError::UnsupportedAddress(_))),
-            "{address} gave {result:?}"
+            matches!(error, LoginError::UnsupportedAddress),
+            "{address} gave {error:?}"
         );
+        // The address may hold a password.
+        assert!(!format!("{error:?} {error}").contains("pass@"), "{error:?}");
     }
 }
 
@@ -327,7 +330,51 @@ fn a_malformed_event_does_not_hide_the_others() {
     assert_eq!(client.next_message().body, "Still here");
 }
 
+#[test]
+fn null_collections_count_as_empty() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    server.queue_sync(json!({"next_batch": "s2", "rooms": null}));
+    server.queue_sync(json!({"next_batch": "s3", "rooms": {"join": null, "leave": null}}));
+    server.queue_sync(joined(
+        "s4",
+        "!tg:synthetic.test",
+        json!({"state": {"events": null}, "timeline": null, "summary": null}),
+    ));
+    server.queue_sync(json!({"next_batch": "s5", "rooms": {"leave": {"!wa:synthetic.test": {}}}}));
+    assert!(matches!(client.next(), DomainEvent::ConversationRemoved(_)));
+}
+
 // Reconnection and cancellation
+
+#[test]
+fn stopping_from_the_event_sink_ends_the_events_there() {
+    let server = Homeserver::start();
+    server.queue_sync(first_sync());
+    let backend = Arc::new(MatrixBackend::new(session(&server)));
+    let (sender, events) = mpsc::channel();
+    let stopper = Arc::downgrade(&backend);
+    backend
+        .start(Arc::new(move |event: DomainEvent| {
+            let is_update = matches!(event, DomainEvent::ConversationUpdated(_));
+            let _ = sender.send(event);
+            if is_update && let Some(backend) = stopper.upgrade() {
+                backend.stop();
+            }
+        }))
+        .unwrap();
+    server.queue_sync(joined(
+        "s2",
+        "!tg:synthetic.test",
+        json!({"timeline": {"events": [text("$3", "@sam:synthetic.test", 300, "New")]}}),
+    ));
+    // Ends when the worker does.
+    let seen: Vec<_> = events.iter().collect();
+    assert!(
+        matches!(seen.last(), Some(DomainEvent::ConversationUpdated(_))),
+        "{seen:?}"
+    );
+}
 
 #[test]
 fn a_failing_server_is_retried_with_growing_delays() {
@@ -445,6 +492,29 @@ fn a_refused_text_is_reported_with_its_body() {
         }
         other => panic!("expected a failed send, got {other:?}"),
     }
+}
+
+#[test]
+fn texts_pending_when_the_session_is_revoked_are_reported() {
+    let server = Homeserver::start();
+    server.hold_sends();
+    let client = Client::connected(&server);
+    let room = ConversationId::new("!tg:synthetic.test");
+    client.backend.send_text(&room, "In flight").unwrap();
+    client.backend.send_text(&room, "Queued").unwrap();
+    while server.sent().is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    server.queue_sync_status(401, json!({"errcode": "M_UNKNOWN_TOKEN", "error": "Gone"}));
+    let failed: Vec<_> = client
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            DomainEvent::SendFailed { body, .. } => Some(body),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(failed, ["In flight", "Queued"]);
 }
 
 #[test]

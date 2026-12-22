@@ -29,6 +29,7 @@ struct Shared {
     logouts: Mutex<u32>,
     sent: Mutex<Vec<(String, String, Value)>>,
     refuse_sends: Mutex<bool>,
+    hold_sends: Mutex<bool>,
     abandoned_polls: Mutex<Option<mpsc::Sender<()>>>,
 }
 
@@ -101,6 +102,11 @@ impl Homeserver {
 
     pub(crate) fn refuse_sends(&self) {
         *self.shared.refuse_sends.lock().unwrap() = true;
+    }
+
+    /// Leaves every send without an answer.
+    pub(crate) fn hold_sends(&self) {
+        *self.shared.hold_sends.lock().unwrap() = true;
     }
 
     /// Signals when a client gives up on an open long poll.
@@ -186,6 +192,9 @@ async fn send(
     }
     assert_eq!(kind, "m.room.message");
     shared.sent.lock().unwrap().push((room, txn, content));
+    if *shared.hold_sends.lock().unwrap() {
+        std::future::pending::<()>().await;
+    }
     if *shared.refuse_sends.lock().unwrap() {
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN");
     }

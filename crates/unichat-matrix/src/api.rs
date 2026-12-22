@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, fmt, time::Duration};
 
 use reqwest::{RequestBuilder, redirect};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 use unichat_core::{BackendError, Secret};
 
@@ -65,22 +65,27 @@ pub(crate) struct LoginResponse {
 #[derive(Deserialize)]
 pub(crate) struct SyncResponse {
     pub(crate) next_batch: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub(crate) rooms: SyncRooms,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct SyncRooms {
+    #[serde(deserialize_with = "or_default")]
     pub(crate) join: BTreeMap<String, JoinedRoom>,
+    #[serde(deserialize_with = "or_default")]
     pub(crate) leave: BTreeMap<String, Value>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct JoinedRoom {
+    #[serde(deserialize_with = "or_default")]
     pub(crate) state: Events,
+    #[serde(deserialize_with = "or_default")]
     pub(crate) timeline: Events,
+    #[serde(deserialize_with = "or_default")]
     pub(crate) summary: Summary,
 }
 
@@ -88,6 +93,7 @@ pub(crate) struct JoinedRoom {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Events {
+    #[serde(deserialize_with = "or_default")]
     pub(crate) events: Vec<Value>,
 }
 
@@ -97,6 +103,15 @@ pub(crate) struct Summary {
     /// Whom to name the room after. Absent when it did not change.
     #[serde(rename = "m.heroes")]
     pub(crate) heroes: Option<Vec<String>>,
+}
+
+/// Reads `null` like an absent field, so that it cannot fail a whole sync.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
 pub(crate) struct Client {
