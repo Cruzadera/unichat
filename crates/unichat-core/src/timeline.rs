@@ -11,6 +11,7 @@ use crate::{
 pub const MAX_MESSAGES: usize = 400;
 
 /// How many edits and reactions of one message are remembered at most.
+/// Reactions are forgotten before edits.
 const MAX_CHANGES: usize = 200;
 
 /// The page of history a [`Timeline`] is busy with.
@@ -243,7 +244,10 @@ impl Timeline {
             self.targets.insert(change.id.clone(), target.clone());
             let changes = self.changes.entry(target.clone()).or_default();
             if changes.len() == MAX_CHANGES {
-                changes.remove(0);
+                // A reaction goes first: losing the newest edit would bring
+                // back text its sender replaced.
+                let reaction = |c: &Change| matches!(c.kind, ChangeKind::Reaction { .. });
+                changes.remove(changes.iter().position(reaction).unwrap_or(0));
             }
             let at = changes.partition_point(|known| known.sent_at <= change.sent_at);
             changes.insert(at, change.clone());

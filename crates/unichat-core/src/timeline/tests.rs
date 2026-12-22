@@ -524,3 +524,14 @@ fn a_quote_outlives_its_original_and_still_follows_it() {
         panic!("the answer is gone too");
     }
 }
+
+#[test]
+fn reactions_never_push_the_edit_of_a_message_out() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..2));
+    timeline.apply(&change("e", 1, 5, edit("Redacted by its sender")));
+    for n in 0..500 {
+        timeline.apply(&change(&format!("n{n}"), 1, 20 + n, reaction("👍")));
+    }
+    assert_eq!(at(&timeline, 1).body, "Redacted by its sender");
+}
