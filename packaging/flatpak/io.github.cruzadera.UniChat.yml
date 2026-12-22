@@ -1,0 +1,39 @@
+# A spike for docs/flatpak-evaluation.md, not a package to publish: the build
+# fetches crates from the network and reuses the unsandboxed desktop entry.
+app-id: io.github.cruzadera.UniChat
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: unichat
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+  # The backend listens on this machine's loopback.
+  - --share=network
+  # The session, in the desktop's secret store.
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.freedesktop.Notifications
+  # The tray item.
+  - --talk-name=org.kde.StatusNotifierWatcher
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  build-args:
+    - --share=network
+modules:
+  - name: unichat
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --locked -p unichat-app --target-dir target
+      - install -Dpm0755 target/release/unichat /app/bin/unichat
+      - install -Dpm0644 packaging/unichat.desktop /app/share/applications/io.github.cruzadera.UniChat.desktop
+      - desktop-file-edit --set-icon=io.github.cruzadera.UniChat /app/share/applications/io.github.cruzadera.UniChat.desktop
+      - install -Dpm0644 assets/unichat.svg /app/share/icons/hicolor/scalable/apps/io.github.cruzadera.UniChat.svg
+    sources:
+      # The committed files of this checkout.
+      - type: git
+        path: ../..
+        branch: HEAD
