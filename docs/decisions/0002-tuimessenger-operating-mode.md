@@ -69,3 +69,11 @@ authorized:
   only that new process or unit, confirm the original backend is still healthy,
   and inspect logs. Restore data from a prior backup only with separate
   authorization.
+
+## Review before real validation (#73, 2026-12-22)
+
+The decision stands: UniChat attaches to a TuiMessenger that the owner has started, and never manages it.
+
+- The backend runs inside the interface process (`tuimessenger tui`): closing the TUI stops the backend.
+- The verification plan above speaks of a synthetic conversation list. Against the real backend the list is real, so no names, identifiers or content are recorded.
+- The rule never to stop TuiMessenger has one exception: the owner authorizes it for a specific step, as for the backup.
