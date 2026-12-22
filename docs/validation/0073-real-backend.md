@@ -24,7 +24,22 @@ Restoring goes back to the moment of the copy: what the backend learned afterwar
 
 ## Stage 2: reading
 
-Not authorized yet. It needs TuiMessenger open, started by the owner.
+Authorized on 2026-12-22. Release build of `main`, read receipts and typing notices off, nothing sent. The owner typed the password. Results are partial.
+
+| Check | Result |
+| --- | --- |
+| Log in as a separate device, list, history and pictures | Work (seen by the owner) |
+| Backend closed and reopened | UniChat stayed open and reconnected by itself, 23 s including the backend's start |
+| UniChat restarted | The stored session was used; no login |
+| CPU at idle | 0 % over 30 s; about 15 % in the first half minute after logging in |
+| Memory, UniChat | RSS 139 MB, PSS 102 MB |
+| Memory, backend with its TUI | RSS 133 MB, PSS 130 MB (plus its terminal window: PSS 48 MB) |
+
+The memory figures are one sample with a real account, not the comparison of #39.
+
+Found: the app icon is missing and the composer is misaligned (#81).
+
+Not checked yet: opening attachments, loading older history, notifications and the tray with real messages.
 
 ## Stage 3: writing
 
