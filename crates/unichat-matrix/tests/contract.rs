@@ -8,7 +8,7 @@ use std::{
 use fake_homeserver::{Homeserver, PASSWORD, TOKEN, USER};
 use serde_json::{Value, json};
 use unichat_core::{
-    AttachmentKind, BackendError, Change, ChangeKind,
+    AttachmentId, AttachmentKind, BackendError, Change, ChangeKind,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
     Conversation, ConversationId, DELETED_TEXT, DomainEvent, Message, MessageId, MessagingBackend,
     Network, PageToken, Secret,
@@ -1426,4 +1426,29 @@ fn a_mute_made_elsewhere_mutes_the_conversation_until_it_ends() {
     assert!(!muted());
     update(&server, "s4", mute(i64::MAX));
     assert!(muted());
+}
+
+// Attachments
+
+#[test]
+fn an_attachment_is_downloaded_and_a_missing_or_huge_one_reported() {
+    let server = Homeserver::start();
+    server.set_media("synthetic.test/small", vec![7; 32]);
+    server.set_media("synthetic.test/huge", vec![0; 21 * 1024 * 1024]);
+    let client = Client::connected(&server);
+    let ask = |media: &str| {
+        let id = AttachmentId::new(format!("mxc://synthetic.test/{media}"));
+        client.backend.load_media(&id).unwrap();
+        loop {
+            match client.next() {
+                DomainEvent::MediaLoaded { bytes, .. } => return Some(bytes.len()),
+                DomainEvent::MediaFailed { .. } => return None,
+                _ => {}
+            }
+        }
+    };
+    assert_eq!(ask("small"), Some(32));
+    assert_eq!(ask("huge"), None);
+    assert_eq!(ask("missing"), None);
+    assert_eq!(ask(".."), None);
 }

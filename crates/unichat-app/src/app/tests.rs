@@ -40,6 +40,10 @@ impl MessagingBackend for Recording {
         self.inner.send_text(id, body, reply_to)
     }
 
+    fn load_media(&self, id: &AttachmentId) -> Result<(), BackendError> {
+        self.inner.load_media(id)
+    }
+
     fn load_messages(
         &self,
         id: &ConversationId,
@@ -331,6 +335,12 @@ impl MessagingBackend for Scripted {
 
     fn unreact(&self, id: &ConversationId, reaction: &MessageId) -> Result<(), BackendError> {
         let request = format!("{id}: take back {reaction}");
+        self.requests.lock().unwrap().push(request);
+        Ok(())
+    }
+
+    fn load_media(&self, id: &AttachmentId) -> Result<(), BackendError> {
+        let request = format!("media {id}");
         self.requests.lock().unwrap().push(request);
         Ok(())
     }
@@ -629,7 +639,7 @@ fn bubbles_show_sides_names_days_and_attachments() {
 
     let left = |window: &Window, text: &str| window.get_by_label_contains(text).rect().left();
     assert!(left(&window, "Mine") > left(&window, "Message 1.") + 200.0);
-    window.get_by_label_contains("Photo: photo.jpg\nA caption");
+    window.get_by_label_contains("A caption");
     // One name for the two consecutive messages; none for the one that
     // repeats the conversation's.
     assert_eq!(window.query_all_by_label("Sam").count(), 2);
@@ -1811,4 +1821,41 @@ fn what_was_read_elsewhere_or_deleted_at_once_is_not_announced() {
     let announced = heard.0.lock().unwrap();
     assert_eq!(announced.len(), 1, "{announced:?}");
     assert_eq!(announced[0].1, "Corrected");
+}
+
+// Pictures
+
+#[test]
+fn a_picture_is_asked_for_only_when_on_screen_and_shown_when_it_arrives() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..60);
+    let photo = |id: &str| Attachment {
+        id: AttachmentId::new(id),
+        kind: AttachmentKind::Image,
+        file_name: format!("{id}.png"),
+        size_bytes: None,
+    };
+    history[0].attachments = vec![photo("far")];
+    history[58].attachments = vec![photo("near")];
+    backend.answer(&mut window, "1", None, history, None);
+    assert_eq!(backend.requests(), ["media near"]);
+    window.get_by_label("Loading photo: near.png");
+
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(40, 30)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    backend.emit(
+        &mut window,
+        DomainEvent::MediaLoaded {
+            attachment: AttachmentId::new("near"),
+            bytes: bytes.into_inner().into(),
+        },
+    );
+    let started = std::time::Instant::now();
+    while window.query_by_label("Photo: near.png").is_none() {
+        assert!(started.elapsed().as_secs() < 20);
+        window.step();
+    }
 }

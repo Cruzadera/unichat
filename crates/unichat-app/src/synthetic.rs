@@ -350,6 +350,21 @@ impl SyntheticBackend {
     }
 }
 
+/// An invented picture: two bands of colour.
+fn picture() -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let picture = image::RgbImage::from_fn(320, 200, |_, y| {
+        image::Rgb(if y < 120 {
+            [70, 110, 160]
+        } else {
+            [90, 140, 80]
+        })
+    });
+    // Writing to memory cannot fail; an empty picture says so if it did.
+    let _ = picture.write_to(&mut bytes, image::ImageFormat::Png);
+    bytes.into_inner()
+}
+
 impl MessagingBackend for SyntheticBackend {
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         events.emit(DomainEvent::ConnectionChanged(ConnectionState::Connected));
@@ -425,6 +440,18 @@ impl MessagingBackend for SyntheticBackend {
         reaction: &MessageId,
     ) -> Result<(), BackendError> {
         self.change(conversation, reaction, ChangeKind::Removal)
+    }
+
+    fn load_media(&self, attachment: &AttachmentId) -> Result<(), BackendError> {
+        let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
+        let sink = sink
+            .as_ref()
+            .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        sink.emit(DomainEvent::MediaLoaded {
+            attachment: attachment.clone(),
+            bytes: picture().into(),
+        });
+        Ok(())
     }
 
     fn load_messages(

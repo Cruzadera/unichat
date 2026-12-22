@@ -3,18 +3,19 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Color32, CornerRadius, CursorIcon, FontId, Galley, OpenUrl, Pos2, Rect, Response, Role, Sense,
-    Stroke, StrokeKind, TextFormat, Ui, Vec2, WidgetInfo, pos2,
+    Align2, Color32, CornerRadius, CursorIcon, FontId, Galley, OpenUrl, Pos2, Rect, Response, Role,
+    Sense, Stroke, StrokeKind, TextFormat, Ui, Vec2, WidgetInfo, pos2,
     text::{LayoutJob, TextWrapping},
     text_selection::LabelSelectionState,
     vec2,
 };
 use unichat_core::{
-    AttachmentKind, DELETED_TEXT, Message, MessageId, Reaction, Reply, Span, SpanStyle,
+    Attachment, AttachmentKind, DELETED_TEXT, Message, MessageId, Reaction, Reply, Span, SpanStyle,
 };
 
 use crate::{
     actions::{self, Action},
+    images::{Images, Picture},
     theme,
 };
 
@@ -34,7 +35,12 @@ pub(crate) enum Clicked {
 }
 
 /// Draws the message at the side of whoever sent it and returns where.
-pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<Clicked>) {
+pub(crate) fn show(
+    ui: &mut Ui,
+    message: &Message,
+    time: &str,
+    images: &mut Images,
+) -> (Rect, Option<Clicked>) {
     let widest = ui.available_width() * MAX_WIDTH;
     let (job, links) = layout(&content(message), widest);
     let galley = ui.painter().layout_job(job);
@@ -51,9 +57,25 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
     let time_galley =
         ui.painter()
             .layout_no_wrap(footer, theme::regular(TIME_SIZE), theme::MUTED_TEXT);
+    let photos: Vec<&Attachment> = photos(message).collect();
+    // A fixed box, so that nothing moves when a picture arrives.
+    let photo = vec2(widest.min(PHOTO.x), PHOTO.y);
+    let photos_height = photos.len() as f32 * (photo.y + QUOTE_GAP);
+    let photos_width = if photos.is_empty() { 0.0 } else { photo.x };
+    // Only a picture: there is no line of text to make room for.
+    let text_height = if galley.text().is_empty() {
+        0.0
+    } else {
+        galley.size().y
+    };
     let size = vec2(
-        galley.size().x.max(time_galley.size().x).max(quote_size.x),
-        galley.size().y + time_galley.size().y + quote_size.y,
+        galley
+            .size()
+            .x
+            .max(time_galley.size().x)
+            .max(quote_size.x)
+            .max(photos_width),
+        text_height + time_galley.size().y + quote_size.y + photos_height,
     ) + 2.0 * PADDING;
     let row = vec2(ui.available_width(), size.y);
     let (row, _) = ui.allocate_exact_size(row, Sense::hover());
@@ -64,7 +86,8 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
     };
     let bubble = Rect::from_min_size(pos2(left, row.top()), size);
 
-    let text_at = bubble.min + PADDING + vec2(0.0, quote_size.y);
+    let photos_at = bubble.min + PADDING + vec2(0.0, quote_size.y);
+    let text_at = photos_at + vec2(0.0, photos_height);
     let mut go_to = None;
     let mut action = None;
     // Under the text, for what is done on the rest of the bubble.
@@ -88,7 +111,11 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
     };
     let edited = if message.edited { ", edited" } else { "" };
     response.widget_info(|| {
-        let name = format!("{who}: {}{edited}, {time}", galley.text());
+        let said = match galley.text() {
+            "" => "Photo",
+            text => text,
+        };
+        let name = format!("{who}: {said}{edited}, {time}");
         WidgetInfo::labeled(Role::Label, true, name)
     });
     let quote_at = quote.as_ref().map(|quote| {
@@ -103,6 +130,12 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
         actions::menu(&response, message, &mut action);
         actions::beside(ui, message, bubble, &mut action);
     }
+    let areas: Vec<Rect> = (0..photos.len())
+        .map(|n| {
+            let down = n as f32 * (photo.y + QUOTE_GAP);
+            Rect::from_min_size(photos_at + vec2(0.0, down), photo)
+        })
+        .collect();
     let pill = reactions(ui, message, bubble);
     let drawn = pill.map_or(bubble, |pill| bubble.union(pill));
     let clicked = go_to.map(Clicked::Quote).or(action.map(Clicked::Action));
@@ -118,6 +151,9 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
         .rect_filled(bubble, CornerRadius::same(10), fill);
     if let (Some(quote), Some(area)) = (quote, quote_at) {
         quote.paint(ui, area);
+    }
+    for (attachment, area) in photos.iter().zip(areas) {
+        paint_photo(ui, attachment, area, images);
     }
     if let Some(pill) = pill {
         paint_reactions(ui, message, pill);
@@ -137,6 +173,53 @@ pub(crate) fn show(ui: &mut Ui, message: &Message, time: &str) -> (Rect, Option<
     );
     follow_link(ui, response, &galley, &links, text_at.to_vec2());
     (drawn, clicked)
+}
+
+/// The room a picture takes.
+const PHOTO: Vec2 = vec2(260.0, 195.0);
+
+/// The pictures a message shows.
+fn photos(message: &Message) -> impl Iterator<Item = &Attachment> {
+    let shown = message.attachments.iter();
+    shown.filter(|a| a.kind == AttachmentKind::Image && !message.deleted)
+}
+
+/// Draws a picture within `area`, keeping its shape.
+fn paint_photo(ui: &Ui, attachment: &Attachment, area: Rect, images: &mut Images) {
+    if !ui.is_rect_visible(area) {
+        return;
+    }
+    let id = ui.scope_id().with(("photo", attachment.id.as_str()));
+    let response = ui.interact(area, id, Sense::hover());
+    let name = &attachment.file_name;
+    let (label, note) = match images.see(&attachment.id) {
+        Picture::Loading => (format!("Loading photo: {name}"), Some("Loading photo…")),
+        Picture::Failed => (
+            format!("Photo not shown: {name}"),
+            Some("Photo could not be shown"),
+        ),
+        Picture::Ready(texture) => {
+            let size = texture.resolution_vec2();
+            let scale = (area.width() / size.x).min(area.height() / size.y);
+            let fitted = Rect::from_center_size(area.center(), size * scale);
+            let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+            ui.painter()
+                .image(texture.id(), fitted, whole, Color32::WHITE);
+            (format!("Photo: {name}"), None)
+        }
+    };
+    if let Some(note) = note {
+        ui.painter()
+            .rect_filled(area, CornerRadius::same(6), theme::FIELD);
+        ui.painter().text(
+            area.center(),
+            Align2::CENTER_CENTER,
+            note,
+            theme::regular(12.0),
+            theme::MUTED_TEXT,
+        );
+    }
+    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, label.clone()));
 }
 
 const QUOTE_SIZE: f32 = 12.5;
@@ -352,6 +435,8 @@ fn content(message: &Message) -> Vec<Span> {
     let mut lines: Vec<_> = message
         .attachments
         .iter()
+        // Pictures are drawn, not named.
+        .filter(|attachment| attachment.kind != AttachmentKind::Image)
         .map(|attachment| {
             let kind = match attachment.kind {
                 AttachmentKind::Image => "Photo",

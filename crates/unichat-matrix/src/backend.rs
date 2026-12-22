@@ -15,7 +15,7 @@ use tokio::{
     task::JoinSet,
 };
 use unichat_core::{
-    BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessageId,
+    AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessageId,
     MessagingBackend, PageToken, Timestamp,
 };
 
@@ -64,6 +64,7 @@ struct Worker {
     /// Marked unread from here, which the server may not have echoed yet.
     asked_unread: HashSet<ConversationId>,
     pages: mpsc::UnboundedSender<PageRequest>,
+    media: mpsc::UnboundedSender<AttachmentId>,
     known: Known,
 }
 
@@ -189,6 +190,7 @@ impl MessagingBackend for MatrixBackend {
         let (texts, queued) = mpsc::unbounded_channel();
         let (marks, asked) = mpsc::unbounded_channel();
         let (pages, requested) = mpsc::unbounded_channel();
+        let (media, files) = mpsc::unbounded_channel();
         let known = Known::default();
         let is_stopped = Arc::new(AtomicBool::new(false));
         let sync = Sync {
@@ -204,7 +206,7 @@ impl MessagingBackend for MatrixBackend {
         };
         let thread = thread::Builder::new()
             .name("matrix".into())
-            .spawn(move || runtime.block_on(run(sync, queued, asked, requested, stopped)))
+            .spawn(move || runtime.block_on(run(sync, queued, asked, requested, files, stopped)))
             .map_err(unavailable)?;
         *worker = Some(Worker {
             thread,
@@ -214,6 +216,7 @@ impl MessagingBackend for MatrixBackend {
             marks,
             asked_unread: HashSet::new(),
             pages,
+            media,
             known,
         });
         Ok(())
@@ -309,6 +312,17 @@ impl MessagingBackend for MatrixBackend {
         worker.pages.send(request).map_err(|_| session_ended())
     }
 
+    fn load_media(&self, attachment: &AttachmentId) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker
+            .media
+            .send(attachment.clone())
+            .map_err(|_| session_ended())
+    }
+
     fn stop(&self) {
         let Some(worker) = lock(&self.worker).take() else {
             return;
@@ -337,6 +351,7 @@ async fn run(
     queued: mpsc::UnboundedReceiver<Sent>,
     asked: mpsc::UnboundedReceiver<Mark>,
     requested: mpsc::UnboundedReceiver<PageRequest>,
+    files: mpsc::UnboundedReceiver<AttachmentId>,
     stopped: oneshot::Receiver<()>,
 ) {
     let (sign_out, signed_out) = watch::channel(false);
@@ -353,6 +368,7 @@ async fn run(
         sync.owner.clone(),
         requested,
     );
+    let downloading = load_files(sync.client.clone(), sync.events.clone(), files);
     let syncing = async {
         sync.run().await;
         let _ = sign_out.send(true);
@@ -361,7 +377,43 @@ async fn run(
         biased;
         _ = stopped => {}
         _ = async { tokio::join!(syncing, sending, marking) } => {}
-        _ = loading => {}
+        _ = async { tokio::join!(loading, downloading) } => {}
+    }
+}
+
+/// How many attachments are downloaded at once.
+const DOWNLOADS: usize = 4;
+
+async fn load_files(
+    client: Arc<Client>,
+    events: Events,
+    mut files: mpsc::UnboundedReceiver<AttachmentId>,
+) {
+    let mut downloads = JoinSet::new();
+    loop {
+        tokio::select! {
+            file = files.recv(), if downloads.len() < DOWNLOADS => {
+                let Some(attachment) = file else { return };
+                let client = client.clone();
+                downloads.spawn(async move {
+                    let bytes = client.media(attachment.as_str()).await;
+                    (attachment, bytes)
+                });
+            }
+            Some(done) = downloads.join_next() => {
+                let Ok((attachment, bytes)) = done else { continue };
+                events.emit(match bytes {
+                    Ok(bytes) => DomainEvent::MediaLoaded {
+                        attachment,
+                        bytes: bytes.into(),
+                    },
+                    Err(error) => DomainEvent::MediaFailed {
+                        attachment,
+                        error: error.into(),
+                    },
+                });
+            }
+        }
     }
 }
 

@@ -24,6 +24,7 @@ fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" 
 fastframe-notifications = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.20.0" }
 jiff = "0.2"
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [dev-dependencies]
 fake-homeserver.workspace = true
