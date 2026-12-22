@@ -384,6 +384,7 @@ fn message(
 ) -> Option<Message> {
     #[derive(Deserialize)]
     struct Content {
+        #[serde(default)]
         msgtype: String,
         body: String,
         filename: Option<String>,
@@ -394,13 +395,29 @@ fn message(
 
     // An edit repeats a message that already arrived.
     let is_edit = event.content["m.relates_to"]["rel_type"] == "m.replace";
-    if event.kind != "m.room.message" || is_edit {
+    let sticker = event.kind == "m.sticker";
+    // WhatsApp's polls; their body lists the question and the options.
+    let poll = event.kind == "org.matrix.msc3381.poll.start";
+    if !(event.kind == "m.room.message" || sticker || poll) || is_edit {
         return None;
     }
     let content = Content::deserialize(&event.content).ok()?;
+    // A moving sticker is not a picture that can be drawn: it stays a file.
+    let still = content.info["mimetype"]
+        .as_str()
+        .is_none_or(|mimetype| mimetype.starts_with("image/"));
     let kind = match content.msgtype.as_str() {
+        _ if sticker && still => Some(AttachmentKind::Sticker),
+        _ if sticker => Some(AttachmentKind::File),
         "m.image" => Some(AttachmentKind::Image),
         "m.video" => Some(AttachmentKind::Video),
+        "m.audio" if event.content["org.matrix.msc3245.voice"].is_object() => {
+            let duration = &event.content["org.matrix.msc1767.audio"]["duration"];
+            let seconds = duration.as_u64().unwrap_or_default() / 1000;
+            Some(AttachmentKind::Voice(
+                u32::try_from(seconds).unwrap_or(u32::MAX),
+            ))
+        }
         "m.audio" => Some(AttachmentKind::Audio),
         "m.file" => Some(AttachmentKind::File),
         _ => None,
@@ -409,7 +426,8 @@ fn message(
         (Some(kind), Some(url)) => {
             // The body is a caption only when it differs from the file name.
             let file_name = content.filename.unwrap_or_else(|| content.body.clone());
-            let caption = if content.body == file_name {
+            // A sticker's body describes it; it is not a caption.
+            let caption = if sticker || content.body == file_name {
                 String::new()
             } else {
                 content.body
@@ -443,6 +461,7 @@ fn message(
     };
     let formatted = event.content["formatted_body"]
         .as_str()
+        .filter(|_| !poll && !sticker)
         .filter(|_| event.content["format"] == "org.matrix.custom.html" && !body.is_empty());
     Some(Message {
         id: MessageId::new(&event.event_id),
@@ -597,6 +616,32 @@ mod tests {
         let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
         let preview = received.messages[0].attachments[0].preview.clone();
         assert_eq!(preview.unwrap().as_str(), "mxc://synthetic.test/2");
+    }
+
+    #[test]
+    fn stickers_voice_notes_and_polls_are_messages() {
+        let event = |id: &str, kind: &str, content: serde_json::Value| json!({"type": kind, "event_id": id, "sender": "@a", "origin_server_ts": 1, "content": content});
+        let url = "mxc://synthetic.test/1";
+        let events = json!({"timeline": {"events": [
+            event("$1", "m.sticker", json!({"body": "a cat", "url": url, "info": {"mimetype": "image/webp"}})),
+            event("$2", "m.sticker", json!({"body": "moving", "url": url, "info": {"mimetype": "video/lottie+json"}})),
+            event("$3", "m.room.message", json!({"msgtype": "m.audio", "body": "Voice message.ogg", "url": url,
+                "org.matrix.msc3245.voice": {}, "org.matrix.msc1767.audio": {"duration": 12_400}})),
+            event("$4", "org.matrix.msc3381.poll.start", json!({"msgtype": "m.text", "body": "Lunch?\n\n1. Yes\n2. No",
+                "format": "org.matrix.custom.html", "formatted_body": "<ol><li>Yes</li></ol>"})),
+        ]}});
+        let mut room = Room::default();
+        let received = room.receive("!r", serde_json::from_value(events).unwrap(), "@owner");
+        let kind = |n: usize| received.messages[n].attachments[0].kind;
+        assert_eq!(received.messages.len(), 4);
+        assert_eq!(kind(0), AttachmentKind::Sticker);
+        assert_eq!(kind(1), AttachmentKind::File);
+        assert_eq!(kind(2), AttachmentKind::Voice(12));
+        assert!(received.messages[0].body.is_empty() && received.messages[1].body.is_empty());
+        assert_eq!(received.messages[0].preview().text, "Sticker");
+        assert_eq!(received.messages[2].preview().text, "Voice message");
+        assert!(received.messages[3].body.starts_with("Lunch?"));
+        assert!(received.messages[3].spans.is_empty());
     }
 
     #[test]
