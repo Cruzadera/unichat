@@ -7,6 +7,7 @@ mod bubble;
 mod composer;
 mod emoji;
 mod login;
+mod notify;
 mod pins;
 mod profiles;
 mod settings;
@@ -71,11 +72,10 @@ fn run(title: &str, accounts: Arc<dyn Accounts>) -> eframe::Result {
                 .add_plugin(fastframe_emoji::EmojiPlugin::default());
             // Opens the emoji font before a frame needs it.
             std::thread::spawn(fastframe_emoji::warm_up);
-            Ok(Box::new(shell::Shell::new(
-                &cc.egui_ctx,
-                accounts,
-                settings::Settings::path(),
-            )))
+            let shell = shell::Shell::new(&cc.egui_ctx, accounts, settings::Settings::path());
+            Ok(Box::new(
+                shell.notifying(Arc::new(notify::Desktop::default())),
+            ))
         }),
     )
 }

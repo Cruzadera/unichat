@@ -2,12 +2,14 @@
 
 use std::{env, fs, io, path::PathBuf};
 
-use eframe::egui::{RichText, Ui};
+use eframe::egui::{Checkbox, RichText, Ui};
 
 use crate::theme;
 
 const RECEIPTS: &str = "send_read_receipts";
 const TYPING: &str = "send_typing";
+const NOTIFICATIONS: &str = "desktop_notifications";
+const PREVIEW: &str = "notification_preview";
 
 /// What a saved file says about telling others. A file from a version that did
 /// not have the setting keeps the default; a damaged one tells nobody.
@@ -18,7 +20,9 @@ fn allowed(text: &str, name: &str) -> bool {
             return false;
         };
         let (key, value) = (key.trim(), value.trim());
-        if ![RECEIPTS, TYPING].contains(&key) || !["true", "false"].contains(&value) {
+        if ![RECEIPTS, TYPING, NOTIFICATIONS, PREVIEW].contains(&key)
+            || !["true", "false"].contains(&value)
+        {
             return false;
         }
         if key == name {
@@ -33,6 +37,9 @@ pub(crate) struct Settings {
     path: Option<PathBuf>,
     pub(crate) send_read_receipts: bool,
     pub(crate) send_typing: bool,
+    pub(crate) notifications: bool,
+    /// Whether a notification says what the message says.
+    pub(crate) notification_preview: bool,
     /// Why the last change could not be saved.
     error: Option<String>,
 }
@@ -70,10 +77,13 @@ impl Settings {
             None => true,
         };
         let (send_read_receipts, send_typing) = (allows(RECEIPTS), allows(TYPING));
+        let (notifications, notification_preview) = (allows(NOTIFICATIONS), allows(PREVIEW));
         Self {
             path,
             send_read_receipts,
             send_typing,
+            notifications,
+            notification_preview,
             error: None,
         }
     }
@@ -83,8 +93,11 @@ impl Settings {
             return;
         };
         let text = format!(
-            "{RECEIPTS}={}\n{TYPING}={}\n",
-            self.send_read_receipts, self.send_typing
+            "{RECEIPTS}={}\n{TYPING}={}\n{NOTIFICATIONS}={}\n{PREVIEW}={}\n",
+            self.send_read_receipts,
+            self.send_typing,
+            self.notifications,
+            self.notification_preview
         );
         let saved = path
             .parent()
@@ -129,7 +142,18 @@ impl Settings {
         }
         ui.add_space(8.0);
         let typing = ui.checkbox(&mut self.send_typing, "Show when you are typing");
-        if receipts.changed() || typing.changed() {
+        ui.add_space(12.0);
+        ui.label(
+            RichText::new("Notifications")
+                .font(theme::semibold(14.0))
+                .color(theme::ACCENT),
+        );
+        let notify = ui.checkbox(&mut self.notifications, "Desktop notifications");
+        let preview = ui.add_enabled(
+            self.notifications,
+            Checkbox::new(&mut self.notification_preview, "Show message text"),
+        );
+        if receipts.changed() || typing.changed() || notify.changed() || preview.changed() {
             self.save();
         }
         if let Some(error) = &self.error {

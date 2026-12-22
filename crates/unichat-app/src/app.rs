@@ -15,13 +15,14 @@ use eframe::egui::{
 };
 use jiff::Zoned;
 use unichat_core::{
-    BackendError, ConnectionState, Conversation, ConversationId, ConversationList, DomainEvent,
-    Message, MessagingBackend,
+    BackendError, Change, ChangeKind, ConnectionState, Conversation, ConversationId,
+    ConversationList, DomainEvent, Message, MessagingBackend, Notification,
 };
 
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    notify::{Notifier, Silent},
     pins::Pins,
     profiles::ProfileBar,
     settings::Settings,
@@ -47,6 +48,8 @@ pub(crate) struct UniChatApp {
     composer: Composer,
     profiles: ProfileBar,
     pins: Pins,
+    pub(crate) notifier: Arc<dyn Notifier>,
+    ctx: Context,
     /// The open conversation; only its messages are kept.
     open: Option<TimelineView>,
     openings: u64,
@@ -76,6 +79,7 @@ impl UniChatApp {
             notice,
         } = account;
         let (sender, events) = mpsc::channel();
+        let window = ctx.clone();
         let ctx = ctx.clone();
         backend.start(Arc::new(move |event: DomainEvent| {
             // Fails only once the window is gone, when nobody needs the event.
@@ -95,6 +99,8 @@ impl UniChatApp {
             composer: Composer::default(),
             profiles: ProfileBar::load(settings.profiles_path()),
             pins: Pins::load(settings.pins_path()),
+            notifier: Arc::new(Silent),
+            ctx: window,
             open: None,
             openings: 0,
             awaiting_latest: HashSet::new(),
@@ -117,7 +123,20 @@ impl UniChatApp {
     }
 
     pub(crate) fn receive_events(&mut self) {
-        for event in self.events.try_iter() {
+        // Announced once the whole batch is in: what it also takes back or
+        // corrects is not repeated to the desktop.
+        let mut arrived: Vec<Message> = Vec::new();
+        while let Ok(event) = self.events.try_recv() {
+            if let DomainEvent::MessageReceived(message) = &event {
+                arrived.push(message.clone());
+            }
+            if let DomainEvent::MessageChanged {
+                conversation_id,
+                change,
+            } = &event
+            {
+                amend(&mut arrived, conversation_id, change);
+            }
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;
@@ -191,6 +210,34 @@ impl UniChatApp {
             if let Some(view) = &mut self.open {
                 view.timeline.apply(&event);
             }
+        }
+        for message in &arrived {
+            self.announce(message);
+        }
+    }
+
+    /// Notifies of a new message, unless it is the owner's, muted, hidden by
+    /// the profile, or already being looked at.
+    fn announce(&self, message: &Message) {
+        if !self.settings.notifications {
+            return;
+        }
+        let id = &message.conversation_id;
+        let focused = self
+            .ctx
+            .input(|input| input.viewport().focused.unwrap_or(true));
+        let watched = focused && !self.in_settings && self.selected.as_ref() == Some(id);
+        let notification = self
+            .conversation(id)
+            // Nothing waiting: it was read elsewhere while this was away.
+            .filter(|c| c.unread_count > 0 && !c.marked_unread)
+            .filter(|c| !watched && self.profiles.shows(c))
+            .and_then(|conversation| Notification::for_message(conversation, message));
+        if let Some(mut notification) = notification {
+            if !self.settings.notification_preview {
+                notification.body = "New message".into();
+            }
+            self.notifier.notify(&notification);
         }
     }
 
@@ -526,6 +573,24 @@ fn react(
         Ok(())
     } else {
         backend.react(id, &message.id, emoji)
+    }
+}
+
+/// Applies `change` to what is about to be announced.
+fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Change) {
+    let target = |m: &Message| m.conversation_id == *conversation && m.id == change.target;
+    match &change.kind {
+        ChangeKind::Removal => arrived.retain(|m| !target(m)),
+        ChangeKind::Edit { body, spans } => {
+            let own = arrived
+                .iter_mut()
+                .find(|m| target(m) && m.sender == change.sender);
+            if let Some(message) = own {
+                message.body.clone_from(body);
+                message.spans.clone_from(spans);
+            }
+        }
+        ChangeKind::Reaction { .. } => {}
     }
 }
 
