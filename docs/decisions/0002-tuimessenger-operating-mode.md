@@ -74,6 +74,7 @@ authorized:
 
 The decision stands: UniChat attaches to a TuiMessenger that the owner has started, and never manages it.
 
-- The backend runs inside the interface process (`tuimessenger tui`): closing the TUI stops the backend.
+- By default the backend runs inside the interface process (`tuimessenger tui`): closing the TUI stops it.
+- The rationale above is wrong in saying no service mode is documented: TuiMessenger's README describes `tuimessenger service install`, a systemd user unit that keeps the backend running with the app closed. UniChat does not install it; validation uses the TUI started normally.
 - The verification plan above speaks of a synthetic conversation list. Against the real backend the list is real, so no names, identifiers or content are recorded.
 - The rule never to stop TuiMessenger has one exception: the owner authorizes it for a specific step, as for the backup.
