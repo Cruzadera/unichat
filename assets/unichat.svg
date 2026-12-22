@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <title>UniChat</title>
-  <!-- Two conversations that become one. -->
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="#1e1e2e"/>
-  <path fill="#89b4fa" d="M36 24h40a18 18 0 0 1 18 18v14a18 18 0 0 1-18 18H44L24 88l5-19a18 18 0 0 1-11-17V42a18 18 0 0 1 18-18z"/>
-  <path fill="#f9e2af" stroke="#1e1e2e" stroke-width="6" stroke-linejoin="round" d="M55 48h37a18 18 0 0 1 18 18v12a18 18 0 0 1-12 17l6 19-22-16H55a18 18 0 0 1-18-18V66a18 18 0 0 1 18-18z"/>
-  <g fill="#1e1e2e">
-    <circle cx="59" cy="72" r="5"/>
-    <circle cx="74" cy="72" r="5"/>
-    <circle cx="89" cy="72" r="5"/>
+  <!-- Two conversations that become one, on a flat disc. -->
+  <circle cx="32" cy="32" r="27" fill="#e5a93b"/>
+  <g transform="translate(32 32) scale(.9) translate(-32.5 -34)">
+  <path fill="#fff" opacity=".6" d="M22 17h16a8 8 0 0 1 8 8v5a8 8 0 0 1-8 8H24l-9 6 2.5-7.5A8 8 0 0 1 14 30v-5a8 8 0 0 1 8-8"/>
+  <path fill="#fff" stroke="#e5a93b" stroke-width="2.5" stroke-linejoin="round" d="M29 26h15a8.5 8.5 0 0 1 8.500 8.500v4a8.500 8.500 0 0 1-4.200 7.300L51 53l-10-6H29a8.500 8.500 0 0 1-8.500-8.500v-4A8.500 8.500 0 0 1 29 26"/>
+  <g fill="#e5a93b">
+    <circle cx="29.500" cy="36.500" r="2.400"/>
+    <circle cx="36.500" cy="36.500" r="2.400"/>
+    <circle cx="43.500" cy="36.500" r="2.400"/>
+  </g>
   </g>
 </svg>
