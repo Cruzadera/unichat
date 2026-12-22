@@ -17,7 +17,11 @@ use unichat_core::{
     BackendError, ConnectionState, ConversationId, ConversationList, DomainEvent, MessagingBackend,
 };
 
-use crate::{accounts::Account, sidebar, theme, timeline_view::TimelineView};
+use crate::{accounts::Account, composer::Composer, sidebar, theme, timeline_view::TimelineView};
+
+/// The least width the conversation is given.
+const CONTENT_WIDTH: f32 = 280.0;
+const SIDEBAR_NARROWEST: f32 = 180.0;
 
 pub(crate) struct UniChatApp {
     user: String,
@@ -28,6 +32,7 @@ pub(crate) struct UniChatApp {
     connection: ConnectionState,
     conversations: ConversationList,
     query: String,
+    composer: Composer,
     /// The open conversation; only its messages are kept.
     open: Option<TimelineView>,
     openings: u64,
@@ -63,6 +68,7 @@ impl UniChatApp {
             connection: ConnectionState::Connecting,
             conversations: ConversationList::default(),
             query: String::new(),
+            composer: Composer::default(),
             open: None,
             openings: 0,
             awaiting_latest: HashSet::new(),
@@ -84,6 +90,14 @@ impl UniChatApp {
         for event in self.events.try_iter() {
             match &event {
                 DomainEvent::ConnectionChanged(state) => self.connection = *state,
+                DomainEvent::SendFailed {
+                    conversation_id,
+                    body,
+                    error,
+                } => {
+                    self.composer
+                        .failed(conversation_id.clone(), body.clone(), error.clone());
+                }
                 DomainEvent::ConversationRemoved(id) if self.selected.as_ref() == Some(id) => {
                     self.selected = None;
                     self.open = None;
@@ -133,9 +147,11 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
+        // The sidebar gives way so that the conversation keeps room to write.
+        let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
         Panel::left("sidebar")
             .default_size(340.0)
-            .size_range(240.0..=520.0)
+            .size_range(widest.min(240.0)..=widest)
             .frame(
                 Frame::new()
                     .fill(theme::SIDEBAR)
@@ -238,7 +254,21 @@ impl UniChatApp {
                         .color(theme::TEXT),
                 );
                 ui.separator();
+                let outgoing = Panel::bottom("composer")
+                    .frame(Frame::new().inner_margin(Margin {
+                        top: 8,
+                        ..Margin::ZERO
+                    }))
+                    .show(ui, |ui| self.composer.show(ui, &conversation.id))
+                    .inner;
                 if let Some(view) = &mut self.open {
+                    if let Some(body) = outgoing {
+                        view.go_to_latest();
+                        if let Err(error) = self.backend.send_text(&conversation.id, &body) {
+                            self.composer.failed(conversation.id.clone(), body, error);
+                            ui.ctx().request_repaint();
+                        }
+                    }
                     view.show(ui, &conversation.name);
                 }
             }
@@ -258,4 +288,4 @@ impl Drop for UniChatApp {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

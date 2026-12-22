@@ -62,22 +62,26 @@ fn window(store: &MemoryStore) -> Window {
 }
 
 fn window_of(accounts: Arc<dyn Accounts>) -> Window {
+    crate::app::tests::plain_emoji();
     let mut themed = false;
-    Harness::builder().with_size([900.0, 600.0]).build_ui_state(
-        move |ui, shell: &mut Option<Shell>| {
-            if !themed {
-                // New fonts take effect on the next frame.
-                theme::install(ui.ctx());
-                themed = true;
-                ui.ctx().request_repaint();
-                return;
-            }
-            let shell = shell.get_or_insert_with(|| Shell::new(ui.ctx(), accounts.clone()));
-            shell.receive();
-            shell.show(ui);
-        },
-        None,
-    )
+    Harness::builder()
+        .allow_missing_glyphs()
+        .with_size([900.0, 600.0])
+        .build_ui_state(
+            move |ui, shell: &mut Option<Shell>| {
+                if !themed {
+                    // New fonts take effect on the next frame.
+                    theme::install(ui.ctx());
+                    themed = true;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let shell = shell.get_or_insert_with(|| Shell::new(ui.ctx(), accounts.clone()));
+                shell.receive();
+                shell.show(ui);
+            },
+            None,
+        )
 }
 
 /// Runs frames until a widget whose name contains `label` appears.
@@ -162,6 +166,38 @@ fn opening_a_room_shows_its_history_from_the_backend() {
     window.get_by_label("María Sample, WhatsApp").click();
     wait_for(&mut window, "María Sample: See you at the station!");
     window.get_by_label_contains("Do not forget the tickets");
+}
+
+#[test]
+fn a_composed_message_with_an_emoji_reaches_the_backend() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "María Sample, WhatsApp");
+    window.get_by_label("María Sample, WhatsApp").click();
+    wait_for(&mut window, "Message");
+    window.get_by_label("Message").focus();
+    window.step();
+    window.get_by_label("Message").type_text("On my way ");
+    window.step();
+    window.get_by_label("Emoji").click();
+    wait_for(&mut window, "Search emoji");
+    window.get_by_label("Search emoji").focus();
+    window.step();
+    window.get_by_label("Search emoji").type_text("rocket");
+    window.step();
+    window.step();
+    window.get_by_label("rocket").click();
+    window.step();
+    window.step();
+    window.key_press(Key::Enter);
+    let started = Instant::now();
+    while server.sent().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(5), "nothing sent");
+        window.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(server.sent()[0].2["body"], "On my way 🚀");
 }
 
 #[test]
