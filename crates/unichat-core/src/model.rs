@@ -80,6 +80,17 @@ pub struct Conversation {
     pub marked_unread: bool,
     /// Its picture, fetched like any other media.
     pub avatar: Option<AttachmentId>,
+    /// Its pinned messages, the latest pin last.
+    pub pinned: Vec<Pinned>,
+}
+
+/// A pinned message, as much as is shown without loading it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pinned {
+    pub id: MessageId,
+    /// Empty when the backend does not say.
+    pub sender_name: String,
+    pub text: String,
 }
 
 /// The latest message as the conversation list shows it.

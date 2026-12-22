@@ -16,6 +16,7 @@ fn conversation(id: &str, network: Network, name: &str, sent_at: i64) -> Convers
         muted: false,
         marked_unread: false,
         avatar: None,
+        pinned: Vec::new(),
     }
 }
 

@@ -716,6 +716,7 @@ impl UniChatApp {
                             }
                         }
                     }
+                    view.show_pins(ui, &conversation.pinned);
                     view.show(
                         ui,
                         &conversation.name,
