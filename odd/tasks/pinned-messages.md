@@ -15,9 +15,9 @@ UniChat branch `feat/pinned-messages`; backend branch of the same name in the Tu
 
 ## Tasks
 
-- T1 backend, S2-S6 (delegated: parallel with T2) — pending
-- T2 window, S2, S7 (inline) — pending
-- T3 install and check, S8 (inline) — pending
+- T1 backend, S2-S6 (delegated) — done: fork 7ca3483, fdb5c79, 47b4c9a; independent verifier passed
+- T2 window, S2, S7 (inline) — done: 4dd0bc1, dd15b5f (verifier found the bar showing only its title; fixed and rechecked)
+- T3 install and check, S8 (inline) — installed, old binary kept; check with real pins pending
 
 ## Log
 
