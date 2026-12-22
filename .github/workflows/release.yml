@@ -28,7 +28,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rpm
-          path: target/rpm/*/*.rpm
+          # One folder deep, so that the artifact holds the file itself.
+          path: target/rpm/x86_64/*.rpm
           if-no-files-found: error
 
   appimage:
@@ -66,11 +67,14 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: packages
       - name: Check the tag and write the notes
         run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           version="${GITHUB_REF_NAME#v}"
           grep -qx "version = \"$version\"" Cargo.toml
           awk -v head="## [$version] - " 'index($0, head) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md >notes.md

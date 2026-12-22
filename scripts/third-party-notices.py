@@ -32,11 +32,21 @@ def linked(data):
     return seen
 
 
+def is_license(path, directory):
+    """By its name, or as the text that goes with a font."""
+    name = path.name.upper()
+    if path.suffix == ".rs" or not path.is_file():
+        return False
+    if name.startswith(TEXTS) or "LICENSE" in name:
+        return True
+    folders = path.relative_to(directory).parts[:-1]
+    return path.suffix == ".txt" and any(f in ("fonts", "assets") for f in folders)
+
+
 def texts(directory):
     """License files in a crate, its fonts, or the repository it came from."""
     found = [path for path in sorted(directory.rglob("*"))
-             if path.is_file() and path.name.upper().startswith(TEXTS)
-             and path.suffix != ".rs"]
+             if is_license(path, directory)]
     for parent in directory.parents:
         if found or parent.name in ("checkouts", "src", "registry"):
             break
@@ -73,7 +83,8 @@ def main(out):
         covers[apache] += [f"{title}: ships no text, used under Apache-2.0" for title in missing]
     sections = [f"{'=' * 72}\n" + "\n".join(titles) + f"\n{'-' * 72}\n{text}\n"
                 for text, titles in covers.items()]
-    header = "Third-party software and fonts built into UniChat.\n\n"
+    header = ("Third-party software and fonts built into UniChat.\n\n"
+              "The Rust standard library is also part of it, under MIT OR Apache-2.0.\n\n")
     pathlib.Path(out).write_text(header + "\n".join(sections))
     print(f"{packages} packages, {len(covers)} license texts: {out}")
 
