@@ -26,6 +26,7 @@ type History = (Vec<Value>, Vec<Value>);
 
 #[derive(Default)]
 struct Shared {
+    media: Mutex<HashMap<String, Vec<u8>>>,
     first_sync: Mutex<Option<Value>>,
     syncs: Mutex<VecDeque<(u16, Value)>>,
     sync_queued: Notify,
@@ -81,6 +82,10 @@ impl Homeserver {
             .route(
                 "/_matrix/client/v3/rooms/{room}/redact/{event}/{txn}",
                 put(redact),
+            )
+            .route(
+                "/_matrix/client/v1/media/download/{server}/{media}",
+                get(media),
             )
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -186,6 +191,15 @@ impl Homeserver {
     }
 
     /// Room, transaction, and content of every accepted or refused send.
+    /// Serves `bytes` as `mxc://{server}/{media}`.
+    pub fn set_media(&self, media: &str, bytes: Vec<u8>) {
+        self.shared
+            .media
+            .lock()
+            .unwrap()
+            .insert(media.into(), bytes);
+    }
+
     pub fn sent(&self) -> Vec<(String, String, Value)> {
         self.shared.sent.lock().unwrap().clone()
     }
@@ -426,6 +440,26 @@ async fn redact(
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN");
     }
     Json(json!({"event_id": "$removed"})).into_response()
+}
+
+async fn media(
+    State(shared): State<Arc<Shared>>,
+    Path((server, media)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    let found = shared
+        .media
+        .lock()
+        .unwrap()
+        .get(&format!("{server}/{media}"))
+        .cloned();
+    match found {
+        Some(bytes) => bytes.into_response(),
+        None => error(StatusCode::NOT_FOUND, "M_NOT_FOUND"),
+    }
 }
 
 /// Room, name, network, latest message, and how many minutes ago it came.

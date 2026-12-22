@@ -6,6 +6,7 @@ mod app;
 mod bubble;
 mod composer;
 mod emoji;
+mod images;
 mod login;
 mod notify;
 mod pins;

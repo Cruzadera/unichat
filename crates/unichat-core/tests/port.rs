@@ -3,8 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use unichat_core::{
-    BackendError, ContactId, Conversation, ConversationId, ConversationList, DomainEvent,
-    EventSink, Message, MessageId, MessagingBackend, Network, Notification, PageToken, Timestamp,
+    AttachmentId, BackendError, ContactId, Conversation, ConversationId, ConversationList,
+    DomainEvent, EventSink, Message, MessageId, MessagingBackend, Network, Notification, PageToken,
+    Timestamp,
 };
 
 #[derive(Default)]
@@ -83,6 +84,10 @@ impl MessagingBackend for FakeBackend {
     }
 
     fn unreact(&self, _: &ConversationId, _: &MessageId) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn load_media(&self, _: &AttachmentId) -> Result<(), BackendError> {
         Ok(())
     }
 

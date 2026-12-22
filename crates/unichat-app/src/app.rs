@@ -22,6 +22,7 @@ use unichat_core::{
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    images::Images,
     notify::{Notifier, Silent},
     pins::Pins,
     profiles::ProfileBar,
@@ -48,6 +49,7 @@ pub(crate) struct UniChatApp {
     composer: Composer,
     profiles: ProfileBar,
     pins: Pins,
+    images: Images,
     pub(crate) notifier: Arc<dyn Notifier>,
     ctx: Context,
     /// The open conversation; only its messages are kept.
@@ -99,6 +101,7 @@ impl UniChatApp {
             composer: Composer::default(),
             profiles: ProfileBar::load(settings.profiles_path()),
             pins: Pins::load(settings.pins_path()),
+            images: Images::default(),
             notifier: Arc::new(Silent),
             ctx: window,
             open: None,
@@ -140,6 +143,9 @@ impl UniChatApp {
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;
+                    if *state == ConnectionState::Connected {
+                        self.images.retry_failed();
+                    }
                     // What ended while unreachable would never be heard of.
                     if *state != ConnectionState::Connected {
                         self.typing.clear();
@@ -185,6 +191,10 @@ impl UniChatApp {
                         .changed(conversation_id, change, &change.target);
                 }
                 DomainEvent::MessagesMissed(id) => self.composer.doubt(id),
+                DomainEvent::MediaLoaded { attachment, bytes } => {
+                    self.images.loaded(&self.ctx, attachment, bytes.clone());
+                }
+                DomainEvent::MediaFailed { attachment, .. } => self.images.failed(attachment),
                 DomainEvent::ConversationRemoved(id) => {
                     self.typing.remove(id);
                     if self.selected.as_ref() == Some(id) {
@@ -265,6 +275,7 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
+        self.images.begin_frame(ui.ctx());
         // The sidebar gives way so that the conversation keeps room to write.
         let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
         Panel::left("sidebar")
@@ -294,6 +305,16 @@ impl UniChatApp {
                     self.show_conversation(ui);
                 }
             });
+        // The history draws again once it has found its place.
+        if ui.ctx().will_discard() {
+            self.images.discard_wanted();
+        }
+        for attachment in self.images.take_wanted() {
+            if self.backend.load_media(&attachment).is_err() {
+                self.images.failed(&attachment);
+            }
+        }
+        self.images.evict();
         self.profiles
             .show_editor(ui.ctx(), self.conversations.conversations());
         self.close_what_is_hidden(ui.ctx());
@@ -528,7 +549,7 @@ impl UniChatApp {
                             ui.ctx().request_repaint();
                         }
                     }
-                    view.show(ui, &conversation.name, writing.is_some());
+                    view.show(ui, &conversation.name, writing.is_some(), &mut self.images);
                     match view.take_request() {
                         Some(Request::Reply(message)) => {
                             self.composer.reply_to(*message);

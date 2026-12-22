@@ -297,6 +297,45 @@ fn http_client() -> Result<reqwest::Client, ApiError> {
     Ok(client)
 }
 
+/// The largest attachment downloaded to be shown.
+const MEDIA_LIMIT: usize = 20 * 1024 * 1024;
+
+impl Client {
+    /// The bytes of the attachment `uri`, an `mxc://` address.
+    pub(crate) async fn media(&self, uri: &str) -> Result<Vec<u8>, ApiError> {
+        let (server, id) = uri
+            .strip_prefix("mxc://")
+            .and_then(|rest| rest.split_once('/'))
+            .filter(|(server, id)| {
+                // Nothing a URL parser would drop or read as a step.
+                let plain = |part: &str| {
+                    !matches!(part, "" | "." | "..")
+                        && part
+                            .chars()
+                            .all(|c| c.is_ascii_graphic() && !matches!(c, '/' | '\\'))
+                };
+                plain(server) && plain(id)
+            })
+            .ok_or_else(|| ApiError::BadResponse("not a media address".into()))?;
+        let url = self
+            .homeserver
+            .client_v1(&["media", "download", server, id]);
+        let mut response = self.authorized(self.http.get(url)).send().await?;
+        if !response.status().is_success() {
+            let status = response.status();
+            return Err(ApiError::BadResponse(format!("status {status}")));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if bytes.len() + chunk.len() > MEDIA_LIMIT {
+                return Err(ApiError::BadResponse("the file is too large".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+}
+
 async fn call<T: DeserializeOwned>(request: RequestBuilder) -> Result<T, ApiError> {
     #[derive(Deserialize)]
     struct Refusal {

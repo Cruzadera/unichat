@@ -1,6 +1,6 @@
 use std::{fmt, sync::Arc};
 
-use crate::{Change, Conversation, ConversationId, Message, MessageId, PageToken};
+use crate::{AttachmentId, Change, Conversation, ConversationId, Message, MessageId, PageToken};
 
 /// What the application needs from a messaging backend.
 ///
@@ -36,6 +36,10 @@ pub trait MessagingBackend: Send + Sync {
         conversation: &ConversationId,
         reaction: &MessageId,
     ) -> Result<(), BackendError>;
+
+    /// Asks for the bytes of an attachment. They come back as
+    /// [`DomainEvent::MediaLoaded`] or [`DomainEvent::MediaFailed`].
+    fn load_media(&self, attachment: &AttachmentId) -> Result<(), BackendError>;
 
     /// Asks for the page of messages before `before`, or for the newest page.
     /// It comes back as [`DomainEvent::HistoryLoaded`] or
@@ -122,6 +126,14 @@ pub enum DomainEvent {
         body: String,
         /// The message it was answering.
         reply_to: Option<MessageId>,
+        error: BackendError,
+    },
+    MediaLoaded {
+        attachment: AttachmentId,
+        bytes: Arc<[u8]>,
+    },
+    MediaFailed {
+        attachment: AttachmentId,
         error: BackendError,
     },
     /// A reaction could not be sent or taken back. It is not retried.
