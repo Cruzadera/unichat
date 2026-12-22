@@ -19,6 +19,7 @@ use crate::{
     login::LoginForm,
     notify::{Notifier, Silent},
     settings::Settings,
+    startup::LoginEntry,
     theme,
     tray::{Asked, Tray},
 };
@@ -33,6 +34,10 @@ pub(crate) struct Shell {
     pub(crate) tray: Option<Box<dyn Tray>>,
     /// What the tray was last told.
     badge: usize,
+    /// Where starting at login is turned on and off.
+    login_entry: Option<Arc<dyn LoginEntry>>,
+    /// Started at login, and the profile for that not yet shown.
+    at_login: bool,
     /// UniChat's cache: thumbnails and the files opened.
     cache: Option<PathBuf>,
     form: LoginForm,
@@ -69,6 +74,8 @@ impl Shell {
             notifier: Arc::new(Silent),
             tray: None,
             badge: 0,
+            login_entry: None,
+            at_login: false,
             cache: None,
             form: LoginForm::default(),
             outcomes,
@@ -91,6 +98,18 @@ impl Shell {
     /// Puts the unread count on `tray`.
     pub(crate) fn with_tray(mut self, tray: Option<impl Tray + 'static>) -> Self {
         self.tray = tray.map(|tray| Box::new(tray) as Box<dyn Tray>);
+        self
+    }
+
+    /// Offers starting at login through `entry`; `at_login` when this launch
+    /// is one.
+    pub(crate) fn starting_with(
+        mut self,
+        entry: Option<Arc<dyn LoginEntry>>,
+        at_login: bool,
+    ) -> Self {
+        self.login_entry = entry;
+        self.at_login = at_login;
         self
     }
 
@@ -122,6 +141,12 @@ impl Shell {
                     {
                         Ok(mut app) => {
                             app.notifier = self.notifier.clone();
+                            if let Some(entry) = &self.login_entry {
+                                app.offer_startup(entry.clone());
+                            }
+                            if std::mem::take(&mut self.at_login) {
+                                app.show_login_profile();
+                            }
                             if let Some(cache) = &self.cache {
                                 app.keep_pictures(Thumbnails::new(cache.join("thumbnails")));
                                 app.files.store = Some(Downloads::new(cache.join("files")));

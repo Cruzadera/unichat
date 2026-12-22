@@ -9,6 +9,7 @@ use eframe::egui::{
 use unichat_core::{Conversation, ConversationId, Network, Profile, Profiles};
 use unichat_store::{load_profiles, save_profiles};
 
+use crate::startup::AtLogin;
 use crate::theme;
 
 /// The chip that shows every conversation, so no profile can be called it.
@@ -17,7 +18,7 @@ const ALL: &str = "All";
 pub(crate) struct ProfileBar {
     /// `None` keeps them for this run only.
     path: Option<PathBuf>,
-    profiles: Profiles,
+    pub(crate) profiles: Profiles,
     editor: Option<Editor>,
     error: Option<String>,
     /// The file could not be read: nothing is saved over it.
@@ -46,6 +47,27 @@ impl ProfileBar {
             editor: None,
             damaged: error.is_some(),
             error: error.map(|error| format!("The profiles could not be read: {error}")),
+        }
+    }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.profiles
+            .list
+            .iter()
+            .map(|profile| profile.name.as_str())
+    }
+
+    /// Changes what is shown, without remembering it as the owner's choice. A
+    /// profile that is gone leaves the last used one.
+    pub(crate) fn open_at_login(&mut self, choice: &AtLogin) {
+        match choice {
+            AtLogin::LastUsed => {}
+            AtLogin::All => self.profiles.active = None,
+            AtLogin::Profile(name) => {
+                if self.profiles.list.iter().any(|p| p.name == *name) {
+                    self.profiles.active = Some(name.clone());
+                }
+            }
         }
     }
 
