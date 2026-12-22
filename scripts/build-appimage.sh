@@ -38,7 +38,7 @@ install -m0644 packaging/unichat.desktop assets/unichat.svg "$dir/"
 install -Dm0644 LICENSE "$dir/usr/share/licenses/unichat/LICENSE"
 python3 scripts/third-party-notices.py "$dir/usr/share/licenses/unichat/THIRD-PARTY-NOTICES.txt"
 {
-    printf '\n%%s\n' "The AppImage starts with the AppImage type2 runtime:"
+    printf '\n%s\n' "The AppImage starts with the AppImage type2 runtime:"
     cat "$tools/runtime-license"
 } >>"$dir/usr/share/licenses/unichat/THIRD-PARTY-NOTICES.txt"
 
