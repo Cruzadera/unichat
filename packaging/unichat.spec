@@ -23,8 +23,10 @@ Requires:       libwayland-egl
 Requires:       libxkbcommon
 Requires:       libglvnd-egl
 Requires:       libglvnd-glx
+Requires:       dbus-libs
 # Only in an X11 session.
 Recommends:     libX11
+Recommends:     libX11-xcb
 Recommends:     libXcursor
 Recommends:     libXi
 Recommends:     libxkbcommon-x11
