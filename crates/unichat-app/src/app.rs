@@ -22,6 +22,7 @@ use unichat_core::{
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    pins::Pins,
     profiles::ProfileBar,
     settings::Settings,
     sidebar::{self, RowAction},
@@ -45,6 +46,7 @@ pub(crate) struct UniChatApp {
     query: String,
     composer: Composer,
     profiles: ProfileBar,
+    pins: Pins,
     /// The open conversation; only its messages are kept.
     open: Option<TimelineView>,
     openings: u64,
@@ -92,6 +94,7 @@ impl UniChatApp {
             query: String::new(),
             composer: Composer::default(),
             profiles: ProfileBar::load(settings.profiles_path()),
+            pins: Pins::load(settings.pins_path()),
             open: None,
             openings: 0,
             awaiting_latest: HashSet::new(),
@@ -376,6 +379,10 @@ impl UniChatApp {
 
         let mut shown = self.conversations.search(&self.query);
         shown.retain(|conversation| self.profiles.shows(conversation));
+        self.pins.sort(&mut shown);
+        if let Some(error) = &self.pins.error {
+            ui.label(RichText::new(error).color(theme::WARNING));
+        }
         if shown.is_empty() {
             let text = match self.connection {
                 _ if self.query.is_empty() && self.profiles.is_filtering() => {
@@ -396,6 +403,7 @@ impl UniChatApp {
             self.selected.as_ref(),
             &Zoned::now(),
             &self.typing,
+            &self.pins,
         );
         match chosen {
             Some((id, RowAction::Open)) => {
@@ -409,6 +417,10 @@ impl UniChatApp {
                     self.open = Some(TimelineView::new(id.clone(), self.openings));
                     self.selected = Some(id);
                 }
+            }
+            Some((id, RowAction::Pin(pinned))) => {
+                self.pins.set(&id, pinned);
+                ui.ctx().request_repaint();
             }
             Some((id, RowAction::MarkRead)) => self.mark_read(ui.ctx(), &id),
             Some((id, RowAction::MarkUnread)) if self.backend.mark_unread(&id).is_ok() => {
