@@ -14,6 +14,7 @@ sha2 = "0.11"
 # Speaks to KWallet and GNOME Keyring over D-Bus. rt-default, because the
 # blocking API fails with rt-tokio outside a Tokio runtime.
 secret-service = { version = "6.0.0", default-features = false, features = ["crypto-rust", "rt-default"] }
+yaml-rust2 = "0.13.2"
 
 [lints]
 workspace = true
