@@ -87,7 +87,8 @@ struct Text {
     body: String,
 }
 
-/// Marks have their own queue: they keep their order and never delay a text.
+/// Marks and typing notices have their own queue: they keep their order and
+/// never delay a text.
 #[derive(Debug)]
 enum Mark {
     Read {
@@ -96,6 +97,10 @@ enum Mark {
         receipt: bool,
     },
     Unread(ConversationId),
+    Typing {
+        conversation_id: ConversationId,
+        typing: bool,
+    },
 }
 
 /// What marking a conversation needs to know about it.
@@ -220,6 +225,19 @@ impl MessagingBackend for MatrixBackend {
         worker.known(conversation)?;
         worker.asked_unread.insert(conversation.clone());
         let mark = Mark::Unread(conversation.clone());
+        worker.marks.send(mark).map_err(|_| session_ended())
+    }
+
+    fn set_typing(&self, conversation: &ConversationId, typing: bool) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker.known(conversation)?;
+        let mark = Mark::Typing {
+            conversation_id: conversation.clone(),
+            typing,
+        };
         worker.marks.send(mark).map_err(|_| session_ended())
     }
 
@@ -411,6 +429,13 @@ async fn send_marks(
                     let room = conversation_id.as_str();
                     let _ = client.set_marked_unread(&owner, room, true).await;
                 }
+                Mark::Typing {
+                    conversation_id,
+                    typing,
+                } => {
+                    let room = conversation_id.as_str();
+                    let _ = client.set_typing(&owner, room, typing).await;
+                }
             }
         }
     };
@@ -475,6 +500,7 @@ impl Sync {
         let rooms = self.rooms.get_or_insert_default();
         let newest = rooms.values().filter_map(Room::last_message_at).max();
         let mut changes = Vec::new();
+        let mut typing = Vec::new();
 
         for (id, update) in response.rooms.join {
             let is_new = !rooms.contains_key(&id);
@@ -510,6 +536,13 @@ impl Sync {
                     .filter(|message| is_news(message.sent_at))
                     .map(DomainEvent::MessageReceived),
             );
+            // After the messages: who is still writing outlasts them.
+            if let Some(names) = received.typing {
+                typing.push(DomainEvent::TypingChanged {
+                    conversation_id: ConversationId::new(id),
+                    names,
+                });
+            }
         }
         for id in response.rooms.leave.into_keys() {
             if let Some(room) = rooms.remove(&id)
@@ -536,6 +569,7 @@ impl Sync {
             // Everything in the first sync is history: one snapshot covers it.
             changes = vec![DomainEvent::ConversationsReplaced(conversations)];
         }
+        changes.append(&mut typing);
         for change in changes {
             self.events.emit(change);
         }

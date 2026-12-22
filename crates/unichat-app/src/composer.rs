@@ -32,6 +32,8 @@ pub(crate) struct Composer {
     /// forgets it on losing the focus, as it does to the picker.
     selection: Option<(Id, CCursorRange)>,
     failed: Vec<Failed>,
+    /// The owner changed the text since it was last asked.
+    wrote: bool,
 }
 
 struct Failed {
@@ -53,6 +55,11 @@ impl Composer {
             body,
             error,
         });
+    }
+
+    /// Whether the owner changed a text since the last call.
+    pub(crate) fn take_wrote(&mut self) -> bool {
+        std::mem::take(&mut self.wrote)
     }
 
     /// Returns a text to send to `conversation`.
@@ -81,6 +88,7 @@ impl Composer {
                             .hint_text("Write a message")
                             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
                         let response = ui.add(field);
+                        self.wrote |= response.changed();
                         name(ui, &response, Role::MultilineTextInput, "Message");
                         if response.has_focus()
                             && let Some(range) = TextEditState::load(ui.ctx(), id)
@@ -98,6 +106,7 @@ impl Composer {
         if let Some(emoji) = picked {
             let selection = self.selection.take_if(|(of, _)| *of == id);
             insert(ui, id, draft, selection.map(|(_, range)| range), emoji);
+            self.wrote = true;
         }
         if clicked {
             ui.memory_mut(|memory| memory.request_focus(id));
@@ -106,6 +115,7 @@ impl Composer {
         if (entered || clicked) && !text.is_empty() {
             let text = text.to_owned();
             draft.clear();
+            self.wrote = false;
             return Some(text);
         }
         resend

@@ -18,6 +18,8 @@ const PAGE_SIZE: &str = "50";
 /// Only the members who sent something in the page.
 const PAGE_FILTER: &str = r#"{"lazy_load_members":true}"#;
 /// Recent messages per room: enough to find the latest one for the list.
+/// How long the others are shown that the owner writes, unless told again.
+const TYPING_TIMEOUT: Duration = Duration::from_secs(30);
 const SYNC_FILTER: &str = r#"{"room":{"timeline":{"limit":20}}}"#;
 
 #[derive(Debug)]
@@ -248,6 +250,22 @@ impl Client {
         let request = self
             .authorized(self.http.put(url))
             .json(&json!({"unread": unread}));
+        call::<Value>(request).await.map(drop)
+    }
+
+    pub(crate) async fn set_typing(
+        &self,
+        owner: &str,
+        room: &str,
+        typing: bool,
+    ) -> Result<(), ApiError> {
+        let url = self.homeserver.endpoint(&["rooms", room, "typing", owner]);
+        let content = if typing {
+            json!({"typing": true, "timeout": TYPING_TIMEOUT.as_millis()})
+        } else {
+            json!({"typing": false})
+        };
+        let request = self.authorized(self.http.put(url)).json(&content);
         call::<Value>(request).await.map(drop)
     }
 

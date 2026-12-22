@@ -77,6 +77,7 @@ impl Homeserver {
                 "/_matrix/client/v3/user/{user}/rooms/{room}/account_data/{kind}",
                 put(account_data),
             )
+            .route("/_matrix/client/v3/rooms/{room}/typing/{user}", put(typing))
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -185,8 +186,8 @@ impl Homeserver {
         self.shared.sent.lock().unwrap().clone()
     }
 
-    /// Room, `read_markers` or the account data type, and content of every
-    /// mark the client made.
+    /// Room, `read_markers`, `typing` or the account data type, and content of
+    /// every mark and typing notice the client made.
     pub fn marks(&self) -> Vec<(String, String, Value)> {
         self.shared.marks.lock().unwrap().clone()
     }
@@ -386,6 +387,20 @@ async fn account_data(
         return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
     }
     shared.marks.lock().unwrap().push((room, kind, content));
+    Json(json!({})).into_response()
+}
+
+async fn typing(
+    State(shared): State<Arc<Shared>>,
+    Path((room, _)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(content): Json<Value>,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    let notice = (room, "typing".to_owned(), content);
+    shared.marks.lock().unwrap().push(notice);
     Json(json!({})).into_response()
 }
 

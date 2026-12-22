@@ -1,5 +1,6 @@
 //! The unified conversation list.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -11,7 +12,7 @@ use eframe::egui::{
 use jiff::Zoned;
 use unichat_core::{Conversation, ConversationId, Network};
 
-use crate::{theme, time};
+use crate::{theme, time, typing};
 
 const ROW_HEIGHT: f32 = 64.0;
 const AVATAR_RADIUS: f32 = 21.0;
@@ -31,6 +32,7 @@ pub(crate) fn conversations(
     conversations: &[&Conversation],
     selected: Option<&ConversationId>,
     now: &Zoned,
+    typing: &HashMap<ConversationId, Vec<String>>,
 ) -> Option<(ConversationId, RowAction)> {
     let mut chosen = None;
     ui.spacing_mut().item_spacing.y = 2.0;
@@ -41,7 +43,9 @@ pub(crate) fn conversations(
         |ui, visible| {
             for conversation in &conversations[visible] {
                 let is_selected = selected == Some(&conversation.id);
-                let response = row(ui, conversation, is_selected, now);
+                let writing = typing.get(&conversation.id);
+                let writing = writing.and_then(|names| typing::line(names, &conversation.name));
+                let response = row(ui, conversation, is_selected, now, writing.as_deref());
                 let mut action = response.clicked().then_some(RowAction::Open);
                 response.context_menu(|ui| {
                     if conversation.unread_count > 0 {
@@ -61,7 +65,13 @@ pub(crate) fn conversations(
     chosen
 }
 
-fn row(ui: &mut Ui, conversation: &Conversation, selected: bool, now: &Zoned) -> Response {
+fn row(
+    ui: &mut Ui,
+    conversation: &Conversation,
+    selected: bool,
+    now: &Zoned,
+    writing: Option<&str>,
+) -> Response {
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
@@ -69,7 +79,7 @@ fn row(ui: &mut Ui, conversation: &Conversation, selected: bool, now: &Zoned) ->
             Role::Button,
             ui.is_enabled(),
             selected,
-            accessible_name(conversation),
+            accessible_name(conversation, writing),
         )
     });
 
@@ -123,21 +133,24 @@ fn row(ui: &mut Ui, conversation: &Conversation, selected: bool, now: &Zoned) ->
         theme::semibold(14.5),
         theme::TEXT,
     );
-    if let Some(last) = &conversation.last_message {
+    let preview = conversation.last_message.as_ref();
+    let preview = preview.map(|last| (last.text.as_str(), theme::MUTED_TEXT));
+    let writing = writing.map(|line| (line, theme::ACCENT));
+    if let Some((text, color)) = writing.or(preview) {
         paint_line(
             &painter,
             pos2(left, preview_y),
             preview_right,
-            &last.text,
+            text,
             theme::regular(13.0),
-            theme::MUTED_TEXT,
+            color,
         );
     }
     response
 }
 
 /// What a screen reader says for a row; the row itself is only painted.
-fn accessible_name(conversation: &Conversation) -> String {
+fn accessible_name(conversation: &Conversation, writing: Option<&str>) -> String {
     let mut name = conversation.name.clone();
     match conversation.network {
         Network::WhatsApp => name.push_str(", WhatsApp"),
@@ -149,6 +162,10 @@ fn accessible_name(conversation: &Conversation) -> String {
     }
     if conversation.muted {
         name.push_str(", muted");
+    }
+    if let Some(line) = writing {
+        name.push_str(", ");
+        name.push_str(line);
     }
     name
 }

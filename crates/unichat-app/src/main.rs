@@ -13,6 +13,7 @@ mod synthetic;
 mod theme;
 mod time;
 mod timeline_view;
+mod typing;
 
 use std::{process::ExitCode, sync::Arc};
 

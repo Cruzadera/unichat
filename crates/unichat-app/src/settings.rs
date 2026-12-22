@@ -7,11 +7,13 @@ use eframe::egui::{RichText, Ui};
 use crate::theme;
 
 const RECEIPTS: &str = "send_read_receipts";
+const TYPING: &str = "send_typing";
 
 pub(crate) struct Settings {
     /// `None` keeps them for this run only.
     path: Option<PathBuf>,
     pub(crate) send_read_receipts: bool,
+    pub(crate) send_typing: bool,
     /// Why the last change could not be saved.
     error: Option<String>,
 }
@@ -28,19 +30,21 @@ impl Settings {
 
     pub(crate) fn load(path: Option<PathBuf>) -> Self {
         let saved = path.as_ref().map(fs::read_to_string);
-        let send_read_receipts = match saved {
-            // Anything but a clear yes in an existing file tells nobody.
+        // Anything but a clear yes in an existing file tells nobody.
+        let allows = |name: &str| match &saved {
             Some(Ok(text)) => text.lines().any(|line| {
                 line.split_once('=')
-                    .is_some_and(|(key, value)| key.trim() == RECEIPTS && value.trim() == "true")
+                    .is_some_and(|(key, value)| key.trim() == name && value.trim() == "true")
             }),
             // When what was chosen cannot be read, nobody is told anything.
             Some(Err(error)) => error.kind() == io::ErrorKind::NotFound,
             None => true,
         };
+        let (send_read_receipts, send_typing) = (allows(RECEIPTS), allows(TYPING));
         Self {
             path,
             send_read_receipts,
+            send_typing,
             error: None,
         }
     }
@@ -49,7 +53,10 @@ impl Settings {
         let Some(path) = &self.path else {
             return;
         };
-        let text = format!("{RECEIPTS}={}\n", self.send_read_receipts);
+        let text = format!(
+            "{RECEIPTS}={}\n{TYPING}={}\n",
+            self.send_read_receipts, self.send_typing
+        );
         let saved = path
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
@@ -91,7 +98,9 @@ impl Settings {
                     .color(theme::MUTED_TEXT),
             );
         }
-        if receipts.changed() {
+        ui.add_space(8.0);
+        let typing = ui.checkbox(&mut self.send_typing, "Show when you are typing");
+        if receipts.changed() || typing.changed() {
             self.save();
         }
         if let Some(error) = &self.error {

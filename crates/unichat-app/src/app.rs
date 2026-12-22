@@ -2,11 +2,12 @@
 //! through [`MessagingBackend`].
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         Arc,
         mpsc::{self, Receiver},
     },
+    time::Duration,
 };
 
 use eframe::egui::{
@@ -25,6 +26,7 @@ use crate::{
     sidebar::{self, RowAction},
     theme,
     timeline_view::TimelineView,
+    typing::{self, Writing},
 };
 
 /// The least width the conversation is given.
@@ -51,6 +53,9 @@ pub(crate) struct UniChatApp {
     settings: Settings,
     /// The settings page is shown instead of a conversation.
     in_settings: bool,
+    /// Who else is writing, by conversation.
+    typing: HashMap<ConversationId, Vec<String>>,
+    writing: Writing,
 }
 
 impl UniChatApp {
@@ -91,6 +96,8 @@ impl UniChatApp {
             log_out_requested: false,
             settings,
             in_settings: false,
+            typing: HashMap::new(),
+            writing: Writing::default(),
         })
     }
 
@@ -106,7 +113,25 @@ impl UniChatApp {
     pub(crate) fn receive_events(&mut self) {
         for event in self.events.try_iter() {
             match &event {
-                DomainEvent::ConnectionChanged(state) => self.connection = *state,
+                DomainEvent::ConnectionChanged(state) => {
+                    self.connection = *state;
+                    // What ended while unreachable would never be heard of.
+                    if *state != ConnectionState::Connected {
+                        self.typing.clear();
+                    }
+                }
+                DomainEvent::TypingChanged {
+                    conversation_id,
+                    names,
+                } => {
+                    self.typing.insert(conversation_id.clone(), names.clone());
+                }
+                // A message ends its sender's typing.
+                DomainEvent::MessageReceived(message) if !message.outgoing => {
+                    if let Some(names) = self.typing.get_mut(&message.conversation_id) {
+                        names.retain(|name| *name != message.sender_name);
+                    }
+                }
                 DomainEvent::SendFailed {
                     conversation_id,
                     body,
@@ -193,8 +218,27 @@ impl UniChatApp {
                     self.show_conversation(ui);
                 }
             });
+        self.tell_writing(ui.ctx());
         self.read_what_is_seen(ui.ctx());
         self.request_history(ui.ctx());
+    }
+
+    /// Tells the others when the owner starts and stops writing.
+    fn tell_writing(&mut self, ctx: &Context) {
+        let now = ctx.input(|input| input.time);
+        let wrote = self.composer.take_wrote();
+        let open = self
+            .selected
+            .as_ref()
+            .filter(|_| !self.in_settings && self.settings.send_typing);
+        let backend = &self.backend;
+        self.writing.follow(now, open, wrote, |id, typing| {
+            // A notice that cannot be given is not missed.
+            let _ = backend.set_typing(id, typing);
+        });
+        if let Some(seconds) = self.writing.pauses_in(now) {
+            ctx.request_repaint_after(Duration::from_secs_f64(seconds));
+        }
     }
 
     /// Marks the open conversation as read while the owner is looking at it.
@@ -296,7 +340,13 @@ impl UniChatApp {
             ui.vertical_centered(|ui| ui.label(RichText::new(text).color(theme::MUTED_TEXT)));
             return;
         }
-        let chosen = sidebar::conversations(ui, &shown, self.selected.as_ref(), &Zoned::now());
+        let chosen = sidebar::conversations(
+            ui,
+            &shown,
+            self.selected.as_ref(),
+            &Zoned::now(),
+            &self.typing,
+        );
         match chosen {
             Some((id, RowAction::Open)) => {
                 self.in_settings = false;
@@ -331,6 +381,11 @@ impl UniChatApp {
                         .font(theme::semibold(18.0))
                         .color(theme::TEXT),
                 );
+                let typers = self.typing.get(&conversation.id);
+                let writing = typers.and_then(|names| typing::line(names, &conversation.name));
+                if let Some(line) = &writing {
+                    ui.label(RichText::new(line).color(theme::ACCENT));
+                }
                 ui.separator();
                 let outgoing = Panel::bottom("composer")
                     .frame(Frame::new().inner_margin(Margin {
@@ -342,12 +397,16 @@ impl UniChatApp {
                 if let Some(view) = &mut self.open {
                     if let Some(body) = outgoing {
                         view.go_to_latest();
+                        let backend = &self.backend;
+                        self.writing.stop(|id, typing| {
+                            let _ = backend.set_typing(id, typing);
+                        });
                         if let Err(error) = self.backend.send_text(&conversation.id, &body) {
                             self.composer.failed(conversation.id.clone(), body, error);
                             ui.ctx().request_repaint();
                         }
                     }
-                    view.show(ui, &conversation.name);
+                    view.show(ui, &conversation.name, writing.is_some());
                 }
             }
             None => {

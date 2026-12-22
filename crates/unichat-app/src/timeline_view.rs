@@ -4,7 +4,7 @@ use eframe::egui::{Align, Frame, Label, Layout, Panel, RichText, ScrollArea, Ui,
 use jiff::Zoned;
 use unichat_core::{ConversationId, Load, Message, MessageId, Timeline};
 
-use crate::{bubble, theme, time};
+use crate::{bubble, theme, time, typing};
 
 /// How close to the top of the history the view asks for older messages.
 const NEAR_TOP: f32 = 300.0;
@@ -48,7 +48,7 @@ impl TimelineView {
     }
 
     /// `name` is the conversation's, which its own messages need not repeat.
-    pub(crate) fn show(&mut self, ui: &mut Ui, name: &str) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, name: &str, typing: bool) {
         if self.timeline.messages().next().is_none() {
             self.show_without_messages(ui);
             return;
@@ -63,6 +63,9 @@ impl TimelineView {
                 let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
                 ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
                 self.show_messages(ui, name);
+                if typing && self.timeline.is_at_latest() {
+                    typing::dots(ui);
+                }
                 drawn_at
             });
         let offset = output.state.clamped_offset().y;

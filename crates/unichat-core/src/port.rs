@@ -34,6 +34,10 @@ pub trait MessagingBackend: Send + Sync {
     /// Marks the conversation as unread, as a reminder.
     fn mark_unread(&self, conversation: &ConversationId) -> Result<(), BackendError>;
 
+    /// Tells the others that the owner is writing, or stopped. The notice
+    /// lasts about half a minute unless it is repeated. It fails silently.
+    fn set_typing(&self, conversation: &ConversationId, typing: bool) -> Result<(), BackendError>;
+
     /// Stops delivering events and drops texts that were not sent yet.
     /// Stopping a stopped backend does nothing.
     ///
@@ -81,6 +85,11 @@ pub enum DomainEvent {
     },
     /// Messages were skipped, so what was shown of the conversation has a gap.
     MessagesMissed(ConversationId),
+    /// Who else is writing in a conversation now; nobody when empty.
+    TypingChanged {
+        conversation_id: ConversationId,
+        names: Vec<String>,
+    },
     /// A queued text could not be sent. It is not retried.
     SendFailed {
         conversation_id: ConversationId,
