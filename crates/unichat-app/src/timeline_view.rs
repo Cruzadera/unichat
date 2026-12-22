@@ -196,7 +196,8 @@ impl TimelineView {
         }
         self.anchor = first_visible;
         // One that is not loaded leads nowhere.
-        if clicked.is_some() {
+        let loaded = |id: &MessageId| self.timeline.messages().any(|m| m.id == *id);
+        if clicked.as_ref().is_some_and(loaded) {
             self.go_to = clicked;
             ui.ctx().request_repaint();
         }

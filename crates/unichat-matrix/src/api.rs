@@ -269,11 +269,6 @@ impl Client {
         call::<Value>(request).await.map(drop)
     }
 
-    pub(crate) async fn event(&self, room: &str, event: &str) -> Result<Value, ApiError> {
-        let url = self.homeserver.endpoint(&["rooms", room, "event", event]);
-        call(self.authorized(self.http.get(url))).await
-    }
-
     fn authorized(&self, request: RequestBuilder) -> RequestBuilder {
         request.bearer_auth(self.access_token.expose())
     }

@@ -1258,3 +1258,25 @@ fn edits_reactions_and_removals_show_on_their_message() {
     window.get_by_label_contains("Sam: This message was deleted");
     assert!(window.query_by_label_contains("Message 2.").is_none());
 }
+
+#[test]
+fn clicking_a_quote_of_a_message_not_loaded_never_moves_the_view_later() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 100..139);
+    history.push(answering(140, 1));
+    backend.answer(&mut window, "1", None, history, Some("p"));
+    window
+        .get_by_label("Reply: Original message not loaded")
+        .click();
+    window.run();
+    backend.emit(
+        &mut window,
+        DomainEvent::MessagesMissed(ConversationId::new("1")),
+    );
+    let mut history = messages("1", 1..139);
+    history.push(answering(140, 1));
+    backend.answer(&mut window, "1", None, history, None);
+    let original = top_of(&window, "Message 1.,");
+    assert!(original < 0.0, "the view jumped to it: {original}");
+}

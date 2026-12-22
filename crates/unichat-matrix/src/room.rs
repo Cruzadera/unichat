@@ -27,9 +27,19 @@ pub(crate) struct Room {
     bridges: BTreeMap<(String, String), Network>,
     is_space: bool,
     last_message: Option<MessagePreview>,
-    /// Its id and sender, to follow its edits and removal.
-    latest: Option<(MessageId, ContactId)>,
+    /// What the preview follows: the message it shows.
+    latest: Option<Latest>,
     pub(crate) unread: Unread,
+}
+
+/// The latest message, as far as the preview needs it.
+struct Latest {
+    id: MessageId,
+    sender: ContactId,
+    text: String,
+    /// The edits standing, oldest first, by their own ids.
+    edits: Vec<(MessageId, String)>,
+    deleted: bool,
 }
 
 /// What one sync response brought for a room.
@@ -94,7 +104,13 @@ impl Room {
                     .is_none_or(|last| last.sent_at <= message.sent_at);
                 if is_latest {
                     self.last_message = Some(message.preview());
-                    self.latest = Some((message.id.clone(), message.sender.clone()));
+                    self.latest = Some(Latest {
+                        id: message.id.clone(),
+                        sender: message.sender.clone(),
+                        text: message.preview().text,
+                        edits: Vec::new(),
+                        deleted: false,
+                    });
                 }
                 received.messages.push(message);
             }
@@ -126,19 +142,25 @@ impl Room {
 
     /// Keeps the preview of the latest message true after `change`.
     fn follow(&mut self, change: &Change) {
-        let (Some(preview), Some((id, sender))) = (&mut self.last_message, &self.latest) else {
+        let (Some(preview), Some(latest)) = (&mut self.last_message, &mut self.latest) else {
             return;
         };
-        if *id != change.target {
-            return;
-        }
         match &change.kind {
-            ChangeKind::Edit { body, .. } if *sender == change.sender => {
-                preview.text = body.clone();
+            ChangeKind::Edit { body, .. }
+                if latest.id == change.target && latest.sender == change.sender =>
+            {
+                latest.edits.push((change.id.clone(), body.clone()));
             }
-            ChangeKind::Removal => preview.text = DELETED_TEXT.into(),
-            _ => {}
+            ChangeKind::Removal if latest.id == change.target => latest.deleted = true,
+            ChangeKind::Removal => latest.edits.retain(|(id, _)| *id != change.target),
+            _ => return,
         }
+        preview.text = if latest.deleted {
+            DELETED_TEXT.into()
+        } else {
+            let edited = latest.edits.last().map(|(_, text)| text);
+            edited.unwrap_or(&latest.text).clone()
+        };
     }
 
     fn set_state(&mut self, kind: &str, key: &str, content: &Value) {
@@ -249,12 +271,6 @@ pub(crate) fn history(
     (messages, changes)
 }
 
-/// A single event, as a reply quotes it.
-pub(crate) fn single(room: &str, event: Value, owner: &str) -> Option<Message> {
-    let event = serde_json::from_value(event).ok()?;
-    message(room, &event, owner, &BTreeMap::new())
-}
-
 /// The edit, reaction or removal an event carries.
 fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Option<Change> {
     let relation = &event.content["m.relates_to"];
@@ -266,7 +282,7 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
         }
         "m.reaction" if relation["rel_type"] == "m.annotation" => {
             let kind = ChangeKind::Reaction {
-                emoji: relation["key"].as_str()?.into(),
+                emoji: one_line(relation["key"].as_str()?),
                 sender_name: sender_name(members, &event.sender),
                 outgoing: event.sender == owner,
             };
@@ -293,6 +309,12 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
         sent_at: Timestamp::from_millis(event.origin_server_ts),
         kind,
     })
+}
+
+/// Anyone can send any text as a reaction; only so much of it is shown.
+fn one_line(key: &str) -> String {
+    let line = key.lines().next().unwrap_or_default();
+    line.chars().take(16).collect()
 }
 
 /// A reply's text without the copy of the original some senders put first.

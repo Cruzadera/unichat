@@ -486,3 +486,41 @@ fn a_reply_quotes_the_message_it_answers_as_it_is_now() {
     timeline.apply(&change("r", 1, 11, ChangeKind::Removal));
     assert_eq!(quoted(&timeline).text, DELETED_TEXT);
 }
+
+#[test]
+fn a_removal_is_not_forgotten_however_much_happens_after() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..3));
+    timeline.apply(&change("gone", 1, 10, ChangeKind::Removal));
+    for n in 0..3000 {
+        timeline.apply(&change(&format!("n{n}"), 2, 20 + n, reaction("👍")));
+    }
+    assert!(at(&timeline, 1).deleted);
+}
+
+#[test]
+fn a_quote_outlives_its_original_and_still_follows_it() {
+    let mut timeline = open();
+    let mut answer = message(300);
+    answer.reply = Some(Reply {
+        to: MessageId::new("1"),
+        quote: None,
+    });
+    timeline.apply(&loaded(None, 1..2));
+    for n in 2..300 {
+        timeline.apply(&live(n));
+    }
+    timeline.apply(&DomainEvent::MessageReceived(answer));
+    for n in 301..450 {
+        timeline.apply(&live(n));
+    }
+    assert!(!shown(&timeline).contains(&1), "evicted");
+    let quoted = |timeline: &Timeline| at(timeline, 300).reply.unwrap().quote.unwrap().text;
+    if shown(&timeline).contains(&300) {
+        assert_eq!(quoted(&timeline), "Message 1");
+        timeline.apply(&change("r", 1, 5000, ChangeKind::Removal));
+        assert_eq!(quoted(&timeline), DELETED_TEXT);
+    } else {
+        panic!("the answer is gone too");
+    }
+}

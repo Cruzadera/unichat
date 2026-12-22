@@ -18,9 +18,10 @@ Backend facts: relations and redactions are separate events, originals are not r
 ## Tasks
 
 - [x] T1. Core: model and timeline apply changes in any arrival order (S3-S6). Inline.
-- [x] T2. Matrix adapter: parse relations from sync and history, fetch quoted originals missing from a page, keep the preview right (S3-S7). Inline.
+- [x] T2. Matrix adapter: parse relations from sync and history, keep the preview right (S3-S7). Inline.
 - [x] T3. Window: quote, "edited", reaction pill, deleted bubble (S2-S6). Inline.
 
 ## Log
 
 - L1. "si sigue con ese" (#22, after "El siguiente candidato es el #22: respuestas, ediciones y reacciones").
+- L2. Verification: a fetched original can be deleted or edited text, since the backend returns events unchanged. Quotes are filled only from loaded messages, where every later change is loaded too.

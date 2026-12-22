@@ -10,8 +10,8 @@ use crate::{
 /// How many messages a [`Timeline`] keeps in memory at most.
 pub const MAX_MESSAGES: usize = 400;
 
-/// How many edits, reactions and removals are remembered at most.
-const MAX_CHANGES: usize = 2000;
+/// How many edits and reactions of one message are remembered at most.
+const MAX_CHANGES: usize = 200;
 
 /// The page of history a [`Timeline`] is busy with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,9 +45,15 @@ pub struct Timeline {
     stale: bool,
     /// The requests since the last page with messages, to notice a circle.
     fruitless: Vec<PageToken>,
-    /// Edits, reactions and removals, also of messages not kept: they may
-    /// load later.
-    changes: VecDeque<Change>,
+    /// Edits and reactions by the message they change, also of messages not
+    /// kept: they may load later.
+    changes: HashMap<MessageId, Vec<Change>>,
+    /// What each known change changes.
+    targets: HashMap<MessageId, MessageId>,
+    /// What was taken back. Never forgotten: deleted content must not return.
+    removed: HashSet<MessageId>,
+    /// The quoted messages as they arrived, kept past their eviction.
+    quoted: HashMap<MessageId, Message>,
     /// The kept messages that look different from how they arrived.
     changed: HashMap<MessageId, Message>,
 }
@@ -84,7 +90,10 @@ impl Timeline {
             arrived: Vec::new(),
             stale: false,
             fruitless: Vec::new(),
-            changes: VecDeque::new(),
+            changes: HashMap::new(),
+            targets: HashMap::new(),
+            removed: HashSet::new(),
+            quoted: HashMap::new(),
             changed: HashMap::new(),
         };
         timeline.want(None);
@@ -176,16 +185,7 @@ impl Timeline {
             DomainEvent::MessageChanged {
                 conversation_id,
                 change,
-            } if *conversation_id == self.conversation => {
-                if self.changes.iter().any(|known| known.id == change.id) {
-                    return;
-                }
-                if self.changes.len() == MAX_CHANGES {
-                    self.changes.pop_front();
-                }
-                self.changes.push_back(change.clone());
-                self.show_changes();
-            }
+            } if *conversation_id == self.conversation => self.take_in(change),
             DomainEvent::HistoryLoaded {
                 conversation_id,
                 before,
@@ -230,54 +230,110 @@ impl Timeline {
         }
     }
 
-    /// Works out how the kept messages look after the changes.
-    fn show_changes(&mut self) {
-        let removed: HashSet<&MessageId> = self
-            .changes
-            .iter()
-            .filter(|change| change.kind == ChangeKind::Removal)
-            .map(|change| &change.target)
-            .collect();
-        let mut by_target: HashMap<&MessageId, Vec<&Change>> = HashMap::new();
-        for change in self.changes.iter().filter(|c| !removed.contains(&c.id)) {
-            by_target.entry(&change.target).or_default().push(change);
-        }
-        for changes in by_target.values_mut() {
-            changes.sort_by_key(|change| change.sent_at);
-        }
-        let mut changed = HashMap::new();
-        for message in self.arrived_messages() {
-            let changes = by_target.get(&message.id);
-            if removed.contains(&message.id) {
-                changed.insert(message.id.clone(), deleted(message));
-            } else if let Some(changes) = changes {
-                changed.insert(message.id.clone(), with(message, changes));
+    fn take_in(&mut self, change: &Change) {
+        let target = change.target.clone();
+        if change.kind == ChangeKind::Removal {
+            if !self.removed.insert(target.clone()) {
+                return;
             }
+        } else {
+            if self.targets.contains_key(&change.id) {
+                return;
+            }
+            self.targets.insert(change.id.clone(), target.clone());
+            let changes = self.changes.entry(target.clone()).or_default();
+            if changes.len() == MAX_CHANGES {
+                changes.remove(0);
+            }
+            let at = changes.partition_point(|known| known.sent_at <= change.sent_at);
+            changes.insert(at, change.clone());
         }
-        // After the others: a quote shows its message as it is now.
-        let kept: HashMap<&MessageId, &Message> = self
+        // A removed edit or reaction changes what it had changed.
+        let changed = self.targets.get(&target).unwrap_or(&target).clone();
+        self.show_again(&changed);
+    }
+
+    /// Works out anew how `id` and the replies to it look.
+    fn show_again(&mut self, id: &MessageId) {
+        let affected: Vec<MessageId> = self
             .arrived_messages()
-            .map(|message| (&message.id, changed.get(&message.id).unwrap_or(message)))
-            .collect();
-        let quotes: Vec<(MessageId, Quote)> = self
-            .arrived_messages()
-            .filter(|message| !removed.contains(&message.id))
-            .filter_map(|message| {
-                let original = kept.get(&message.reply.as_ref()?.to)?;
-                Some((message.id.clone(), quote(original)))
+            .filter(|message| {
+                message.id == *id || message.reply.as_ref().is_some_and(|r| r.to == *id)
             })
+            .map(|message| message.id.clone())
             .collect();
-        for (id, quote) in quotes {
-            let message = changed.get(&id).cloned();
-            let message = message.or_else(|| self.arrived_messages().find(|m| m.id == id).cloned());
-            if let Some(mut message) = message
-                && let Some(reply) = &mut message.reply
-            {
-                reply.quote = Some(quote);
-                changed.insert(id, message);
+        for id in affected {
+            let Some(message) = self.arrived_messages().find(|m| m.id == id) else {
+                continue;
+            };
+            match self.as_now(message) {
+                Some(now) => self.changed.insert(id, now),
+                None => self.changed.remove(&id),
+            };
+        }
+    }
+
+    /// Works out how all the kept messages look, when the pages change.
+    fn show_changes(&mut self) {
+        let wanted: HashSet<&MessageId> = self
+            .arrived_messages()
+            .filter_map(|message| Some(&message.reply.as_ref()?.to))
+            .collect();
+        let found: Vec<Message> = self
+            .arrived_messages()
+            .filter(|m| wanted.contains(&m.id) && !self.quoted.contains_key(&m.id))
+            .cloned()
+            .collect();
+        self.quoted.extend(
+            found
+                .into_iter()
+                .map(|message| (message.id.clone(), message)),
+        );
+        self.changed = self
+            .arrived_messages()
+            .filter_map(|message| Some((message.id.clone(), self.as_now(message)?)))
+            .collect();
+    }
+
+    /// `message` as it looks now, unless it looks as it arrived.
+    fn as_now(&self, message: &Message) -> Option<Message> {
+        let mut now = self.changed_alone(message);
+        if let Some(reply) = &message.reply
+            && !self.removed.contains(&message.id)
+        {
+            let original = self.quoted.get(&reply.to);
+            let quoted = match original {
+                Some(original) => Some(quote(
+                    self.changed_alone(original).as_ref().unwrap_or(original),
+                )),
+                // Known to be deleted without ever being seen.
+                None => self.removed.contains(&reply.to).then(|| Quote {
+                    sender_name: String::new(),
+                    outgoing: false,
+                    text: DELETED_TEXT.into(),
+                }),
+            };
+            if let Some(quoted) = quoted {
+                let now = now.get_or_insert_with(|| message.clone());
+                if let Some(reply) = &mut now.reply {
+                    reply.quote = Some(quoted);
+                }
             }
         }
-        self.changed = changed;
+        now
+    }
+
+    /// The same, leaving its own quote aside.
+    fn changed_alone(&self, message: &Message) -> Option<Message> {
+        if self.removed.contains(&message.id) {
+            return Some(deleted(message));
+        }
+        let changes = self.changes.get(&message.id)?;
+        let kept: Vec<&Change> = changes
+            .iter()
+            .filter(|change| !self.removed.contains(&change.id))
+            .collect();
+        Some(with(message, &kept))
     }
 
     fn want(&mut self, before: Option<PageToken>) {

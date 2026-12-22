@@ -78,7 +78,6 @@ impl Homeserver {
                 put(account_data),
             )
             .route("/_matrix/client/v3/rooms/{room}/typing/{user}", put(typing))
-            .route("/_matrix/client/v3/rooms/{room}/event/{event}", get(event))
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -403,22 +402,6 @@ async fn typing(
     let notice = (room, "typing".to_owned(), content);
     shared.marks.lock().unwrap().push(notice);
     Json(json!({})).into_response()
-}
-
-async fn event(
-    State(shared): State<Arc<Shared>>,
-    Path((room, id)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Response {
-    if !authorized(&headers) {
-        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
-    }
-    let histories = shared.histories.lock().unwrap();
-    let events = histories.get(&room).map(|(_, events)| events);
-    match events.and_then(|events| events.iter().find(|event| event["event_id"] == id)) {
-        Some(event) => Json(event.clone()).into_response(),
-        None => error(StatusCode::NOT_FOUND, "M_NOT_FOUND"),
-    }
 }
 
 /// Room, name, network, latest message, and how many minutes ago it came.
