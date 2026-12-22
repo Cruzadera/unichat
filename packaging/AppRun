@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs UniChat from its AppImage, and adds or removes its launcher entry: Plasma
+# and other desktops take the window's icon from an installed entry.
+set -eu
+
+here="$(dirname "$(readlink -f "$0")")"
+
+case "${XDG_DATA_HOME:-}" in
+/*) data="$XDG_DATA_HOME" ;;
+*) data="$HOME/.local/share" ;;
+esac
+entry="$data/applications/unichat.desktop"
+icon="$data/icons/hicolor/scalable/apps/unichat.svg"
+
+case "${1:-}" in
+--install-desktop-entry)
+    image="${APPIMAGE:?run this from the AppImage file}"
+    # Characters a quoted Exec value or the sed replacement would read otherwise.
+    case "$image" in
+    *[\"\`\$\\%\|\&]*)
+        echo "This path cannot go in a desktop entry: $image" >&2
+        exit 1
+        ;;
+    esac
+    mkdir -p "${entry%/*}" "${icon%/*}"
+    sed "s|^Exec=unichat$|Exec=\"$image\"|" "$here/unichat.desktop" >"$entry"
+    cp "$here/unichat.svg" "$icon"
+    echo "Added $entry and $icon"
+    ;;
+--remove-desktop-entry)
+    rm -f "$entry" "$icon"
+    echo "Removed $entry and $icon"
+    ;;
+*)
+    exec "$here/usr/bin/unichat" "$@"
+    ;;
+esac

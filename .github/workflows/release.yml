@@ -1,0 +1,85 @@
+# Builds the packages. Only a pushed version tag publishes them.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "packaging/**"
+      - "scripts/build-*.sh"
+      - "scripts/third-party-notices.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    container: fedora:44
+    timeout-minutes: 45
+    steps:
+      - run: dnf install -y git-core rpm-build cargo rust gcc python3
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: scripts/build-rpm.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rpm
+          path: target/rpm/*/*.rpm
+          if-no-files-found: error
+
+  appimage:
+    # The oldest supported runner, so that the program runs on older systems.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.98 --profile minimal
+      - run: rustup default 1.98
+      - run: scripts/build-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: target/appimage/*.AppImage
+          if-no-files-found: error
+
+  # Each package on a system that did not build it.
+  smoke:
+    needs: [rpm, appimage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: docker run --rm -v "$PWD/rpm:/pkg:ro" fedora:44 sh -ec 'dnf install -y /pkg/*.rpm && unichat --help'
+      - run: chmod +x appimage/*.AppImage
+      - run: appimage/*.AppImage --appimage-extract-and-run --help
+
+  publish:
+    needs: smoke
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Check the tag and write the notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$version\"" Cargo.toml
+          awk -v head="## [$version] - " 'index($0, head) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md >notes.md
+          grep -q . notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv packages/*/*.rpm packages/*/*.AppImage .
+          sha256sum -- *.rpm *.AppImage >SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "UniChat ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md -- *.rpm *.AppImage SHA256SUMS
