@@ -302,6 +302,32 @@ const MEDIA_LIMIT: usize = 100 * 1024 * 1024;
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 impl Client {
+    /// The largest file the server takes, when it says.
+    pub(crate) async fn upload_limit(&self) -> Result<Option<u64>, ApiError> {
+        let url = self.homeserver.client_v1(&["media", "config"]);
+        let config: Value = call(self.authorized(self.http.get(url))).await?;
+        Ok(config["m.upload.size"].as_u64())
+    }
+
+    /// Uploads `bytes` and returns their `mxc://` address.
+    pub(crate) async fn upload(
+        &self,
+        name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, ApiError> {
+        let url = self.homeserver.media_v3(&["upload"]);
+        let request = self.http.post(url).query(&[("filename", name)]);
+        let request = request
+            .header("content-type", mime)
+            .body(bytes)
+            .timeout(MEDIA_TIMEOUT);
+        let uploaded: Value = call(self.authorized(request)).await?;
+        let uri = uploaded["content_uri"].as_str();
+        uri.map(str::to_owned)
+            .ok_or_else(|| ApiError::BadResponse("no address for the upload".into()))
+    }
+
     /// The bytes of the attachment `uri`, an `mxc://` address.
     pub(crate) async fn media(&self, uri: &str) -> Result<Vec<u8>, ApiError> {
         let (server, id) = uri

@@ -1,6 +1,20 @@
+use std::path::PathBuf;
 use std::{fmt, sync::Arc};
 
 use crate::{AttachmentId, Change, Conversation, ConversationId, Message, MessageId, PageToken};
+
+/// The largest file that is sent, in bytes.
+pub const UPLOAD_LIMIT: u64 = 100 * 1024 * 1024;
+
+/// A file of this computer to send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Upload {
+    pub path: PathBuf,
+    /// Empty when there is none.
+    pub caption: String,
+    /// The message it answers.
+    pub reply_to: Option<MessageId>,
+}
 
 /// What the application needs from a messaging backend.
 ///
@@ -20,6 +34,12 @@ pub trait MessagingBackend: Send + Sync {
         body: &str,
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError>;
+
+    /// Queues a file to upload and send. The sent message comes back as
+    /// [`DomainEvent::MessageReceived`], followed by [`DomainEvent::FileSent`];
+    /// one that could not be sent, as [`DomainEvent::FileFailed`].
+    fn send_file(&self, conversation: &ConversationId, upload: &Upload)
+    -> Result<(), BackendError>;
 
     /// Reacts to a message. It comes back as a change to it; a failure as
     /// [`DomainEvent::ReactionFailed`].
@@ -128,6 +148,16 @@ pub enum DomainEvent {
         reply_to: Option<MessageId>,
         error: BackendError,
     },
+    FileSent {
+        conversation_id: ConversationId,
+        upload: Upload,
+    },
+    /// A queued file could not be sent. It is not retried.
+    FileFailed {
+        conversation_id: ConversationId,
+        upload: Upload,
+        error: BackendError,
+    },
     MediaLoaded {
         attachment: AttachmentId,
         bytes: Arc<[u8]>,
@@ -158,6 +188,8 @@ pub enum BackendError {
     /// Not started, or not reachable.
     Unavailable(String),
     UnknownConversation(ConversationId),
+    /// What was asked cannot be done, as said.
+    Rejected(String),
 }
 
 impl fmt::Display for BackendError {
@@ -165,6 +197,7 @@ impl fmt::Display for BackendError {
         match self {
             Self::Unavailable(reason) => write!(f, "messaging backend unavailable: {reason}"),
             Self::UnknownConversation(id) => write!(f, "unknown conversation: {id}"),
+            Self::Rejected(reason) => f.write_str(reason),
         }
     }
 }

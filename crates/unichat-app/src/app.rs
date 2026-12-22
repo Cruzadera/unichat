@@ -16,7 +16,7 @@ use eframe::egui::{
 use jiff::Zoned;
 use unichat_core::{
     BackendError, Change, ChangeKind, ConnectionState, Conversation, ConversationId,
-    ConversationList, DomainEvent, Message, MessagingBackend, Notification,
+    ConversationList, DomainEvent, Message, MessagingBackend, Notification, Upload,
 };
 
 use unichat_store::Thumbnails;
@@ -223,6 +223,19 @@ impl UniChatApp {
                         error.clone(),
                     );
                 }
+                DomainEvent::FileSent {
+                    conversation_id,
+                    upload,
+                } => self.composer.files.sent(conversation_id, upload),
+                DomainEvent::FileFailed {
+                    conversation_id,
+                    upload,
+                    error,
+                } => self.composer.files.failed(
+                    conversation_id.clone(),
+                    upload.clone(),
+                    error.clone(),
+                ),
                 DomainEvent::ReactionFailed {
                     conversation_id,
                     error,
@@ -327,6 +340,7 @@ impl UniChatApp {
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         self.images.begin_frame(ui.ctx());
+        self.take_dropped(ui.ctx());
         self.files.begin_frame();
         // The sidebar gives way so that the conversation keeps room to write.
         let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
@@ -454,6 +468,23 @@ impl UniChatApp {
             self.conversations
                 .apply(&DomainEvent::ConversationUpdated(conversation));
             ctx.request_repaint();
+        }
+    }
+
+    /// Files dropped on the window go to the open conversation.
+    fn take_dropped(&mut self, ctx: &Context) {
+        let dropped = ctx.input(|input| {
+            let files = input.raw.dropped_files.iter();
+            files
+                .map(|file| file.path().to_path_buf())
+                .collect::<Vec<_>>()
+        });
+        if let Some(view) = &self.open
+            && !self.in_settings
+        {
+            for path in dropped {
+                self.composer.files.add(view.timeline.conversation(), path);
+            }
         }
     }
 
@@ -596,19 +627,46 @@ impl UniChatApp {
                     .show(ui, |ui| self.composer.show(ui, &conversation.id))
                     .inner;
                 if let Some(view) = &mut self.open {
-                    if let Some(Outgoing { body, reply_to }) = outgoing {
+                    if let Some(Outgoing {
+                        body,
+                        reply_to,
+                        files,
+                    }) = outgoing
+                    {
                         view.go_to_latest();
                         let backend = &self.backend;
                         self.writing.stop(|id, typing| {
                             let _ = backend.set_typing(id, typing);
                         });
-                        let sent =
-                            self.backend
-                                .send_text(&conversation.id, &body, reply_to.as_ref());
-                        if let Err(error) = sent {
-                            self.composer
-                                .failed(conversation.id.clone(), body, reply_to, error);
+                        for (index, path) in files.iter().enumerate() {
+                            // The text and what it answers go with the first.
+                            let first = index == 0;
+                            let upload = Upload {
+                                path: path.clone(),
+                                caption: if first { body.clone() } else { String::new() },
+                                reply_to: reply_to.clone().filter(|_| first),
+                            };
+                            let id = conversation.id.clone();
+                            let attach = &mut self.composer.files;
+                            attach.sending(id.clone(), upload.clone());
+                            if let Err(error) = self.backend.send_file(&id, &upload) {
+                                attach.failed(id, upload, error);
+                            }
                             ui.ctx().request_repaint();
+                        }
+                        if files.is_empty() {
+                            let sent =
+                                self.backend
+                                    .send_text(&conversation.id, &body, reply_to.as_ref());
+                            if let Err(error) = sent {
+                                self.composer.failed(
+                                    conversation.id.clone(),
+                                    body,
+                                    reply_to,
+                                    error,
+                                );
+                                ui.ctx().request_repaint();
+                            }
                         }
                     }
                     view.show(

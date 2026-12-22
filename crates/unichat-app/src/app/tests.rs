@@ -12,7 +12,7 @@ use egui_kittest::{
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
     EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, Notification,
-    PageToken, Reply, Span, Timestamp,
+    PageToken, Reply, Span, Timestamp, Upload,
 };
 
 use super::*;
@@ -25,6 +25,11 @@ struct Recording {
 }
 
 impl MessagingBackend for Recording {
+    fn send_file(&self, id: &ConversationId, upload: &Upload) -> Result<(), BackendError> {
+        self.calls.lock().unwrap().push("send_file");
+        self.inner.send_file(id, upload)
+    }
+
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("start");
         self.inner.start(events)
@@ -273,6 +278,16 @@ struct Scripted {
 type Asked = (String, Option<String>);
 
 impl MessagingBackend for Scripted {
+    fn send_file(&self, id: &ConversationId, upload: &Upload) -> Result<(), BackendError> {
+        let request = format!(
+            "{id}: file {} captioned {:?}",
+            upload.path.display(),
+            upload.caption
+        );
+        self.requests.lock().unwrap().push(request);
+        Ok(())
+    }
+
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         events.emit(DomainEvent::ConnectionChanged(ConnectionState::Connected));
         events.emit(DomainEvent::ConversationsReplaced(both_networks()));
@@ -2022,4 +2037,49 @@ fn a_program_is_not_opened_and_does_not_hide_behind_a_video_picture() {
         window.run();
     }
     assert_eq!(backend.requests().len(), before);
+}
+
+#[test]
+fn chosen_files_are_sent_with_the_text_as_caption_and_failures_stay() {
+    let directory = scratch("outgoing");
+    std::fs::create_dir_all(&directory).unwrap();
+    let small = directory.join("a.txt");
+    let large = directory.join("big.bin");
+    std::fs::write(&small, "x").unwrap();
+    let file = std::fs::File::create(&large).unwrap();
+    file.set_len(unichat_core::UPLOAD_LIMIT + 1).unwrap();
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let chosen = vec![small.clone(), large];
+    window.state_mut().composer.files.picker = Arc::new(move || chosen.clone());
+
+    window.get_by_label("Attach files").click();
+    let started = std::time::Instant::now();
+    while window.query_by_label("To send: a.txt").is_none() {
+        assert!(started.elapsed().as_secs() < 20);
+        window.step();
+    }
+    window.get_by_label("Not sent (larger than 100 MB): big.bin");
+
+    write(&mut window, "Look");
+    window.get_by_label("Send").click();
+    window.run();
+    let asked = backend.requests();
+    let expected = format!("1: file {} captioned \"Look\"", small.display());
+    assert_eq!(asked.last(), Some(&expected), "{asked:?}");
+    window.get_by_label("Sending a.txt…");
+
+    let failed = DomainEvent::FileFailed {
+        conversation_id: ConversationId::new("1"),
+        upload: Upload {
+            path: small,
+            caption: "Look".into(),
+            reply_to: None,
+        },
+        error: BackendError::Rejected("refused".into()),
+    };
+    backend.emit(&mut window, failed);
+    assert!(window.query_by_label("Sending a.txt…").is_none());
+    window.get_by_label("Not sent (refused): a.txt");
+    std::fs::remove_dir_all(directory).unwrap();
 }

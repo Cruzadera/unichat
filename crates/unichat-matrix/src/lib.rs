@@ -11,6 +11,7 @@ mod html;
 mod room;
 mod session;
 mod unread;
+mod upload;
 
 pub use backend::{MatrixBackend, RetryDelay};
 pub use session::{LoginError, Session, login, logout};

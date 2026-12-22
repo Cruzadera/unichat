@@ -13,6 +13,7 @@ name = "unichat"
 path = "src/main.rs"
 
 [dependencies]
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
 zbus = "5"
 unichat-core.workspace = true
 unichat-matrix.workspace = true

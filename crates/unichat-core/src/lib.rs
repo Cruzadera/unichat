@@ -15,7 +15,9 @@ pub use model::{
     ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Notification,
     PageToken, Quote, Reaction, Reply, Span, SpanStyle, Timestamp,
 };
-pub use port::{BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend};
+pub use port::{
+    BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend, UPLOAD_LIMIT, Upload,
+};
 pub use profile::{Profile, Profiles};
 pub use secret::{Secret, SecretStore, SecretStoreError};
 pub use timeline::{Load, MAX_MESSAGES, Timeline};

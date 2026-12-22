@@ -83,6 +83,16 @@ impl Homeserver {
         url
     }
 
+    /// The address of an endpoint of the media repository.
+    pub(crate) fn media_v3(&self, segments: &[&str]) -> Url {
+        let mut url = self.0.clone();
+        url.path_segments_mut()
+            .expect("http addresses have a path")
+            .extend(["_matrix", "media", "v3"])
+            .extend(segments);
+        url
+    }
+
     /// The address of a client API endpoint; every segment is escaped.
     pub(crate) fn endpoint(&self, segments: &[&str]) -> Url {
         let mut url = self.0.clone();
