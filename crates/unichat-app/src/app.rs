@@ -262,12 +262,14 @@ impl UniChatApp {
                 DomainEvent::SendFailed {
                     conversation_id,
                     body,
+                    mentions,
                     reply_to,
                     error,
                 } => {
                     self.composer.failed(
                         conversation_id.clone(),
                         body.clone(),
+                        mentions.clone(),
                         reply_to.clone(),
                         error.clone(),
                     );
@@ -773,11 +775,15 @@ impl UniChatApp {
                         top: 8,
                         ..Margin::ZERO
                     }))
-                    .show(ui, |ui| self.composer.show(ui, &conversation.id))
+                    .show(ui, |ui| {
+                        self.composer
+                            .show(ui, &conversation.id, &conversation.members)
+                    })
                     .inner;
                 if let Some(view) = &mut self.open {
                     if let Some(Outgoing {
                         body,
+                        mentions,
                         reply_to,
                         files,
                     }) = outgoing
@@ -793,6 +799,7 @@ impl UniChatApp {
                             Upload {
                                 path: path.clone(),
                                 caption: if first { body.clone() } else { String::new() },
+                                mentions: if first { mentions.clone() } else { Vec::new() },
                                 reply_to: reply_to.clone().filter(|_| first),
                             }
                         });
@@ -811,13 +818,17 @@ impl UniChatApp {
                             ui.ctx().request_repaint();
                         }
                         if files.is_empty() {
-                            let sent =
-                                self.backend
-                                    .send_text(&conversation.id, &body, reply_to.as_ref());
+                            let sent = self.backend.send_text(
+                                &conversation.id,
+                                &body,
+                                &mentions,
+                                reply_to.as_ref(),
+                            );
                             if let Err(error) = sent {
                                 self.composer.failed(
                                     conversation.id.clone(),
                                     body,
+                                    mentions,
                                     reply_to,
                                     error,
                                 );

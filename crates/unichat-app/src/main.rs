@@ -12,6 +12,7 @@ mod images;
 mod import;
 mod instance;
 mod login;
+mod mention_list;
 mod notify;
 mod pins;
 mod preview;

@@ -55,6 +55,7 @@ mod tests {
             marked_unread: false,
             avatar: None,
             pinned: Vec::new(),
+            members: Default::default(),
         }
     }
 

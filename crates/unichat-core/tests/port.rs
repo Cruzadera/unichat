@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use unichat_core::{
     AttachmentId, BackendError, ContactId, Conversation, ConversationId, ConversationList,
-    DomainEvent, EventSink, Message, MessageId, MessagingBackend, Network, Notification, PageToken,
-    Timestamp, Upload,
+    DomainEvent, EventSink, Mention, Message, MessageId, MessagingBackend, Network, Notification,
+    PageToken, Timestamp, Upload,
 };
 
 #[derive(Default)]
@@ -25,6 +25,7 @@ fn conversation() -> Conversation {
         marked_unread: false,
         avatar: None,
         pinned: Vec::new(),
+        members: Default::default(),
     }
 }
 
@@ -62,6 +63,7 @@ impl MessagingBackend for FakeBackend {
         &self,
         id: &ConversationId,
         body: &str,
+        _: &[Mention],
         _: Option<&MessageId>,
     ) -> Result<(), BackendError> {
         let sink = self.sink.lock().unwrap();
@@ -134,7 +136,7 @@ fn a_sent_message_comes_back_as_an_event() {
         .unwrap();
 
     let id = ConversationId::new("t1");
-    backend.send_text(&id, "Hello", None).unwrap();
+    backend.send_text(&id, "Hello", &[], None).unwrap();
 
     let list = list.lock().unwrap();
     let preview = list.conversations()[0].last_message.as_ref().unwrap();
@@ -147,12 +149,12 @@ fn sending_reports_unknown_conversations_and_stopped_backends() {
     backend.start(Arc::new(|_: DomainEvent| {})).unwrap();
     let unknown = ConversationId::new("nope");
     assert_eq!(
-        backend.send_text(&unknown, "Hi", None),
+        backend.send_text(&unknown, "Hi", &[], None),
         Err(BackendError::UnknownConversation(unknown.clone()))
     );
     backend.stop();
     assert!(matches!(
-        backend.send_text(&unknown, "Hi", None),
+        backend.send_text(&unknown, "Hi", &[], None),
         Err(BackendError::Unavailable(_))
     ));
 }

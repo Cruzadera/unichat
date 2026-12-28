@@ -8,6 +8,7 @@ mod api;
 mod backend;
 mod history;
 mod html;
+mod mention;
 mod room;
 mod session;
 mod unread;

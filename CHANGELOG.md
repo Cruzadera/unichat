@@ -11,6 +11,8 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - Notification sounds, with a different one for mentions and replies to you, each of which can be UniChat's, the system's or none, and be previewed. Group messages can be kept quiet unless they address you.
 - Clicking a notification opens its chat at that message, and reading the chat removes it. It shows the chat's picture and, in groups, who wrote.
 - A setting to announce a chat once and then keep it quiet for 10 minutes.
+- Typing `@` in a group lists its members, searched by name or, on WhatsApp, by phone number. The one chosen is mentioned on WhatsApp or Telegram.
+- Mentions in messages are highlighted by name instead of being links.
 
 ### Changed
 

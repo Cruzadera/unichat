@@ -7,9 +7,9 @@ use std::sync::{
 
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ConnectionState,
-    ContactId, Conversation, ConversationId, DomainEvent, EventSink, Message, MessageId,
-    MessagePreview, MessagingBackend, Network, PageToken, Pinned, Reaction, Reply, Span, SpanStyle,
-    Timestamp, Upload,
+    ContactId, Conversation, ConversationId, DomainEvent, EventSink, Member, Mention, Message,
+    MessageId, MessagePreview, MessagingBackend, Network, PageToken, Pinned, Reaction, Reply, Span,
+    SpanStyle, Timestamp, Upload,
 };
 
 const OWNER: &str = "synthetic-owner";
@@ -170,6 +170,11 @@ impl SyntheticBackend {
                     marked_unread: false,
                     avatar: (index == 1).then(|| AttachmentId::new("mxc://synthetic.test/avatar")),
                     // A direct chat and a group, each with a pin.
+                    members: if GROUPS.contains(&name) {
+                        members()
+                    } else {
+                        Default::default()
+                    },
                     pinned: match index {
                         1 | 2 => vec![Pinned {
                             id: MessageId::new("synthetic-pin"),
@@ -182,6 +187,55 @@ impl SyntheticBackend {
             )
             .collect()
     }
+}
+
+/// The people of every synthetic group.
+fn members() -> Arc<[Member]> {
+    [
+        (
+            "@whatsapp_34600000001:synthetic.test",
+            "María Sample",
+            Some("34600000001"),
+        ),
+        (
+            "@whatsapp_34600000002:synthetic.test",
+            "Sam Specimen",
+            Some("34600000002"),
+        ),
+        ("@telegram_3:synthetic.test", "Ana Example", None),
+    ]
+    .into_iter()
+    .map(|(id, name, phone)| Member {
+        id: ContactId::new(id),
+        name: name.into(),
+        phone: phone.map(Into::into),
+    })
+    .collect()
+}
+
+/// A sent text as the server returns it: the people it names are links.
+fn mention_spans(body: &str, mentions: &[Mention]) -> Vec<Span> {
+    if mentions.is_empty() {
+        return Vec::new();
+    }
+    let plain = |text: &str| Span {
+        text: text.into(),
+        ..Span::default()
+    };
+    let mut spans = Vec::new();
+    let mut written = 0;
+    for mention in mentions {
+        spans.push(plain(&body[written..mention.range.start]));
+        spans.push(Span {
+            text: body[mention.range.start + 1..mention.range.end].into(),
+            link: Some(format!("https://matrix.to/#/{}", mention.user).into()),
+            ..Span::default()
+        });
+        written = mention.range.end;
+    }
+    spans.push(plain(&body[written..]));
+    spans.retain(|span| !span.text.is_empty());
+    spans
 }
 
 /// The conversations with more than one other person.
@@ -410,6 +464,7 @@ impl MessagingBackend for SyntheticBackend {
         &self,
         conversation: &ConversationId,
         body: &str,
+        mentions: &[Mention],
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError> {
         let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
@@ -427,7 +482,7 @@ impl MessagingBackend for SyntheticBackend {
             for_owner: false,
             sent_at: now(),
             body: body.into(),
-            spans: Vec::new(),
+            spans: mention_spans(body, mentions),
             attachments: Vec::new(),
             reactions: Vec::new(),
             reply: reply_to.map(|to| Reply {

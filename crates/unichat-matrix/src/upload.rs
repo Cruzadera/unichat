@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use unichat_core::{BackendError, ConversationId, DomainEvent, UPLOAD_LIMIT, Upload};
 
-use crate::{api::Client, backend::Events};
+use crate::{api::Client, backend::Events, mention};
 
 /// The message type and content type of a file, from its name. Only the
 /// pictures every network shows as a photo are sent as one.
@@ -84,6 +84,7 @@ async fn send(
         "msgtype": msgtype, "body": body, "filename": &*name, "url": url,
         "info": {"mimetype": mime, "size": size},
     });
+    mention::add(&mut content, &upload.caption, &upload.mentions);
     if let Some(to) = &upload.reply_to {
         content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": to.as_str()}});
     }
