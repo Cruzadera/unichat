@@ -34,6 +34,8 @@ pub(crate) struct TimelineView {
     pub(crate) timeline: Timeline,
     /// The attachment clicked, for the application to open.
     pub(crate) opening_file: Option<(Message, Attachment)>,
+    /// The image clicked, for the application to preview.
+    pub(crate) viewing: Option<(Message, Attachment)>,
     /// With `jumps`, numbers the scroll area: a new one starts at the bottom.
     opening: u64,
     /// Times the owner asked for the latest messages again.
@@ -61,6 +63,7 @@ impl TimelineView {
         Self {
             timeline: Timeline::new(conversation),
             opening_file: None,
+            viewing: None,
             opening,
             jumps: 0,
             anchor: None,
@@ -331,6 +334,9 @@ impl TimelineView {
                 Some(Clicked::Action(action)) => asked = Some((message.clone(), action)),
                 Some(Clicked::Open(attachment)) => {
                     self.opening_file = Some((message.clone(), attachment));
+                }
+                Some(Clicked::View(attachment)) => {
+                    self.viewing = Some((message.clone(), attachment));
                 }
                 None => {}
             }

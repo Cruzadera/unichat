@@ -31,6 +31,7 @@ use crate::{
     import::Import,
     notify::{Notifier, Silent},
     pins::Pins,
+    preview::Preview,
     profiles::ProfileBar,
     settings::Settings,
     sidebar::{self, RowAction},
@@ -58,6 +59,7 @@ pub(crate) struct UniChatApp {
     pins: Pins,
     images: Images,
     pub(crate) files: Files,
+    pub(crate) preview: Preview,
     pub(crate) notifier: Arc<dyn Notifier>,
     ctx: Context,
     /// The open conversation; only its messages are kept.
@@ -114,6 +116,7 @@ impl UniChatApp {
             pins: Pins::load(settings.pins_path()),
             images: Images::default(),
             files: Files::default(),
+            preview: Preview::default(),
             notifier: Arc::new(Silent),
             ctx: window,
             open: None,
@@ -143,6 +146,7 @@ impl UniChatApp {
             } if change.kind == ChangeKind::Removal => {
                 self.images.forget(conversation_id, &change.target);
                 self.files.forget(conversation_id, &change.target);
+                self.preview.forget(conversation_id, &change.target);
             }
             DomainEvent::HistoryLoaded {
                 conversation_id,
@@ -152,6 +156,7 @@ impl UniChatApp {
                 for message in messages.iter().filter(|m| m.deleted) {
                     self.images.forget(conversation_id, &message.id);
                     self.files.forget(conversation_id, &message.id);
+                    self.preview.forget(conversation_id, &message.id);
                 }
             }
             _ => {}
@@ -285,10 +290,12 @@ impl UniChatApp {
                 DomainEvent::MessagesMissed(id) => self.composer.doubt(id),
                 DomainEvent::MediaLoaded { attachment, bytes } => {
                     self.files.loaded(&self.ctx, attachment, bytes);
+                    self.preview.loaded(&self.ctx, attachment, bytes);
                     self.images.loaded(&self.ctx, attachment, bytes.clone());
                 }
                 DomainEvent::MediaFailed { attachment, .. } => {
                     self.files.failed(attachment);
+                    self.preview.failed(attachment);
                     self.images.failed(attachment);
                 }
                 DomainEvent::ConversationRemoved(id) => {
@@ -428,6 +435,19 @@ impl UniChatApp {
         {
             self.files.failed(&attachment.id);
         }
+        if let Some(view) = &mut self.open
+            && let Some((message, attachment)) = view.viewing.take()
+        {
+            self.preview.open(&message, &attachment);
+            if self.backend.load_media(&attachment.id).is_err() {
+                self.preview.failed(&attachment.id);
+            }
+        }
+        // Left behind when something else opened another conversation.
+        if self.preview.conversation() != self.selected.as_ref() {
+            self.preview.close();
+        }
+        self.preview.show(ui.ctx());
         self.profiles
             .show_editor(ui.ctx(), self.conversations.conversations());
         if let Some((old, new)) = self.profiles.take_renamed()
@@ -663,8 +683,9 @@ impl UniChatApp {
                     if let Some(message) = loaded.find(|m| Some(&m.id) == answering) {
                         self.composer.refresh(message);
                     }
-                    self.composer
-                        .keep_reply_on_escape(view.is_picking() || self.profiles.is_editing());
+                    self.composer.keep_reply_on_escape(
+                        view.is_picking() || self.profiles.is_editing() || self.preview.is_open(),
+                    );
                 }
                 let outgoing = Panel::bottom("composer")
                     .frame(Frame::new().inner_margin(Margin {

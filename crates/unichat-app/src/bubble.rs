@@ -36,6 +36,8 @@ pub(crate) enum Clicked {
     Action(Action),
     /// An attachment to open.
     Open(Attachment),
+    /// An image to preview.
+    View(Attachment),
 }
 
 /// Draws the message at the side of whoever sent it and returns where.
@@ -160,7 +162,22 @@ pub(crate) fn show(
         card_areas.push((*attachment, area));
     }
     let mut videos = Vec::new();
+    let mut view = None;
+    let mut pictures = Vec::new();
     for (attachment, area) in photos.iter().zip(&areas) {
+        if attachment.kind != AttachmentKind::Video {
+            let id = ui
+                .scope_id()
+                .with(("photo", message.id.as_str(), attachment.id.as_str()));
+            let response = ui
+                .interact(*area, id, Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            actions::menu(&response, message, &mut action);
+            if response.clicked() {
+                view = Some((*attachment).clone());
+            }
+            pictures.push(Some(response));
+        }
         if attachment.kind == AttachmentKind::Video {
             let id = ui
                 .scope_id()
@@ -172,6 +189,7 @@ pub(crate) fn show(
                 open = Some((*attachment).clone());
             }
             videos.push((*area, files.status(&attachment.id)));
+            pictures.push(None);
         }
     }
     let pill = reactions(ui, message, bubble);
@@ -179,6 +197,7 @@ pub(crate) fn show(
     let clicked = go_to
         .map(Clicked::Quote)
         .or(open.map(Clicked::Open))
+        .or(view.map(Clicked::View))
         .or(action.map(Clicked::Action));
     if !ui.is_rect_visible(bubble) {
         return (drawn, clicked);
@@ -204,7 +223,7 @@ pub(crate) fn show(
     if let (Some(quote), Some(area)) = (quote, quote_at) {
         quote.paint(ui, area);
     }
-    for (attachment, area) in photos.iter().zip(areas) {
+    for ((attachment, area), response) in photos.iter().zip(areas).zip(pictures) {
         // A video is shown by its still picture.
         let mut still = (*attachment).clone();
         if let Some(preview) = &still.preview
@@ -213,7 +232,7 @@ pub(crate) fn show(
             still.id = preview.clone();
         }
         images.belongs(&still.id, message);
-        paint_photo(ui, &still, area, images);
+        paint_photo(ui, &still, area, images, response);
     }
     for (area, status) in videos {
         paint_play(ui, area, status);
@@ -395,12 +414,27 @@ fn paint_play(ui: &Ui, area: Rect, status: Status) {
 const CARD: f32 = 52.0;
 
 /// Draws a picture within `area`, keeping its shape.
-fn paint_photo(ui: &Ui, attachment: &Attachment, area: Rect, images: &mut Images) {
+fn paint_photo(
+    ui: &Ui,
+    attachment: &Attachment,
+    area: Rect,
+    images: &mut Images,
+    clickable: Option<Response>,
+) {
     if !ui.is_rect_visible(area) {
         return;
     }
-    let id = ui.scope_id().with(("photo", attachment.id.as_str()));
-    let response = ui.interact(area, id, Sense::hover());
+    // A video's still picture is clicked through its play button.
+    let is_image = clickable.is_some();
+    let response = clickable.unwrap_or_else(|| {
+        let id = ui.scope_id().with(("still", attachment.id.as_str()));
+        ui.interact(area, id, Sense::hover())
+    });
+    if response.has_focus() {
+        let stroke = Stroke::new(2.0, theme::ACCENT);
+        ui.painter()
+            .rect_stroke(area, CornerRadius::same(8), stroke, StrokeKind::Inside);
+    }
     let name = &attachment.file_name;
     let (label, note) = match images.see(&attachment.id) {
         Picture::Loading => (format!("Loading photo: {name}"), Some("Loading photo…")),
@@ -429,7 +463,8 @@ fn paint_photo(ui: &Ui, attachment: &Attachment, area: Rect, images: &mut Images
             theme::MUTED_TEXT,
         );
     }
-    response.widget_info(|| WidgetInfo::labeled(Role::Image, true, label.clone()));
+    let role = if is_image { Role::Button } else { Role::Image };
+    response.widget_info(|| WidgetInfo::labeled(role, true, label.clone()));
 }
 
 const QUOTE_SIZE: f32 = 12.5;

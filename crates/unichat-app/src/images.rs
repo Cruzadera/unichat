@@ -142,9 +142,13 @@ impl Images {
     /// Decodes the bytes of a picture that is still wanted.
     pub(crate) fn loaded(&mut self, ctx: &Context, id: &AttachmentId, bytes: Arc<[u8]>) {
         self.coming.remove(id);
+        // One already shown stays: the preview asks for its original again.
+        let Some(State::Loading | State::Failed) = self.entries.get(id).map(|e| &e.state) else {
+            return;
+        };
         if bytes.len() > MAX_SOURCE_BYTES {
             self.failed(id);
-        } else if self.entries.contains_key(id) {
+        } else {
             self.waiting
                 .push_back((id.clone(), Source::Downloaded(bytes)));
             self.decode_next(ctx);
@@ -230,7 +234,9 @@ impl Images {
 
     pub(crate) fn failed(&mut self, id: &AttachmentId) {
         self.coming.remove(id);
-        if let Some(entry) = self.entries.get_mut(id) {
+        if let Some(entry) = self.entries.get_mut(id)
+            && !matches!(entry.state, State::Ready(_))
+        {
             entry.state = State::Failed;
         }
     }
@@ -342,6 +348,14 @@ fn encode(picture: &ColorImage) -> Option<Vec<u8>> {
         .write_to(&mut bytes, image::ImageFormat::Png)
         .ok()?;
     Some(bytes.into_inner())
+}
+
+/// Decodes a downloaded original, within every limit on what is shown.
+pub(crate) fn decode_source(bytes: &[u8], side: u32) -> Option<ColorImage> {
+    if bytes.len() > MAX_SOURCE_BYTES {
+        return None;
+    }
+    decode(bytes, side)
 }
 
 /// `None` for what is not a picture, or is past the limits.
