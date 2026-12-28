@@ -14,6 +14,7 @@ mod instance;
 mod login;
 mod notify;
 mod pins;
+mod preview;
 mod profiles;
 mod settings;
 mod shell;

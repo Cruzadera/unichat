@@ -4,6 +4,10 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- Clicking a picture or sticker shows it larger, from the original file, with a button to download it.
+
 ## [0.1.0] - 2026-12-22
 
 The first release. UniChat needs a TuiMessenger backend on the same computer.

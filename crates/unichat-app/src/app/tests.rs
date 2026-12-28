@@ -2312,3 +2312,245 @@ fn a_pinned_message_is_shown_and_gone_to_loading_older_ones() {
     let top = top_of(&window, "Message 60.");
     assert!((0.0..700.0).contains(&top), "not in view: {top}");
 }
+
+// Previewing images
+
+fn png_bytes(width: u32, height: u32) -> Arc<[u8]> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, height)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner().into()
+}
+
+fn media(window: &mut Window, backend: &Scripted, id: &str, bytes: Arc<[u8]>) {
+    let attachment = AttachmentId::new(id);
+    backend.emit(window, DomainEvent::MediaLoaded { attachment, bytes });
+}
+
+fn wait_for(window: &mut Window, label: &str) {
+    let started = std::time::Instant::now();
+    while window.query_by_label(label).is_none() {
+        assert!(started.elapsed().as_secs() < 20, "no {label}");
+        window.step();
+    }
+    window.run();
+}
+
+/// A conversation with one photo, already shown in its bubble.
+fn with_photo(name: &str) -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..3);
+    history[1].attachments = vec![file("mxc://photo", AttachmentKind::Image, name, None)];
+    backend.answer(&mut window, "1", None, history, None);
+    media(&mut window, &backend, "mxc://photo", png_bytes(40, 30));
+    wait_for(&mut window, &format!("Photo: {name}"));
+    (window, backend)
+}
+
+fn click(window: &mut Window, label: &str) {
+    window.get_by_label(label).click();
+    window.run();
+}
+
+fn disabled(window: &Window, label: &str) -> bool {
+    window.get_by_label(label).accesskit_node().is_disabled()
+}
+
+/// Makes the save dialog answer `chosen`, and records the names suggested.
+fn saving_to(window: &mut Window, chosen: Option<std::path::PathBuf>) -> Arc<Mutex<Vec<String>>> {
+    let suggested = Arc::new(Mutex::new(Vec::new()));
+    let names = suggested.clone();
+    window.state_mut().preview.saver = Arc::new(move |name| {
+        names.lock().unwrap().push(name.to_owned());
+        chosen.clone()
+    });
+    suggested
+}
+
+#[test]
+fn clicking_an_image_previews_its_original_after_loading_it() {
+    let (mut window, backend) = with_photo("cat.png");
+    click(&mut window, "Photo: cat.png");
+    assert_eq!(
+        backend.requests(),
+        ["media mxc://photo", "media mxc://photo"]
+    );
+    window.get_by_label("Loading original…");
+    assert!(disabled(&window, "Download"));
+    media(&mut window, &backend, "mxc://photo", png_bytes(1_600, 900));
+    wait_for(&mut window, "Preview: cat.png");
+    assert!(!disabled(&window, "Download"));
+    let shown = window.get_by_label("Preview: cat.png").rect();
+    assert!(shown.width() > 260.0, "not larger: {shown}");
+    assert!((shown.width() / shown.height() - 16.0 / 9.0).abs() < 0.01);
+}
+
+#[test]
+fn the_preview_closes_with_escape_its_button_or_a_click_outside_the_image() {
+    let (mut window, backend) = with_photo("cat.png");
+    for way in ["escape", "button", "outside"] {
+        click(&mut window, "Photo: cat.png");
+        media(&mut window, &backend, "mxc://photo", png_bytes(40, 30));
+        wait_for(&mut window, "Preview: cat.png");
+        click(&mut window, "Preview: cat.png");
+        window.get_by_label("Preview: cat.png");
+        match way {
+            "escape" => window.key_press(Key::Escape),
+            "button" => window.get_by_label("Close").click(),
+            _ => {
+                let at = pos2(3.0, 300.0);
+                window.event(Event::PointerMoved(at));
+                for pressed in [true, false] {
+                    window.event(Event::PointerButton {
+                        pos: at,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
+        }
+        window.run();
+        assert!(window.query_by_label("Close").is_none(), "{way}");
+    }
+}
+
+#[test]
+fn the_preview_is_opened_and_closed_with_the_keyboard() {
+    let (mut window, _) = with_photo("cat.png");
+    window.get_by_label("Photo: cat.png").focus();
+    window.run();
+    window.key_press(Key::Enter);
+    window.run();
+    assert!(window.get_by_label("Close").is_focused());
+    window.key_press(Key::Enter);
+    window.run();
+    assert!(window.query_by_label("Close").is_none());
+}
+
+#[test]
+fn an_image_that_cannot_be_loaded_says_so_and_keeps_its_bubble() {
+    let (mut window, backend) = with_photo("cat.png");
+    click(&mut window, "Photo: cat.png");
+    backend.emit(
+        &mut window,
+        DomainEvent::MediaFailed {
+            attachment: AttachmentId::new("mxc://photo"),
+            error: BackendError::Unavailable("offline".into()),
+        },
+    );
+    window.get_by_label("This image could not be loaded.");
+    click(&mut window, "Close");
+    window.get_by_label("Photo: cat.png");
+}
+
+#[test]
+fn an_original_past_the_limits_is_not_shown_but_can_be_downloaded() {
+    let (mut window, backend) = with_photo("cat.png");
+    click(&mut window, "Photo: cat.png");
+    let large: Arc<[u8]> = vec![0; 20 * 1024 * 1024 + 1].into();
+    media(&mut window, &backend, "mxc://photo", large);
+    window.get_by_label("This image cannot be shown.");
+    assert!(!disabled(&window, "Download"));
+    click(&mut window, "Close");
+    window.get_by_label("Photo: cat.png");
+}
+
+#[test]
+fn downloading_saves_the_original_bytes_under_a_safe_name() {
+    let directory = scratch("download");
+    std::fs::create_dir_all(&directory).unwrap();
+    let target = directory.join("saved.png");
+    let (mut window, backend) = with_photo("../../.evil.png");
+    let suggested = saving_to(&mut window, Some(target.clone()));
+    click(&mut window, "Photo: ../../.evil.png");
+    let original = png_bytes(900, 900);
+    media(&mut window, &backend, "mxc://photo", original.clone());
+    click(&mut window, "Download");
+    let started = std::time::Instant::now();
+    while std::fs::read(&target).ok().as_deref() != Some(&original[..]) {
+        assert!(started.elapsed().as_secs() < 20);
+        window.step();
+    }
+    assert_eq!(*suggested.lock().unwrap(), ["evil.png"]);
+}
+
+#[test]
+fn cancelling_the_save_dialog_does_nothing_and_a_failed_save_says_so() {
+    let (mut window, backend) = with_photo("cat.png");
+    let suggested = saving_to(&mut window, None);
+    click(&mut window, "Photo: cat.png");
+    media(&mut window, &backend, "mxc://photo", png_bytes(40, 30));
+    click(&mut window, "Download");
+    let started = std::time::Instant::now();
+    while suggested.lock().unwrap().is_empty() || disabled(&window, "Download") {
+        assert!(started.elapsed().as_secs() < 20);
+        window.step();
+    }
+    assert!(window.query_by_label("Could not save the file.").is_none());
+    saving_to(&mut window, Some("/nonexistent/cat.png".into()));
+    click(&mut window, "Download");
+    wait_for(&mut window, "Could not save the file.");
+}
+
+#[test]
+fn the_preview_closes_when_its_message_is_deleted() {
+    let (mut window, backend) = with_photo("cat.png");
+    click(&mut window, "Photo: cat.png");
+    backend.emit(
+        &mut window,
+        DomainEvent::MessageChanged {
+            conversation_id: ConversationId::new("1"),
+            change: Change {
+                id: MessageId::new("removal"),
+                target: MessageId::new("1-2"),
+                sender: ContactId::new("sender"),
+                sent_at: Timestamp::from_millis(0),
+                kind: ChangeKind::Removal,
+            },
+        },
+    );
+    assert!(window.query_by_label("Close").is_none());
+}
+
+#[test]
+fn clicking_download_before_the_original_arrives_keeps_the_preview() {
+    let (mut window, _) = with_photo("cat.png");
+    click(&mut window, "Photo: cat.png");
+    let at = window.get_by_label("Download").rect().center();
+    window.event(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        window.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    window.run();
+    window.get_by_label("Loading original…");
+}
+
+#[test]
+fn escape_closes_the_preview_and_keeps_the_pending_reply() {
+    let (mut window, _) = with_photo("cat.png");
+    let at = window.get_by_label("Photo: cat.png").rect().center();
+    window.event(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        window.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    window.run();
+    click(&mut window, "Reply");
+    click(&mut window, "Photo: cat.png");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.query_by_label("Close").is_none());
+    window.get_by_label("Cancel reply");
+}
