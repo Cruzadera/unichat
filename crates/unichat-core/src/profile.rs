@@ -51,6 +51,7 @@ mod tests {
             last_message: None,
             unread_count: 1,
             muted: false,
+            is_group: false,
             marked_unread: false,
             avatar: None,
             pinned: Vec::new(),

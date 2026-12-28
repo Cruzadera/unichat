@@ -166,6 +166,7 @@ impl SyntheticBackend {
                     }),
                     unread_count,
                     muted,
+                    is_group: false,
                     marked_unread: false,
                     avatar: (index == 1).then(|| AttachmentId::new("mxc://synthetic.test/avatar")),
                     // A direct chat and a group, each with a pin.
@@ -224,6 +225,7 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                 sender: ContactId::new(sender),
                 sender_name: sender.into(),
                 outgoing,
+                for_owner: false,
                 sent_at: Timestamp::from_millis(
                     last.sent_at.as_millis() - age as i64 * 47 * 60_000,
                 ),
@@ -422,6 +424,7 @@ impl MessagingBackend for SyntheticBackend {
             sender: ContactId::new(OWNER),
             sender_name: "Synthetic owner".into(),
             outgoing: true,
+            for_owner: false,
             sent_at: now(),
             body: body.into(),
             spans: Vec::new(),

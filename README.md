@@ -12,6 +12,17 @@ UniChat is not ready for daily use: reading and writing have been tried with a r
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
 - **Not tried yet:** sending to Telegram.
 
+## Notifications
+
+A new message is announced unless its chat is open and focused, muted or hidden by the profile. UniChat plays the sounds itself with `pw-play` or `paplay`, because KDE Plasma says nothing for a notification that replaces another; without either there is no sound. The bundled sounds are UniChat's own.
+
+Limits:
+
+- Mentions and replies are only as good as what the backend sends: `m.mentions`, or a reply to one of your messages received in this run. A network that sends neither sounds like any other message.
+- Clicking a notification opens the chat, but Wayland does not let an open window take the focus: the desktop only marks it in the taskbar.
+- Only the latest 32 chats notified can still be clicked or cleared, and quitting leaves the notifications on the desktop.
+- The first notification of a chat may come without its picture, while it is downloaded.
+
 ## The backend
 
 UniChat shows what a TuiMessenger backend on this computer serves; it does not start or manage one. By default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:

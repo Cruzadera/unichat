@@ -10,15 +10,18 @@ use std::{
         mpsc::{self, Receiver},
     },
     time::Duration,
+    time::Instant,
 };
 
 use eframe::egui::{
-    Align, CentralPanel, Context, Frame, Label, Layout, Margin, Panel, RichText, TextEdit, Ui,
+    Align, CentralPanel, Context, Frame, Label, Layout, Margin, Panel, RichText, ScrollArea,
+    TextEdit, Ui,
 };
 use jiff::Zoned;
 use unichat_core::{
     BackendError, Change, ChangeKind, ConnectionState, Conversation, ConversationId,
-    ConversationList, DomainEvent, Message, MessagingBackend, Notification, Upload,
+    ConversationList, DomainEvent, Message, MessageId, MessagingBackend, Notification, Throttle,
+    Upload, cue,
 };
 
 use unichat_store::Thumbnails;
@@ -29,7 +32,8 @@ use crate::{
     files::Files,
     images::Images,
     import::Import,
-    notify::{Notifier, Silent},
+    instance,
+    notify::{Alert, Notifier, Silent},
     pins::Pins,
     preview::Preview,
     profiles::ProfileBar,
@@ -61,6 +65,9 @@ pub(crate) struct UniChatApp {
     pub(crate) files: Files,
     pub(crate) preview: Preview,
     pub(crate) notifier: Arc<dyn Notifier>,
+    throttle: Throttle,
+    /// The conversations notified and not read since.
+    notified: HashSet<ConversationId>,
     ctx: Context,
     /// The open conversation; only its messages are kept.
     open: Option<TimelineView>,
@@ -118,6 +125,8 @@ impl UniChatApp {
             files: Files::default(),
             preview: Preview::default(),
             notifier: Arc::new(Silent),
+            throttle: Throttle::default(),
+            notified: HashSet::new(),
             ctx: window,
             open: None,
             openings: 0,
@@ -170,6 +179,9 @@ impl UniChatApp {
 
     /// Removes what was kept of the conversations, as the session ends.
     pub(crate) fn drop_kept_data(&self) {
+        for id in &self.notified {
+            self.notifier.withdraw(id);
+        }
         if let Some(cache) = &self.images.cache {
             // What stays is private to the owner; there is nobody to tell.
             let _ = cache.clear();
@@ -327,11 +339,47 @@ impl UniChatApp {
         for message in &arrived {
             self.announce(message);
         }
+        for click in self.notifier.clicks() {
+            self.follow(&click.conversation, &click.message);
+        }
+        self.withdraw_read();
+    }
+
+    /// Raises the window on the message a clicked notification announced.
+    fn follow(&mut self, id: &ConversationId, message: &MessageId) {
+        let ctx = self.ctx.clone();
+        instance::show(&ctx);
+        let shown = self.conversation(id);
+        if shown.is_none_or(|conversation| !self.profiles.shows(conversation)) {
+            return;
+        }
+        self.open_conversation(&ctx, id.clone());
+        if let Some(view) = &mut self.open {
+            view.show_message(message.clone());
+        }
+    }
+
+    /// Takes off the desktop what has been read, here or elsewhere.
+    fn withdraw_read(&mut self) {
+        let read: Vec<_> = self
+            .notified
+            .iter()
+            .filter(|id| {
+                self.conversation(id)
+                    .is_none_or(|c| c.unread_count == 0 || c.marked_unread)
+            })
+            .cloned()
+            .collect();
+        for id in read {
+            self.notified.remove(&id);
+            self.throttle.reset(&id);
+            self.notifier.withdraw(&id);
+        }
     }
 
     /// Notifies of a new message, unless it is the owner's, muted, hidden by
     /// the profile, or already being looked at.
-    fn announce(&self, message: &Message) {
+    fn announce(&mut self, message: &Message) {
         if !self.settings.notifications {
             return;
         }
@@ -340,18 +388,44 @@ impl UniChatApp {
             .ctx
             .input(|input| input.viewport().focused.unwrap_or(true));
         let watched = focused && !self.in_settings && self.selected.as_ref() == Some(id);
-        let notification = self
+        let announced = self
             .conversation(id)
             // Nothing waiting: it was read elsewhere while this was away.
             .filter(|c| c.unread_count > 0 && !c.marked_unread)
             .filter(|c| !watched && self.profiles.shows(c))
-            .and_then(|conversation| Notification::for_message(conversation, message));
-        if let Some(mut notification) = notification {
-            if !self.settings.notification_preview {
-                notification.body = "New message".into();
-            }
-            self.notifier.notify(&notification);
+            .and_then(|c| {
+                let notification = Notification::for_message(c, message)?;
+                Some((notification, c.is_group, c.avatar.clone()))
+            });
+        let Some((mut notification, is_group, avatar)) = announced else {
+            return;
+        };
+        let limited = self.settings.limit_repeats.covers(is_group);
+        if !self
+            .throttle
+            .admit(id, message.for_owner, limited, Instant::now())
+        {
+            return;
         }
+        if !self.settings.notification_preview {
+            notification.body = "New message".into();
+        }
+        // One not on disk yet is fetched for the next notification.
+        let picture = avatar.and_then(|avatar| {
+            self.images.portrait(&avatar, id);
+            let file = self.images.file(&avatar);
+            if file.is_none() {
+                self.images.see(&avatar);
+            }
+            file
+        });
+        let cue = cue(is_group, message.for_owner, self.settings.group_sounds);
+        self.notified.insert(id.clone());
+        self.notifier.notify(&Alert {
+            notification,
+            sound: cue.and_then(|cue| self.settings.sound(cue)),
+            picture,
+        });
     }
 
     /// Sends the backend the request for history that the open view has.
@@ -405,12 +479,16 @@ impl UniChatApp {
             )
             .show(ui, |ui| {
                 if self.in_settings {
-                    self.settings.show(ui, self.profiles.names());
-                    if let Some(import) = &mut self.import {
-                        import.show(ui, |imported| {
-                            (self.profiles.add(imported.profiles), imported.left_out)
-                        });
-                    }
+                    ScrollArea::vertical().show(ui, |ui| {
+                        if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
+                            self.notifier.preview(sound);
+                        }
+                        if let Some(import) = &mut self.import {
+                            import.show(ui, |imported| {
+                                (self.profiles.add(imported.profiles), imported.left_out)
+                            });
+                        }
+                    });
                 } else {
                     self.show_conversation(ui);
                 }
@@ -458,6 +536,7 @@ impl UniChatApp {
         self.close_what_is_hidden(ui.ctx());
         self.tell_writing(ui.ctx());
         self.read_what_is_seen(ui.ctx());
+        self.withdraw_read();
         self.request_history(ui.ctx());
     }
 
@@ -634,18 +713,7 @@ impl UniChatApp {
             &mut self.images,
         );
         match chosen {
-            Some((id, RowAction::Open)) => {
-                self.in_settings = false;
-                // Choosing it reads it, a mark included.
-                if self.conversation(&id).is_some_and(|c| c.unread_count > 0) {
-                    self.mark_read(ui.ctx(), &id);
-                }
-                if self.selected.as_ref() != Some(&id) {
-                    self.openings += 1;
-                    self.open = Some(TimelineView::new(id.clone(), self.openings));
-                    self.selected = Some(id);
-                }
-            }
+            Some((id, RowAction::Open)) => self.open_conversation(ui.ctx(), id),
             Some((id, RowAction::Pin(pinned))) => {
                 self.pins.set(&id, pinned);
                 ui.ctx().request_repaint();
@@ -655,6 +723,19 @@ impl UniChatApp {
                 self.show_unread(ui.ctx(), &id, 1);
             }
             _ => {}
+        }
+    }
+
+    fn open_conversation(&mut self, ctx: &Context, id: ConversationId) {
+        self.in_settings = false;
+        // Choosing it reads it, a mark included.
+        if self.conversation(&id).is_some_and(|c| c.unread_count > 0) {
+            self.mark_read(ctx, &id);
+        }
+        if self.selected.as_ref() != Some(&id) {
+            self.openings += 1;
+            self.open = Some(TimelineView::new(id.clone(), self.openings));
+            self.selected = Some(id);
         }
     }
 

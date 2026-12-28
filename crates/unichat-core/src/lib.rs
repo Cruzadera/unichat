@@ -2,6 +2,7 @@
 //!
 //! This crate performs no I/O and knows nothing about Matrix or the interface.
 
+mod alerts;
 mod conversation_list;
 mod model;
 mod port;
@@ -9,6 +10,7 @@ mod profile;
 mod secret;
 mod timeline;
 
+pub use alerts::{Cue, RepeatLimit, Throttle, cue};
 pub use conversation_list::ConversationList;
 pub use model::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, Contact, ContactId, Conversation,

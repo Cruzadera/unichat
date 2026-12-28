@@ -4,6 +4,7 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::Cursor,
+    path::PathBuf,
     sync::{
         Arc,
         mpsc::{self, Receiver, Sender},
@@ -178,6 +179,12 @@ impl Images {
     pub(crate) fn portrait(&mut self, id: &AttachmentId, conversation: &ConversationId) {
         let owner = (conversation.clone(), MessageId::new(PORTRAIT));
         self.owners.insert(id.clone(), owner);
+    }
+
+    /// The file holding the picture, when it is on disk.
+    pub(crate) fn file(&self, id: &AttachmentId) -> Option<PathBuf> {
+        let thumbnail = self.thumbnail(id)?;
+        self.cache.as_ref()?.file(&thumbnail)
     }
 
     fn is_portrait(&self, id: &AttachmentId) -> bool {

@@ -1,6 +1,6 @@
 //! Turns Matrix room events into domain values.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
@@ -29,6 +29,10 @@ pub(crate) struct Room {
     faces: BTreeMap<String, String>,
     pinned: Vec<Pinned>,
     heroes: Vec<String>,
+    /// How many have joined.
+    joined: u64,
+    /// The owner's latest messages, to tell replies to them.
+    own: VecDeque<MessageId>,
     /// The network each bridge event names, by event type and state key.
     bridges: BTreeMap<(String, String), Network>,
     is_space: bool,
@@ -39,6 +43,9 @@ pub(crate) struct Room {
     /// From `com.beeper.mute`: when it ends, -1 for never, 0 when not muted.
     muted_until: i64,
 }
+
+/// The most of the owner's messages remembered in a room.
+const OWN_KEPT: usize = 200;
 
 /// Whether a mute that ends at `until`, in milliseconds, still holds.
 fn muted(until: i64) -> bool {
@@ -92,6 +99,9 @@ impl Room {
         if let Some(heroes) = update.summary.heroes {
             self.heroes = heroes;
         }
+        if let Some(joined) = update.summary.joined {
+            self.joined = joined;
+        }
         let mut received = Received {
             messages: Vec::new(),
             changes: Vec::new(),
@@ -113,7 +123,16 @@ impl Room {
             };
             self.unread
                 .event(&event.event_id, event.origin_server_ts, kind);
-            if let Some(message) = message {
+            if let Some(mut message) = message {
+                if message.outgoing {
+                    if self.own.len() == OWN_KEPT {
+                        self.own.pop_front();
+                    }
+                    self.own.push_back(message.id.clone());
+                } else {
+                    let reply = message.reply.as_ref();
+                    message.for_owner |= reply.is_some_and(|r| self.own.contains(&r.to));
+                }
                 let is_latest = self
                     .last_message
                     .as_ref()
@@ -229,6 +248,7 @@ impl Room {
             last_message: self.last_message.clone(),
             unread_count: self.unread.count(),
             muted: muted(self.muted_until),
+            is_group: self.joined > 3 || self.heroes.len() > 1,
             marked_unread: self.unread.only_marked(),
             avatar: self.picture().map(AttachmentId::new),
             pinned: self.pinned.clone(),
@@ -497,12 +517,18 @@ fn message(
         .as_str()
         .filter(|_| !poll && !sticker)
         .filter(|_| event.content["format"] == "org.matrix.custom.html" && !body.is_empty());
+    let mentions = &event.content["m.mentions"];
+    let named = mentions["user_ids"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id == owner));
+    let outgoing = event.sender == owner;
     Some(Message {
         id: MessageId::new(&event.event_id),
         conversation_id: ConversationId::new(room),
         sender: ContactId::new(&event.sender),
         sender_name: sender_name(members, &event.sender),
-        outgoing: event.sender == owner,
+        outgoing,
+        for_owner: !outgoing && (named || mentions["room"] == true),
         sent_at: Timestamp::from_millis(event.origin_server_ts),
         spans: formatted.map(html::spans).unwrap_or_default(),
         body,
@@ -728,5 +754,53 @@ mod tests {
         );
         let none = update(pinned, state(json!({"pinned": []})));
         assert!(none.conversation("!r").unwrap().pinned.is_empty());
+    }
+
+    fn text(id: &str, sender: &str, extra: Value) -> Value {
+        let mut content = json!({"msgtype": "m.text", "body": "Hi"});
+        for (key, value) in extra.as_object().unwrap() {
+            content[key] = value.clone();
+        }
+        json!({"type": "m.room.message", "event_id": id, "sender": sender,
+               "origin_server_ts": 1, "content": content})
+    }
+
+    #[test]
+    fn a_mention_of_the_owner_or_a_reply_to_them_is_marked() {
+        let owner = "@owner:synthetic.test";
+        let mentions = |content: Value| json!({"m.mentions": content});
+        let reply = |to: &str| json!({"m.relates_to": {"m.in_reply_to": {"event_id": to}}});
+        let events = json!({"timeline": {"events": [
+            text("$mine", owner, json!({})),
+            text("$theirs", "@a", json!({})),
+            text("$named", "@a", mentions(json!({"user_ids": [owner]}))),
+            text("$all", "@a", mentions(json!({"room": true}))),
+            text("$other", "@a", mentions(json!({"user_ids": ["@b"]}))),
+            text("$to-mine", "@a", reply("$mine")),
+            text("$to-theirs", "@a", reply("$theirs")),
+        ]}});
+        let mut room = Room::default();
+        let received = room.receive("!r", serde_json::from_value(events).unwrap(), owner);
+        let marked: Vec<_> = received
+            .messages
+            .iter()
+            .filter(|message| message.for_owner)
+            .map(|message| message.id.as_str())
+            .collect();
+        assert_eq!(marked, ["$named", "$all", "$to-mine"]);
+    }
+
+    #[test]
+    fn a_group_is_more_than_the_owner_and_one_other() {
+        let group = |heroes: &[&str], joined: u32| {
+            let update = json!({"summary": {"m.heroes": heroes, "m.joined_member_count": joined}});
+            let mut room = Room::default();
+            room.receive("!r", serde_json::from_value(update).unwrap(), "@owner");
+            room.conversation("!r").unwrap().is_group
+        };
+        // The owner, the other person and the network's bot.
+        assert!(!group(&["@a"], 3));
+        assert!(group(&["@a"], 4));
+        assert!(group(&["@a", "@b"], 3));
     }
 }

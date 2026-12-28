@@ -128,6 +128,9 @@ pub(crate) struct Summary {
     /// Whom to name the room after. Absent when it did not change.
     #[serde(rename = "m.heroes")]
     pub(crate) heroes: Option<Vec<String>>,
+    /// Absent when it did not change.
+    #[serde(rename = "m.joined_member_count")]
+    pub(crate) joined: Option<u64>,
 }
 
 /// Reads `null` like an absent field, so that it cannot fail a whole sync.
