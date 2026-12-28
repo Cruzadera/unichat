@@ -1,5 +1,7 @@
 use std::{fmt, sync::Arc};
 
+use crate::Member;
+
 macro_rules! string_id {
     ($($(#[$doc:meta])* $name:ident),+ $(,)?) => {$(
         $(#[$doc])*
@@ -84,6 +86,8 @@ pub struct Conversation {
     pub avatar: Option<AttachmentId>,
     /// Its pinned messages, the latest pin last.
     pub pinned: Vec<Pinned>,
+    /// Who can be mentioned in it. Empty outside groups.
+    pub members: Arc<[Member]>,
 }
 
 /// A pinned message, as much as is shown without loading it.

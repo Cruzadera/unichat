@@ -11,9 +11,17 @@ use eframe::egui::{
     text_edit::TextEditState,
     vec2,
 };
-use unichat_core::{BackendError, Change, ChangeKind, ConversationId, Message, MessageId};
+use unichat_core::{
+    BackendError, Change, ChangeKind, ConversationId, Member, Mention, Message, MessageId,
+    rebase_mentions,
+};
 
-use crate::{attach::Attach, emoji, theme};
+use crate::{
+    attach::Attach,
+    emoji,
+    mention_list::{Draft, MentionList},
+    theme,
+};
 
 /// How tall the field and the list of failed texts grow before they scroll.
 const MAX_HEIGHT: f32 = 120.0;
@@ -27,7 +35,8 @@ const CELL: f32 = 30.0;
 pub(crate) struct Composer {
     pub(crate) files: Attach,
     /// What was written and not sent in each conversation.
-    drafts: HashMap<ConversationId, String>,
+    drafts: HashMap<ConversationId, Draft>,
+    mentions: MentionList,
     search: String,
     /// The selection of the field while it was last written in. The field
     /// forgets it on losing the focus, as it does to the picker.
@@ -47,6 +56,7 @@ pub(crate) struct Composer {
 struct Failed {
     conversation: ConversationId,
     body: String,
+    mentions: Vec<Mention>,
     reply_to: Option<MessageId>,
     error: BackendError,
 }
@@ -54,6 +64,8 @@ struct Failed {
 /// A text to send.
 pub(crate) struct Outgoing {
     pub(crate) body: String,
+    /// The people `body` names.
+    pub(crate) mentions: Vec<Mention>,
     pub(crate) reply_to: Option<MessageId>,
     /// Sent instead of a text, which goes as the caption of the first.
     pub(crate) files: Vec<PathBuf>,
@@ -65,12 +77,14 @@ impl Composer {
         &mut self,
         conversation: ConversationId,
         body: String,
+        mentions: Vec<Mention>,
         reply_to: Option<MessageId>,
         error: BackendError,
     ) {
         self.failed.push(Failed {
             conversation,
             body,
+            mentions,
             reply_to,
             error,
         });
@@ -150,7 +164,12 @@ impl Composer {
     }
 
     /// Returns a text to send to `conversation`.
-    pub(crate) fn show(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Outgoing> {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        conversation: &ConversationId,
+        members: &[Member],
+    ) -> Option<Outgoing> {
         let mut resend = self.show_failed(ui, conversation);
         let id = Id::unique(("composer", conversation.as_str()));
         // Before the field sees it, and before the files are listed.
@@ -160,18 +179,25 @@ impl Composer {
         if let Some(upload) = self.files.show(ui, conversation) {
             resend = Some(Outgoing {
                 body: upload.caption,
+                mentions: upload.mentions,
                 reply_to: upload.reply_to,
                 files: vec![upload.path],
             });
         }
         self.show_unreacted(ui, conversation);
+        // Before the quote, which an Escape also closes, and the field, which
+        // would take the keys of the list.
+        let draft = self.drafts.entry(conversation.clone()).or_default();
+        let mut list = std::mem::take(&mut self.mentions);
+        list.show(ui, id, conversation, members, draft);
         self.show_reply(ui, conversation);
+        let draft = self.drafts.entry(conversation.clone()).or_default();
         if std::mem::take(&mut self.focus) {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         // Taken before the field sees it: Shift+Enter is what breaks lines.
         let entered = ui.memory(|memory| memory.has_focus(id)) && ui.input_mut(take_enter);
-        let draft = self.drafts.entry(conversation.clone()).or_default();
+        let before = draft.text.clone();
         let mut clicked = false;
         let mut picked = None;
         // Bottom-aligned: the buttons stay by the last line as the text grows.
@@ -193,7 +219,7 @@ impl Composer {
                     .max_height(MAX_HEIGHT)
                     .min_scrolled_height(ROW_HEIGHT)
                     .show(ui, |ui| {
-                        let field = TextEdit::multiline(draft)
+                        let field = TextEdit::multiline(&mut draft.text)
                             .id(id)
                             .desired_rows(1)
                             .min_size(vec2(0.0, ROW_HEIGHT))
@@ -225,20 +251,38 @@ impl Composer {
         });
         if let Some(emoji) = picked {
             let selection = self.selection.take_if(|(of, _)| *of == id);
-            insert(ui, id, draft, selection.map(|(_, range)| range), emoji);
+            insert(
+                ui,
+                id,
+                &mut draft.text,
+                selection.map(|(_, range)| range),
+                emoji,
+            );
             self.wrote = true;
         }
         if clicked {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
-        let text = draft.trim();
+        rebase_mentions(&mut draft.mentions, &before, &draft.text);
+        list.keep_keys(ui, id, conversation, members, draft);
+        self.mentions = list;
+        let text = draft.text.trim();
         if (entered || clicked) && (!text.is_empty() || self.files.has_chosen(conversation)) {
             let text = text.to_owned();
-            draft.clear();
+            let lead = draft.text.len() - draft.text.trim_start().len();
+            let mentions = std::mem::take(&mut draft.mentions)
+                .into_iter()
+                .map(|mention| Mention {
+                    range: mention.range.start - lead..mention.range.end - lead,
+                    ..mention
+                })
+                .collect();
+            draft.text.clear();
             self.wrote = false;
             let reply_to = self.replies.remove(conversation).map(|message| message.id);
             return Some(Outgoing {
                 body: text,
+                mentions,
                 reply_to,
                 files: self.files.take(conversation),
             });
@@ -333,6 +377,7 @@ impl Composer {
             let failed = self.failed.remove(index);
             Outgoing {
                 body: failed.body,
+                mentions: failed.mentions,
                 reply_to: failed.reply_to,
                 files: Vec::new(),
             }

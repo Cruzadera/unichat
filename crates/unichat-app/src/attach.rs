@@ -99,6 +99,7 @@ impl Attach {
             let upload = Upload {
                 path,
                 caption: String::new(),
+                mentions: Vec::new(),
                 reply_to: None,
             };
             let error = format!("larger than {} MB", UPLOAD_LIMIT >> 20);

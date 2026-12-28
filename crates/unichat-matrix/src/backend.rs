@@ -15,13 +15,13 @@ use tokio::{
     task::JoinSet,
 };
 use unichat_core::{
-    AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, MessageId,
-    MessagingBackend, PageToken, Timestamp, Upload,
+    AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, Mention,
+    MessageId, MessagingBackend, PageToken, Timestamp, Upload,
 };
 
 use crate::{
     api::{ApiError, Client, SyncResponse},
-    history,
+    history, mention,
     room::Room,
     session::Session,
     upload,
@@ -96,6 +96,7 @@ struct Sent {
 enum What {
     Text {
         body: String,
+        mentions: Vec<Mention>,
         reply_to: Option<MessageId>,
     },
     Reaction {
@@ -234,10 +235,12 @@ impl MessagingBackend for MatrixBackend {
         &self,
         conversation: &ConversationId,
         body: &str,
+        mentions: &[Mention],
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError> {
         let what = What::Text {
             body: body.into(),
+            mentions: mentions.to_vec(),
             reply_to: reply_to.cloned(),
         };
         self.send(conversation, what)
@@ -509,9 +512,14 @@ async fn send_texts(
         let conversation_id = sent.conversation_id;
         let error = error.into();
         events.emit(match sent.what {
-            What::Text { body, reply_to } => DomainEvent::SendFailed {
+            What::Text {
+                body,
+                mentions,
+                reply_to,
+            } => DomainEvent::SendFailed {
                 conversation_id,
                 body,
+                mentions,
                 reply_to,
                 error,
             },
@@ -554,8 +562,13 @@ async fn send_texts(
 async fn deliver(client: &Client, sent: &Sent, transaction: &str) -> Result<(), ApiError> {
     let room = sent.conversation_id.as_str();
     match &sent.what {
-        What::Text { body, reply_to } => {
+        What::Text {
+            body,
+            mentions,
+            reply_to,
+        } => {
             let mut content = json!({"msgtype": "m.text", "body": body});
+            mention::add(&mut content, body, mentions);
             if let Some(to) = reply_to {
                 content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": to.as_str()}});
             }

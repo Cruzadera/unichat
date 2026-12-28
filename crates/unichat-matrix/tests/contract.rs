@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use unichat_core::{
     AttachmentId, AttachmentKind, BackendError, Change, ChangeKind,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
-    Conversation, ConversationId, DELETED_TEXT, DomainEvent, Message, MessageId, MessagingBackend,
-    Network, PageToken, Secret, UPLOAD_LIMIT, Upload,
+    ContactId, Conversation, ConversationId, DELETED_TEXT, DomainEvent, Mention, Message,
+    MessageId, MessagingBackend, Network, PageToken, Secret, UPLOAD_LIMIT, Upload,
 };
 use unichat_matrix::{LoginError, MatrixBackend, RetryDelay, Session, login, logout};
 
@@ -459,8 +459,8 @@ fn texts_are_sent_in_order_with_distinct_transactions() {
     let server = Homeserver::start();
     let client = Client::connected(&server);
     let room = ConversationId::new("!tg:synthetic.test");
-    client.backend.send_text(&room, "One", None).unwrap();
-    client.backend.send_text(&room, "Two", None).unwrap();
+    client.backend.send_text(&room, "One", &[], None).unwrap();
+    client.backend.send_text(&room, "Two", &[], None).unwrap();
     let started = Instant::now();
     while server.sent().len() < 2 && started.elapsed() < PATIENCE {
         std::thread::sleep(Duration::from_millis(5));
@@ -473,12 +473,45 @@ fn texts_are_sent_in_order_with_distinct_transactions() {
 }
 
 #[test]
+fn a_mention_is_sent_as_a_link_that_the_bridge_reads() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let room = ConversationId::new("!tg:synthetic.test");
+    let body = "Hi <all>\n@Ana Example & @Ana Example";
+    let user = ContactId::new("@telegram_7:synthetic.test");
+    let mentions = [9..21, 24..36].map(|range| Mention {
+        user: user.clone(),
+        range,
+    });
+    client
+        .backend
+        .send_text(&room, body, &mentions, Some(&MessageId::new("$asked")))
+        .unwrap();
+    let started = Instant::now();
+    while server.sent().is_empty() && started.elapsed() < PATIENCE {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let link = r#"<a href="https://matrix.to/#/@telegram_7:synthetic.test">Ana Example</a>"#;
+    assert_eq!(
+        server.sent()[0].2,
+        json!({
+            "msgtype": "m.text",
+            "body": body,
+            "format": "org.matrix.custom.html",
+            "formatted_body": format!("Hi &lt;all&gt;<br>{link} &amp; {link}"),
+            "m.mentions": {"user_ids": ["@telegram_7:synthetic.test"]},
+            "m.relates_to": {"m.in_reply_to": {"event_id": "$asked"}},
+        })
+    );
+}
+
+#[test]
 fn a_refused_text_is_reported_with_its_body() {
     let server = Homeserver::start();
     server.refuse_sends();
     let client = Client::connected(&server);
     let room = ConversationId::new("!tg:synthetic.test");
-    client.backend.send_text(&room, "Lost?", None).unwrap();
+    client.backend.send_text(&room, "Lost?", &[], None).unwrap();
     match client.next() {
         DomainEvent::SendFailed {
             conversation_id,
@@ -500,8 +533,14 @@ fn texts_pending_when_the_session_is_revoked_are_reported() {
     server.hold_sends();
     let client = Client::connected(&server);
     let room = ConversationId::new("!tg:synthetic.test");
-    client.backend.send_text(&room, "In flight", None).unwrap();
-    client.backend.send_text(&room, "Queued", None).unwrap();
+    client
+        .backend
+        .send_text(&room, "In flight", &[], None)
+        .unwrap();
+    client
+        .backend
+        .send_text(&room, "Queued", &[], None)
+        .unwrap();
     while server.sent().is_empty() {
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -523,13 +562,13 @@ fn sending_needs_a_running_backend_and_a_known_conversation() {
     let client = Client::connected(&server);
     let unknown = ConversationId::new("!unknown:synthetic.test");
     assert_eq!(
-        client.backend.send_text(&unknown, "Hi", None),
+        client.backend.send_text(&unknown, "Hi", &[], None),
         Err(BackendError::UnknownConversation(unknown.clone()))
     );
     client.backend.stop();
     let known = ConversationId::new("!tg:synthetic.test");
     assert!(matches!(
-        client.backend.send_text(&known, "Hi", None),
+        client.backend.send_text(&known, "Hi", &[], None),
         Err(BackendError::Unavailable(_))
     ));
 }
@@ -784,7 +823,7 @@ fn conversations_load_concurrently_without_delaying_sync_or_sending() {
     assert_eq!(client.next_page().conversation, room(WA));
     client
         .backend
-        .send_text(&room(TG), "Still sends", None)
+        .send_text(&room(TG), "Still sends", &[], None)
         .unwrap();
     server.queue_sync(json!({"next_batch": "s2", "rooms": {"leave": {WA: {}}}}));
     assert!(matches!(client.next(), DomainEvent::ConversationRemoved(_)));
@@ -1368,7 +1407,7 @@ fn a_reply_a_reaction_and_its_removal_reach_the_server_in_order() {
     let message = MessageId::new("$1");
     client
         .backend
-        .send_text(&room(WA), "Sure", Some(&message))
+        .send_text(&room(WA), "Sure", &[], Some(&message))
         .unwrap();
     client.backend.react(&room(WA), &message, "👍").unwrap();
     client
@@ -1395,7 +1434,7 @@ fn a_refused_reply_or_reaction_is_reported() {
     let message = MessageId::new("$1");
     client
         .backend
-        .send_text(&room(WA), "Sure", Some(&message))
+        .send_text(&room(WA), "Sure", &[], Some(&message))
         .unwrap();
     client.backend.react(&room(WA), &message, "👍").unwrap();
     client.backend.unreact(&room(WA), &message).unwrap();
@@ -1478,6 +1517,7 @@ fn a_file_is_uploaded_and_sent_or_reported() {
         let upload = Upload {
             path,
             caption: caption.into(),
+            mentions: Vec::new(),
             reply_to: None,
         };
         client.backend.send_file(&room, &upload).unwrap();

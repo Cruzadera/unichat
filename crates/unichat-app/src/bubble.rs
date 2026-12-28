@@ -766,6 +766,13 @@ fn link_mark(index: usize) -> f32 {
     f32::from_bits(LINE_HEIGHT.to_bits() + 1 + index as u32)
 }
 
+/// Whether a link is Matrix's way of mentioning a person.
+fn names_someone(address: &str) -> bool {
+    address
+        .strip_prefix("https://matrix.to/#/")
+        .is_some_and(|to| to.starts_with('@') || to.starts_with("%40"))
+}
+
 fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Arc<str>>) {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width - 2.0 * PADDING.x;
@@ -779,6 +786,18 @@ fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Arc<str>>) {
         } else {
             theme::regular(TEXT_SIZE)
         };
+        // Someone named: highlighted, and not an address to open.
+        if span.link.as_deref().is_some_and(names_someone) {
+            let at = if span.text.starts_with('@') { "" } else { "@" };
+            let format = TextFormat {
+                line_height: Some(LINE_HEIGHT),
+                italics: style.italic,
+                background: theme::ACCENT.gamma_multiply(0.18),
+                ..TextFormat::simple(theme::semibold(TEXT_SIZE), theme::ACCENT)
+            };
+            job.append(&format!("{at}{}", span.text), 0.0, format);
+            continue;
+        }
         let color = if span.link.is_some() {
             theme::ACCENT
         } else {
@@ -908,5 +927,18 @@ mod reaction_tests {
         assert_eq!(pill_content(&[by("Ada", "🎉")]), (vec!["🎉"], None));
         let two = [by("Ada", "🎉"), by("Bo", "🎉")];
         assert_eq!(pill_content(&two), (vec!["🎉"], Some(2)));
+    }
+
+    #[test]
+    fn a_mention_is_highlighted_by_name_and_is_not_a_link() {
+        let spans = [Span {
+            text: "Ana Example".into(),
+            link: Some("https://matrix.to/#/@ana:synthetic.test".into()),
+            ..Span::default()
+        }];
+        let (job, links) = layout(&spans, 200.0);
+        assert_eq!(job.text, "@Ana Example");
+        assert_ne!(job.sections[0].format.background, Color32::TRANSPARENT);
+        assert!(links.is_empty());
     }
 }

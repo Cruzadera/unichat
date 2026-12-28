@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::{fmt, sync::Arc};
 
-use crate::{AttachmentId, Change, Conversation, ConversationId, Message, MessageId, PageToken};
+use crate::{
+    AttachmentId, Change, Conversation, ConversationId, Mention, Message, MessageId, PageToken,
+};
 
 /// The largest file that is sent, in bytes.
 pub const UPLOAD_LIMIT: u64 = 100 * 1024 * 1024;
@@ -12,6 +14,8 @@ pub struct Upload {
     pub path: PathBuf,
     /// Empty when there is none.
     pub caption: String,
+    /// The people the caption names.
+    pub mentions: Vec<Mention>,
     /// The message it answers.
     pub reply_to: Option<MessageId>,
 }
@@ -32,6 +36,7 @@ pub trait MessagingBackend: Send + Sync {
         &self,
         conversation: &ConversationId,
         body: &str,
+        mentions: &[Mention],
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError>;
 
@@ -145,6 +150,7 @@ pub enum DomainEvent {
     SendFailed {
         conversation_id: ConversationId,
         body: String,
+        mentions: Vec<Mention>,
         /// The message it was answering.
         reply_to: Option<MessageId>,
         error: BackendError,

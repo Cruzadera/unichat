@@ -12,8 +12,8 @@ use egui_kittest::{
 };
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation, Cue,
-    EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, PageToken, Pinned,
-    Profile, RepeatLimit, Reply, Span, Timestamp, Upload,
+    EventSink, Member, Mention, Message, MessageId, MessagePreview, MessagingBackend, Network,
+    PageToken, Pinned, Profile, RepeatLimit, Reply, Span, Timestamp, Upload,
 };
 
 use super::*;
@@ -40,10 +40,11 @@ impl MessagingBackend for Recording {
         &self,
         id: &ConversationId,
         body: &str,
+        mentions: &[Mention],
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("send_text");
-        self.inner.send_text(id, body, reply_to)
+        self.inner.send_text(id, body, mentions, reply_to)
     }
 
     fn load_media(&self, id: &AttachmentId) -> Result<(), BackendError> {
@@ -105,6 +106,7 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
         marked_unread: false,
         avatar: None,
         pinned: Vec::new(),
+        members: Default::default(),
     }
 }
 
@@ -238,7 +240,7 @@ fn a_message_arriving_later_moves_its_conversation_up() {
     harness
         .state()
         .backend
-        .send_text(&ConversationId::new("2"), "Hello", None)
+        .send_text(&ConversationId::new("2"), "Hello", &[], None)
         .unwrap();
     harness.run();
     assert_eq!(rows(&harness)[0], "Rust Study Group, Telegram");
@@ -306,8 +308,14 @@ impl MessagingBackend for Scripted {
         &self,
         id: &ConversationId,
         body: &str,
+        mentions: &[Mention],
         reply_to: Option<&MessageId>,
     ) -> Result<(), BackendError> {
+        for mention in mentions {
+            let named = &body[mention.range.clone()];
+            let request = format!("{id}: {body:?} names {named} {}", mention.user);
+            self.requests.lock().unwrap().push(request);
+        }
         if let Some(to) = reply_to {
             let request = format!("{id}: {body} answering {to}");
             self.requests.lock().unwrap().push(request);
@@ -890,6 +898,7 @@ fn a_text_that_was_not_sent_can_be_sent_again_or_discarded() {
         reply_to: None,
         conversation_id: ConversationId::new("1"),
         body: body.into(),
+        mentions: Vec::new(),
         error: BackendError::Unavailable("synthetic".into()),
     };
     backend.emit(&mut window, failed("Lost text"));
@@ -1463,6 +1472,7 @@ fn a_failed_reply_keeps_its_original_when_sent_again() {
         DomainEvent::SendFailed {
             conversation_id: ConversationId::new("1"),
             body: "Sure".into(),
+            mentions: Vec::new(),
             reply_to: Some(MessageId::new("1-1")),
             error: BackendError::Unavailable("synthetic".into()),
         },
@@ -2203,6 +2213,7 @@ fn chosen_files_are_sent_with_the_text_as_caption_and_failures_stay() {
         upload: Upload {
             path: small,
             caption: "Look".into(),
+            mentions: Vec::new(),
             reply_to: None,
         },
         error: BackendError::Rejected("refused".into()),
@@ -2223,6 +2234,7 @@ fn what_is_about_to_be_sent_stays_in_sight_above_the_field() {
         let upload = Upload {
             path: format!("/synthetic/failed-{n}").into(),
             caption: "Kept words".into(),
+            mentions: Vec::new(),
             reply_to: None,
         };
         attach.failed(id.clone(), upload, BackendError::Rejected("refused".into()));
@@ -2759,6 +2771,7 @@ fn a_pasted_screenshot_is_previewed_sent_as_png_and_leaves_no_file() {
     let upload = Upload {
         path: path.clone(),
         caption: String::new(),
+        mentions: Vec::new(),
         reply_to: None,
     };
     let failed = DomainEvent::FileFailed {
@@ -2877,4 +2890,123 @@ fn a_refused_send_keeps_every_pasted_image() {
         .collect();
     assert_eq!(paths.len(), 2);
     assert!(paths.iter().all(|path| path.exists()), "{paths:?}");
+}
+
+// Mentions
+
+/// A window on María's chat, made a group with these members.
+fn mentioning() -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut group = both_networks().swap_remove(0);
+    group.members = [("@ana", "Ana Example"), ("@bo", "Bo Sample")]
+        .into_iter()
+        .map(|(id, name)| Member {
+            id: ContactId::new(id),
+            name: name.into(),
+            phone: (id == "@bo").then(|| "34600000002".into()),
+        })
+        .collect();
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(group));
+    (window, backend)
+}
+
+fn offered(window: &Window) -> Vec<&'static str> {
+    ["Ana Example", "Bo Sample"]
+        .into_iter()
+        .filter(|name| window.query_by_label(&format!("Mention {name}")).is_some())
+        .collect()
+}
+
+fn press_key(window: &mut Window, key: Key) {
+    window.key_press(key);
+    window.run();
+}
+
+fn requests(backend: &Scripted) -> Vec<String> {
+    backend.requests.lock().unwrap().clone()
+}
+
+#[test]
+fn an_at_lists_the_members_and_enter_names_the_marked_one() {
+    let (mut window, backend) = mentioning();
+    write(&mut window, "Hi @");
+    assert_eq!(offered(&window), ["Ana Example", "Bo Sample"]);
+    press_key(&mut window, Key::ArrowDown);
+    press_key(&mut window, Key::Enter);
+    assert_eq!(written(&window), "Hi @Bo Sample ");
+    assert_eq!(offered(&window), [""; 0]);
+    // It was not sent by the Enter that chose.
+    assert!(backend.sent().is_empty());
+    press_key(&mut window, Key::Enter);
+    assert_eq!(backend.sent(), [text("1", "Hi @Bo Sample")]);
+    assert_eq!(
+        requests(&backend),
+        [r#"1: "Hi @Bo Sample" names @Bo Sample @bo"#]
+    );
+}
+
+#[test]
+fn members_are_filtered_and_chosen_with_tab_or_the_mouse() {
+    let (mut window, _) = mentioning();
+    write(&mut window, "@600");
+    assert_eq!(offered(&window), ["Bo Sample"]);
+    press_key(&mut window, Key::Tab);
+    assert_eq!(written(&window), "@Bo Sample ");
+    window.get_by_label("Message").type_text("@an");
+    window.run();
+    window.get_by_label("Mention Ana Example").click();
+    window.run();
+    assert_eq!(written(&window), "@Bo Sample @Ana Example ");
+    // The field goes on being written in.
+    window.get_by_label("Message").type_text("!");
+    window.run();
+    assert_eq!(written(&window), "@Bo Sample @Ana Example !");
+}
+
+#[test]
+fn escape_closes_the_list_and_the_at_stays_text() {
+    let (mut window, backend) = mentioning();
+    write(&mut window, "@an");
+    press_key(&mut window, Key::Escape);
+    assert_eq!(offered(&window), [""; 0]);
+    press_key(&mut window, Key::Enter);
+    assert_eq!(backend.sent(), [text("1", "@an")]);
+    assert!(requests(&backend).is_empty());
+}
+
+#[test]
+fn an_email_address_names_nobody() {
+    let (mut window, backend) = mentioning();
+    write(&mut window, "me@ana");
+    assert_eq!(offered(&window), [""; 0]);
+    press_key(&mut window, Key::Enter);
+    assert_eq!(backend.sent(), [text("1", "me@ana")]);
+    assert!(requests(&backend).is_empty());
+}
+
+#[test]
+fn a_mention_whose_text_is_edited_is_not_sent() {
+    let (mut window, backend) = mentioning();
+    write(&mut window, "@an");
+    press_key(&mut window, Key::Enter);
+    press_key(&mut window, Key::Backspace);
+    press_key(&mut window, Key::Backspace);
+    press_key(&mut window, Key::Escape);
+    press_key(&mut window, Key::Enter);
+    assert_eq!(backend.sent(), [text("1", "@Ana Exampl")]);
+    assert!(requests(&backend).is_empty());
+}
+
+#[test]
+fn a_refused_text_is_sent_again_with_its_mentions() {
+    let (mut window, backend) = mentioning();
+    *backend.refuses.lock().unwrap() = true;
+    write(&mut window, "@an");
+    press_key(&mut window, Key::Enter);
+    press_key(&mut window, Key::Enter);
+    *backend.refuses.lock().unwrap() = false;
+    press(&mut window, "Send again");
+    let named = r#"1: "@Ana Example" names @Ana Example @ana"#;
+    assert_eq!(requests(&backend), [named, named]);
 }

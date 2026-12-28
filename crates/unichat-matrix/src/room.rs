@@ -1,14 +1,15 @@
 //! Turns Matrix room events into domain values.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 use serde_json::Value;
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
-    ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Pinned, Reply,
-    Timestamp,
+    ConversationId, DELETED_TEXT, Member, Message, MessageId, MessagePreview, Network, Pinned,
+    Reply, Timestamp,
 };
 
 use crate::{
@@ -24,6 +25,10 @@ pub(crate) struct Room {
     alias: String,
     /// Display names, by user ID.
     members: BTreeMap<String, String>,
+    /// Those of `members` who are no longer in the room.
+    gone: BTreeSet<String>,
+    /// Who can be mentioned, kept so that it is not listed at every look.
+    mentionable: Arc<[Member]>,
     /// The room's picture, and those of its members.
     avatar: Option<String>,
     faces: BTreeMap<String, String>,
@@ -96,6 +101,7 @@ struct Event {
 
 impl Room {
     pub(crate) fn receive(&mut self, id: &str, update: JoinedRoom, owner: &str) -> Received {
+        let mut people_changed = update.summary.heroes.is_some() || update.summary.joined.is_some();
         if let Some(heroes) = update.summary.heroes {
             self.heroes = heroes;
         }
@@ -112,6 +118,7 @@ impl Room {
         for event in events(raw.chain(update.timeline.events).collect()) {
             if let Some(key) = &event.state_key {
                 received.is_whole_room |= event.kind == "m.room.create";
+                people_changed |= event.kind == "m.room.member";
                 self.set_state(&event.kind, key, &event.content);
                 continue;
             }
@@ -168,6 +175,13 @@ impl Room {
                 received.typing = Some(names.collect());
             }
         }
+        if people_changed {
+            self.mentionable = if self.is_group() {
+                self.mentionable(owner)
+            } else {
+                Arc::default()
+            };
+        }
         for event in update.account_data.events {
             let kind = event["type"].as_str().unwrap_or_default();
             if kind == "com.beeper.mute" {
@@ -217,6 +231,11 @@ impl Room {
             "m.room.canonical_alias" => self.alias = text("alias"),
             "m.room.member" => {
                 self.members.insert(key.into(), text("displayname"));
+                if matches!(content["membership"].as_str(), Some("leave" | "ban")) {
+                    self.gone.insert(key.into());
+                } else {
+                    self.gone.remove(key);
+                }
                 match picture(content, "avatar_url") {
                     Some(url) => self.faces.insert(key.into(), url),
                     None => self.faces.remove(key),
@@ -248,11 +267,30 @@ impl Room {
             last_message: self.last_message.clone(),
             unread_count: self.unread.count(),
             muted: muted(self.muted_until),
-            is_group: self.joined > 3 || self.heroes.len() > 1,
+            is_group: self.is_group(),
             marked_unread: self.unread.only_marked(),
             avatar: self.picture().map(AttachmentId::new),
             pinned: self.pinned.clone(),
+            members: self.mentionable.clone(),
         })
+    }
+
+    fn is_group(&self) -> bool {
+        self.joined > 3 || self.heroes.len() > 1
+    }
+
+    /// Everyone in the room but the owner and the bridges' bots.
+    fn mentionable(&self, owner: &str) -> Arc<[Member]> {
+        self.members
+            .keys()
+            .filter(|user| *user != owner && !self.gone.contains(*user))
+            .filter(|user| !matches!(localpart(user), "whatsappbot" | "telegrambot"))
+            .map(|user| Member {
+                id: ContactId::new(user),
+                name: sender_name(&self.members, user),
+                phone: phone(user),
+            })
+            .collect()
     }
 
     /// The one network that all bridge events agree on.
@@ -544,13 +582,21 @@ fn message(
 fn sender_name(members: &BTreeMap<String, String>, sender: &str) -> String {
     match members.get(sender) {
         Some(name) if !name.is_empty() => name.clone(),
-        _ => {
-            let user = sender.strip_prefix('@').unwrap_or(sender);
-            user.split_once(':')
-                .map_or(user, |(localpart, _)| localpart)
-                .into()
-        }
+        _ => localpart(sender).into(),
     }
+}
+
+fn localpart(user: &str) -> &str {
+    let user = user.strip_prefix('@').unwrap_or(user);
+    user.split_once(':')
+        .map_or(user, |(localpart, _)| localpart)
+}
+
+/// The phone number in a WhatsApp ghost's user ID. Hidden ones (`lid-…`) and
+/// Telegram's account numbers are not phone numbers.
+fn phone(user: &str) -> Option<String> {
+    let number = localpart(user).strip_prefix("whatsapp_")?;
+    (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then(|| number.into())
 }
 
 #[cfg(test)]
@@ -802,5 +848,45 @@ mod tests {
         assert!(!group(&["@a"], 3));
         assert!(group(&["@a"], 4));
         assert!(group(&["@a", "@b"], 3));
+    }
+
+    #[test]
+    fn a_groups_members_can_be_mentioned() {
+        let member = |user: &str, membership: &str| {
+            json!({"type": "m.room.member", "state_key": user,
+                   "content": {"membership": membership, "displayname": "Name"}})
+        };
+        let events = json!([
+            member("@owner:synthetic.test", "join"),
+            member("@whatsappbot:synthetic.test", "join"),
+            member("@whatsapp_34600000001:synthetic.test", "join"),
+            member("@whatsapp_lid-9:synthetic.test", "join"),
+            member("@telegram_7:synthetic.test", "join"),
+            member("@gone:synthetic.test", "leave"),
+        ]);
+        let listed = |joined: u64| {
+            let update = serde_json::from_value(
+                json!({"summary": {"m.joined_member_count": joined}, "state": {"events": events}}),
+            )
+            .unwrap();
+            let mut room = Room::default();
+            room.receive("!r:synthetic.test", update, "@owner:synthetic.test");
+            let members = room.conversation("!r").unwrap().members;
+            members
+                .iter()
+                .map(|member| (member.id.to_string(), member.phone.clone()))
+                .collect::<Vec<_>>()
+        };
+        let user = |local: &str| format!("@{local}:synthetic.test");
+        assert_eq!(
+            listed(5),
+            [
+                (user("telegram_7"), None),
+                (user("whatsapp_34600000001"), Some("34600000001".into())),
+                (user("whatsapp_lid-9"), None),
+            ]
+        );
+        // A chat with one other person names nobody.
+        assert_eq!(listed(3), []);
     }
 }
