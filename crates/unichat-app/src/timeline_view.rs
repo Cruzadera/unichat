@@ -128,6 +128,12 @@ impl TimelineView {
         self.anchor = None;
     }
 
+    /// Brings `message` into view, loading older pages for it if needed.
+    pub(crate) fn show_message(&mut self, message: MessageId) {
+        self.go_to_latest();
+        self.seeking = Some((message, PAGES_TO_SEEK));
+    }
+
     /// The bar over the history: a click leads to the message it names and
     /// moves on to the pin before it.
     pub(crate) fn show_pins(&mut self, ui: &mut Ui, pins: &[Pinned]) {

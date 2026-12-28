@@ -76,6 +76,8 @@ pub struct Conversation {
     pub last_message: Option<MessagePreview>,
     pub unread_count: u32,
     pub muted: bool,
+    /// More people than the owner and one other are in it.
+    pub is_group: bool,
     /// `unread_count` is only the owner's mark: nothing new is waiting.
     pub marked_unread: bool,
     /// Its picture, fetched like any other media.
@@ -109,6 +111,8 @@ pub struct Message {
     pub sender_name: String,
     /// Whether the account owner sent it, from any device.
     pub outgoing: bool,
+    /// It mentions the owner or answers one of their messages.
+    pub for_owner: bool,
     pub sent_at: Timestamp,
     /// The text as readable plain text.
     pub body: String,
@@ -244,6 +248,8 @@ pub struct Reaction {
 pub struct Notification {
     pub conversation_id: ConversationId,
     pub network: Network,
+    /// The message announced.
+    pub message_id: MessageId,
     pub title: String,
     pub body: String,
 }
@@ -252,11 +258,20 @@ impl Notification {
     /// The notification a new message deserves, or `None` for the owner's own
     /// messages and muted conversations.
     pub fn for_message(conversation: &Conversation, message: &Message) -> Option<Self> {
-        (!message.outgoing && !conversation.muted).then(|| Self {
-            conversation_id: conversation.id.clone(),
-            network: conversation.network,
-            title: conversation.name.clone(),
-            body: message.preview().text,
+        (!message.outgoing && !conversation.muted).then(|| {
+            let text = message.preview().text;
+            Self {
+                conversation_id: conversation.id.clone(),
+                network: conversation.network,
+                message_id: message.id.clone(),
+                title: conversation.name.clone(),
+                // In a group the title does not say who wrote.
+                body: if conversation.is_group {
+                    format!("{}: {text}", message.sender_name)
+                } else {
+                    text
+                },
+            }
         })
     }
 }

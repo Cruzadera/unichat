@@ -119,7 +119,7 @@ fn run(
             let shell = shell::Shell::new(&cc.egui_ctx, accounts, settings::Settings::path());
             Ok(Box::new(
                 shell
-                    .notifying(Arc::new(notify::Desktop::default()))
+                    .notifying(Arc::new(notify::Desktop::new(&cc.egui_ctx)))
                     .with_tray(Some(tray::Desktop::spawn(&cc.egui_ctx)))
                     .caching_in(cache)
                     .starting_with(startup.0, startup.1)

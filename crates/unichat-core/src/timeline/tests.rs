@@ -13,6 +13,7 @@ fn message(n: i64) -> Message {
         sender: ContactId::new("sam"),
         sender_name: "Sam".into(),
         outgoing: false,
+        for_owner: false,
         sent_at: Timestamp::from_millis(n),
         body: format!("Message {n}"),
         spans: Vec::new(),

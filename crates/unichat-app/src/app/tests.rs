@@ -1,6 +1,7 @@
 use std::sync::Mutex;
 
-use crate::notify::Notifier;
+use crate::notify::{Alert, Click, Notifier, Sound};
+use crate::settings::SoundChoice;
 use eframe::egui::{
     Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton,
     TouchPhase, ViewportId, accesskit::Role, pos2, vec2,
@@ -10,9 +11,9 @@ use egui_kittest::{
     kittest::{NodeT, Queryable},
 };
 use unichat_core::{
-    Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
-    EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, Notification,
-    PageToken, Pinned, Profile, Reply, Span, Timestamp, Upload,
+    Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation, Cue,
+    EventSink, Message, MessageId, MessagePreview, MessagingBackend, Network, PageToken, Pinned,
+    Profile, RepeatLimit, Reply, Span, Timestamp, Upload,
 };
 
 use super::*;
@@ -100,6 +101,7 @@ fn conversation(id: usize, network: Network, name: &str, unread_count: u32) -> C
         }),
         unread_count,
         muted: false,
+        is_group: false,
         marked_unread: false,
         avatar: None,
         pinned: Vec::new(),
@@ -389,6 +391,7 @@ fn message(conversation: &str, n: i64) -> Message {
         sender: ContactId::new("sam"),
         sender_name: "Sam".into(),
         outgoing: n % 3 == 0,
+        for_owner: false,
         sent_at: Timestamp::from_millis(n * 60_000),
         body: format!("Message {n}."),
         spans: Vec::new(),
@@ -1729,14 +1732,32 @@ fn pinned_conversations_stay_on_top_the_latest_first_and_after_a_reload() {
 
 // Notifications
 
-/// The titles and bodies announced.
+/// What was announced and withdrawn, and the clicks waiting to be heard.
 #[derive(Clone, Default)]
-struct Heard(Arc<Mutex<Vec<(String, String)>>>);
+struct Heard {
+    shown: Arc<Mutex<Vec<(String, String)>>>,
+    sounds: Arc<Mutex<Vec<Option<Sound>>>>,
+    withdrawn: Arc<Mutex<Vec<String>>>,
+    clicked: Arc<Mutex<Vec<Click>>>,
+}
 
 impl Notifier for Heard {
-    fn notify(&self, notification: &Notification) {
+    fn notify(&self, alert: &Alert) {
+        let notification = &alert.notification;
         let heard = (notification.title.clone(), notification.body.clone());
-        self.0.lock().unwrap().push(heard);
+        self.shown.lock().unwrap().push(heard);
+        self.sounds.lock().unwrap().push(alert.sound);
+    }
+
+    fn withdraw(&self, conversation: &ConversationId) {
+        self.withdrawn
+            .lock()
+            .unwrap()
+            .push(conversation.to_string());
+    }
+
+    fn clicks(&self) -> Vec<Click> {
+        std::mem::take(&mut self.clicked.lock().unwrap())
     }
 }
 
@@ -1762,7 +1783,7 @@ fn arrives(window: &mut Window, backend: &Scripted, id: &str, outgoing: bool) {
 }
 
 fn count(heard: &Heard) -> usize {
-    heard.0.lock().unwrap().len()
+    heard.shown.lock().unwrap().len()
 }
 
 #[test]
@@ -1770,7 +1791,7 @@ fn a_new_message_is_announced_unless_it_is_ones_own_or_being_looked_at() {
     let (mut window, backend, heard) = listening();
     arrives(&mut window, &backend, "1", false);
     let announced = ("María Sample".to_owned(), "Hello".to_owned());
-    assert_eq!(*heard.0.lock().unwrap(), [announced]);
+    assert_eq!(*heard.shown.lock().unwrap(), [announced]);
     arrives(&mut window, &backend, "1", true);
     open(&mut window, MARIA);
     arrives(&mut window, &backend, "1", false);
@@ -1804,7 +1825,7 @@ fn notifications_can_be_turned_off_or_keep_the_text_to_themselves() {
     press(&mut window, "Settings");
     press(&mut window, "Show message text");
     arrives(&mut window, &backend, "1", false);
-    assert_eq!(heard.0.lock().unwrap()[0].1, "New message");
+    assert_eq!(heard.shown.lock().unwrap()[0].1, "New message");
     press(&mut window, "Desktop notifications");
     arrives(&mut window, &backend, "1", false);
     assert_eq!(count(&heard), 1);
@@ -1839,9 +1860,112 @@ fn what_was_read_elsewhere_or_deleted_at_once_is_not_announced() {
         sink.emit(changed(1, "c", kind));
         window.run();
     }
-    let announced = heard.0.lock().unwrap();
+    let announced = heard.shown.lock().unwrap();
     assert_eq!(announced.len(), 1, "{announced:?}");
     assert_eq!(announced[0].1, "Corrected");
+}
+
+/// A new message in `id`, from someone else, after changing it with `change`.
+fn arrives_as(window: &mut Window, backend: &Scripted, id: &str, for_owner: bool) {
+    let id_of = ConversationId::new(id);
+    let listed = window.state().conversations.conversations();
+    let mut conversation = listed.iter().find(|c| c.id == id_of).unwrap().clone();
+    conversation.unread_count += 1;
+    backend.emit(window, DomainEvent::ConversationUpdated(conversation));
+    let mut message = messages(id, 1..2).remove(0);
+    message.outgoing = false;
+    message.for_owner = for_owner;
+    backend.emit(window, DomainEvent::MessageReceived(message));
+}
+
+fn group(window: &mut Window, backend: &Scripted) {
+    let mut group = both_networks().remove(1);
+    group.is_group = true;
+    backend.emit(window, DomainEvent::ConversationUpdated(group));
+}
+
+fn sounds(heard: &Heard) -> Vec<Option<Sound>> {
+    heard.sounds.lock().unwrap().clone()
+}
+
+#[test]
+fn mentions_and_replies_sound_differently_and_are_not_held_back() {
+    let (mut window, backend, heard) = listening();
+    arrives_as(&mut window, &backend, "1", false);
+    arrives_as(&mut window, &backend, "1", false);
+    arrives_as(&mut window, &backend, "1", true);
+    let message = Some(Sound::Bundled(Cue::Message));
+    let mention = Some(Sound::Bundled(Cue::Mention));
+    assert_eq!(sounds(&heard), [message, mention]);
+    // Neither what follows at once nor another mention replaces it.
+    arrives_as(&mut window, &backend, "1", false);
+    arrives_as(&mut window, &backend, "1", true);
+    assert_eq!(count(&heard), 2);
+}
+
+#[test]
+fn a_group_says_who_wrote_and_can_keep_quiet_unless_addressed() {
+    let (mut window, backend, heard) = listening();
+    group(&mut window, &backend);
+    press(&mut window, "Settings");
+    press(&mut window, "Play sounds for group messages");
+    arrives_as(&mut window, &backend, "2", false);
+    assert_eq!(heard.shown.lock().unwrap()[0].1, "Sam: Message 1.");
+    arrives_as(&mut window, &backend, "2", true);
+    assert_eq!(sounds(&heard), [None, Some(Sound::Bundled(Cue::Mention))]);
+}
+
+#[test]
+fn each_sound_can_be_the_systems_or_none() {
+    let (mut window, backend, heard) = listening();
+    window.state_mut().settings.message_sound = SoundChoice::System;
+    window.state_mut().settings.mention_sound = SoundChoice::Off;
+    arrives_as(&mut window, &backend, "1", false);
+    arrives_as(&mut window, &backend, "1", true);
+    assert_eq!(sounds(&heard), [Some(Sound::System), None]);
+}
+
+#[test]
+fn reading_a_chat_withdraws_its_notification_and_lets_it_notify_again() {
+    let (mut window, backend, heard) = listening();
+    window.state_mut().settings.limit_repeats = RepeatLimit::All;
+    arrives_as(&mut window, &backend, "1", false);
+    arrives_as(&mut window, &backend, "1", false);
+    assert_eq!(count(&heard), 1);
+    assert!(heard.withdrawn.lock().unwrap().is_empty());
+    let mut read = both_networks().remove(0);
+    read.unread_count = 0;
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(read));
+    assert_eq!(*heard.withdrawn.lock().unwrap(), ["1"]);
+    arrives_as(&mut window, &backend, "1", false);
+    assert_eq!(count(&heard), 2);
+}
+
+#[test]
+fn a_chat_marked_unread_elsewhere_loses_its_notification() {
+    let (mut window, backend, heard) = listening();
+    arrives_as(&mut window, &backend, "1", false);
+    let mut marked = both_networks().remove(0);
+    marked.unread_count = 1;
+    marked.marked_unread = true;
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(marked));
+    assert_eq!(*heard.withdrawn.lock().unwrap(), ["1"]);
+}
+
+#[test]
+fn clicking_a_notification_opens_its_chat() {
+    let (mut window, backend, heard) = listening();
+    arrives_as(&mut window, &backend, "1", false);
+    press(&mut window, "Settings");
+    heard.clicked.lock().unwrap().push(Click {
+        conversation: ConversationId::new("1"),
+        message: MessageId::new("1-1"),
+    });
+    window.state_mut().receive_events();
+    window.run();
+    assert_eq!(window.state().selected, Some(ConversationId::new("1")));
+    assert!(!window.state().in_settings);
+    assert_eq!(*heard.withdrawn.lock().unwrap(), ["1"]);
 }
 
 // Pictures

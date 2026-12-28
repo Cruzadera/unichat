@@ -34,6 +34,9 @@ Recommends:     libxkbcommon-x11
 # Fonts, links, file dialogs and keeping the login.
 Recommends:     fontconfig
 Recommends:     xdg-utils
+# Plays the notification sounds.
+Recommends:     pipewire-utils
+Recommends:     sound-theme-freedesktop
 Recommends:     xdg-desktop-portal
 Recommends:     gnome-keyring
 

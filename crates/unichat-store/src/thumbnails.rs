@@ -88,6 +88,11 @@ impl Thumbnails {
         self.path(thumbnail).is_file()
     }
 
+    /// Where it is, when it was kept.
+    pub fn file(&self, thumbnail: &Thumbnail) -> Option<PathBuf> {
+        Some(self.path(thumbnail)).filter(|path| path.is_file())
+    }
+
     pub fn read(&self, thumbnail: &Thumbnail) -> Option<Vec<u8>> {
         fs::read(self.path(thumbnail)).ok()
     }
