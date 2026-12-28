@@ -17,7 +17,7 @@ use unichat_core::{AttachmentId, ConversationId, Message, MessageId};
 use unichat_store::{Thumbnail, Thumbnails};
 
 /// The largest download decoded as a picture.
-const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const MAX_SOURCE_BYTES: usize = 20 * 1024 * 1024;
 /// The most pixels a source may declare: resizing takes several bytes each.
 const MAX_SOURCE_PIXELS: u64 = 40_000_000;
 /// The longest side a source may declare.

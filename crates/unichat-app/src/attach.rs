@@ -1,6 +1,9 @@
 //! Files on their way out: those chosen and not yet sent, those being
 //! uploaded, and those that could not be.
 
+mod paste;
+mod previews;
+
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -10,12 +13,15 @@ use std::{
     thread,
 };
 
-use eframe::egui::{Context, Label, RichText, ScrollArea, Ui};
+use eframe::egui::{Context, Image, Label, RichText, Role, ScrollArea, Sense, Ui, Vec2};
+use tempfile::TempDir;
 use unichat_core::{BackendError, ConversationId, UPLOAD_LIMIT, Upload};
 
-use crate::theme;
+use crate::{composer, theme};
+use previews::Previews;
 
 const MAX_HEIGHT: f32 = 120.0;
+const PREVIEW: f32 = 40.0;
 
 /// Asks the owner for files; it may block.
 pub(crate) type Picker = Arc<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
@@ -28,6 +34,14 @@ struct Failed {
 
 pub(crate) struct Attach {
     pub(crate) picker: Picker,
+    pub(crate) clipboard: paste::Copied,
+    /// The pictures pasted and still to be sent, deleted when dropped.
+    pasted: Vec<TempDir>,
+    /// A paste arrived since Ctrl+V was last let go of.
+    pasting: bool,
+    /// Where a pasted picture could not be written down.
+    unpasted: Option<ConversationId>,
+    previews: Previews,
     /// Chosen in each conversation, to be sent with its next message.
     chosen: Vec<(ConversationId, PathBuf)>,
     sending: Vec<(ConversationId, Upload)>,
@@ -43,6 +57,11 @@ impl Default for Attach {
         Self {
             // The desktop's own dialog, through its portal.
             picker: Arc::new(|| rfd::FileDialog::new().pick_files().unwrap_or_default()),
+            clipboard: paste::desktop(),
+            pasted: Vec::new(),
+            pasting: false,
+            unpasted: None,
+            previews: Previews::default(),
             chosen: Vec::new(),
             sending: Vec::new(),
             failed: Vec::new(),
@@ -118,6 +137,7 @@ impl Attach {
         if let Some(at) = self.sending.iter().position(sent) {
             self.sending.remove(at);
         }
+        self.prune();
     }
 
     pub(crate) fn sent(&mut self, conversation: &ConversationId, upload: &Upload) {
@@ -130,12 +150,13 @@ impl Attach {
         upload: Upload,
         error: BackendError,
     ) {
-        self.done(&conversation, &upload);
+        // Listed again before what is not needed is deleted.
         self.failed.push(Failed {
-            conversation,
-            upload,
+            conversation: conversation.clone(),
+            upload: upload.clone(),
             error,
         });
+        self.done(&conversation, &upload);
     }
 
     /// Shows the files of `conversation`; returns one to send again.
@@ -145,6 +166,19 @@ impl Attach {
             for path in paths {
                 self.add(&conversation, path);
             }
+        }
+        // Here, not on removal: a file taken to be sent is listed again only
+        // after this.
+        self.prune();
+        let shown = self.chosen.iter().filter(|(of, _)| of == conversation);
+        let shown: Vec<_> = shown
+            .map(|(_, path)| path)
+            .filter(|p| paste::is_image(p))
+            .collect();
+        self.previews.update(ui.ctx(), &shown);
+        if self.unpasted.as_ref() == Some(conversation) {
+            let text = "The pasted image could not be saved";
+            ui.label(RichText::new(text).color(theme::WARNING));
         }
         let (mut resend, mut discard, mut remove) = (None, None, None);
         ScrollArea::vertical()
@@ -194,6 +228,14 @@ impl Attach {
                             if ui.button("Remove").clicked() {
                                 remove = Some(index);
                             }
+                            if let Some(texture) = self.previews.get(path) {
+                                let image = Image::new(texture)
+                                    .max_size(Vec2::splat(PREVIEW))
+                                    .sense(Sense::hover());
+                                let response = ui.add(image);
+                                let label = format!("Preview of {}", name(path));
+                                composer::name(ui, &response, Role::Image, &label);
+                            }
                             let text = format!("To send: {}", name(path));
                             ui.add(Label::new(text).truncate());
                         });
@@ -202,6 +244,7 @@ impl Attach {
         }
         if let Some(index) = remove {
             self.chosen.remove(index);
+            ui.ctx().request_repaint();
         }
         if let Some(index) = discard {
             self.failed.remove(index);

@@ -7,6 +7,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 ### Added
 
 - Clicking a picture or sticker shows it larger, from the original file, with a button to download it.
+- Ctrl+V in the message field attaches the screenshot or the copied image files in the clipboard, with a preview before they are sent.
 
 ## [0.1.0] - 2026-12-22
 

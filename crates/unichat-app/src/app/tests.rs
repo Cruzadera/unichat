@@ -287,6 +287,9 @@ impl MessagingBackend for Scripted {
             upload.caption
         );
         self.requests.lock().unwrap().push(request);
+        if *self.refuses.lock().unwrap() {
+            return Err(BackendError::Rejected("refused".into()));
+        }
         Ok(())
     }
 
@@ -2553,4 +2556,201 @@ fn escape_closes_the_preview_and_keeps_the_pending_reply() {
     window.run();
     assert!(window.query_by_label("Close").is_none());
     window.get_by_label("Cancel reply");
+}
+
+/// María's conversation with the field focused and `copied` as the files of the
+/// clipboard.
+fn about_to_paste(copied: Vec<std::path::PathBuf>) -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    window.state_mut().composer.files.clipboard = Arc::new(move || copied.clone());
+    window.get_by_label("Message").focus();
+    window.run();
+    (window, backend)
+}
+
+fn screenshot() -> Event {
+    let pixels = [20, 40, 60, 255].repeat(6);
+    let image = eframe::egui::ColorImage::from_rgba_unmultiplied([3, 2], &pixels);
+    Event::PasteImage(Arc::new(image))
+}
+
+fn release_v() -> Event {
+    Event::Key {
+        key: Key::V,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    }
+}
+
+fn step_until(window: &mut Window, label: &str) {
+    let started = std::time::Instant::now();
+    while window.query_by_label(label).is_none() {
+        assert!(started.elapsed().as_secs() < 20, "no {label}");
+        window.step();
+    }
+}
+
+/// The file of the last upload asked for.
+fn uploaded(backend: &Scripted) -> std::path::PathBuf {
+    let asked = backend.requests();
+    let last = asked.last().unwrap();
+    let rest = last.split_once(": file ").unwrap().1;
+    rest.rsplit_once(" captioned ").unwrap().0.into()
+}
+
+fn chosen_labels(window: &Window) -> usize {
+    window.query_all_by_label_contains("To send: ").count()
+}
+
+#[test]
+fn a_pasted_screenshot_is_previewed_sent_as_png_and_leaves_no_file() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (mut window, backend) = about_to_paste(Vec::new());
+    window.event(screenshot());
+    window.run();
+    assert_eq!(chosen_labels(&window), 1);
+    let started = std::time::Instant::now();
+    while window.query_all_by_label_contains("Preview of ").count() == 0 {
+        assert!(started.elapsed().as_secs() < 20);
+        window.step();
+    }
+    assert!(backend.requests().iter().all(|r| !r.contains(": file ")));
+
+    window.get_by_label("Send").click();
+    window.run();
+    let path = uploaded(&backend);
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("Pasted image ") && name.ends_with(".png"));
+    let picture = image::open(&path).unwrap().into_rgba8();
+    assert_eq!(picture.dimensions(), (3, 2));
+    assert_eq!(picture.get_pixel(0, 0).0, [20, 40, 60, 255]);
+    let mode = |path: &std::path::Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
+
+    let upload = Upload {
+        path: path.clone(),
+        caption: String::new(),
+        reply_to: None,
+    };
+    let failed = DomainEvent::FileFailed {
+        conversation_id: ConversationId::new("1"),
+        upload: upload.clone(),
+        error: BackendError::Rejected("refused".into()),
+    };
+    backend.emit(&mut window, failed);
+    assert!(path.exists(), "kept to try again");
+    window.get_by_label("Try again").click();
+    window.run();
+    assert!(path.exists());
+    let sent = DomainEvent::FileSent {
+        conversation_id: ConversationId::new("1"),
+        upload,
+    };
+    backend.emit(&mut window, sent);
+    assert!(!path.parent().unwrap().exists());
+}
+
+#[test]
+fn a_pasted_image_stays_in_its_conversation_and_removing_it_deletes_it() {
+    let (mut window, backend) = about_to_paste(Vec::new());
+    window.event(screenshot());
+    window.run();
+    let id = ConversationId::new("1");
+    let path = window.state_mut().composer.files.take(&id).remove(0);
+    window.state_mut().composer.files.add(&id, path.clone());
+    open(&mut window, RUST);
+    assert_eq!(chosen_labels(&window), 0);
+    open(&mut window, MARIA);
+    window.get_by_label("Remove").click();
+    window.run();
+    assert_eq!(chosen_labels(&window), 0);
+    assert!(!path.parent().unwrap().exists());
+    assert!(backend.requests().iter().all(|r| !r.contains(": file ")));
+}
+
+#[test]
+fn copied_image_files_are_attached_with_their_own_names() {
+    let directory = scratch("copied");
+    let images = [directory.join("cat.png"), directory.join("dog.JPG")];
+    for path in &images {
+        std::fs::write(path, "x").unwrap();
+    }
+    // What the file manager offers as text, or nothing at all.
+    for event in [Some(Event::Paste("file:///cat.png".into())), None] {
+        let (mut window, _) = about_to_paste(images.to_vec());
+        if let Some(event) = event {
+            window.event(event);
+        }
+        window.event(release_v());
+        window.run();
+        window.get_by_label("To send: cat.png");
+        window.get_by_label("To send: dog.JPG");
+        assert_eq!(chosen_labels(&window), 2);
+        assert_eq!(written(&window), "");
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn pasting_text_and_other_files_is_as_before() {
+    let directory = scratch("copied-other");
+    let notes = directory.join("notes.txt");
+    let picture = directory.join("cat.png");
+    std::fs::write(&notes, "x").unwrap();
+    std::fs::write(&picture, "x").unwrap();
+    for copied in [Vec::new(), vec![notes, picture]] {
+        let (mut window, _) = about_to_paste(copied);
+        window.event(Event::Paste("some words".into()));
+        window.event(release_v());
+        window.run();
+        assert_eq!(written(&window), "some words");
+        assert_eq!(chosen_labels(&window), 0);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_paste_outside_the_field_attaches_nothing() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    window.event(screenshot());
+    window.run();
+    assert_eq!(chosen_labels(&window), 0);
+}
+
+#[test]
+fn a_copied_image_over_the_limit_is_refused_and_says_so() {
+    let directory = scratch("copied-large");
+    let large = directory.join("huge.png");
+    let file = std::fs::File::create(&large).unwrap();
+    file.set_len(unichat_core::UPLOAD_LIMIT + 1).unwrap();
+    let (mut window, _) = about_to_paste(vec![large]);
+    window.event(release_v());
+    window.run();
+    step_until(&mut window, "Not sent (larger than 100 MB): huge.png");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_refused_send_keeps_every_pasted_image() {
+    let (mut window, backend) = about_to_paste(Vec::new());
+    window.event(screenshot());
+    window.event(screenshot());
+    window.run();
+    *backend.refuses.lock().unwrap() = true;
+    window.get_by_label("Send").click();
+    window.run();
+    let asked = backend.requests();
+    let paths: Vec<_> = asked
+        .iter()
+        .filter_map(|request| request.split_once(": file ")?.1.rsplit_once(" captioned "))
+        .map(|(path, _)| std::path::PathBuf::from(path))
+        .collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|path| path.exists()), "{paths:?}");
 }
