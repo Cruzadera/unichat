@@ -40,6 +40,20 @@ Revisit this decision if direct reuse of incompatible third-party code or assets
 - **Third-party dependencies and assets:** Confirm that the license and attribution obligations are compatible with MIT distribution before adding them, and preserve copyright and permission notices. Review copyleft dependencies, such as GPL or AGPL components, before linking or bundling them.
 - **Public issues and tests:** Use synthetic examples only. Do not include real chat names, room IDs, conversation content, or credentials.
 
+## Bundling the AGPL-3.0 backend
+
+Added on 2026-12-28 (#104), for [decision 0104](decisions/0104-own-backend.md). It replaces the TuiMessenger boundary above where they differ: from 0.2.0 the package includes the backend, built from its own repository. This is our reading of the license text, not legal advice.
+
+UniChat stays MIT. The backend is a separate program, in its own process, that UniChat talks to over the Matrix-compatible HTTP API. We treat the package as an aggregate (section 5, last paragraph), which does not extend the AGPL to the other parts. No backend code is copied into UniChat. The GNU FAQ on mere aggregation has not been reviewed yet.
+
+The backend as a whole stays AGPL-3.0, as TuiMessenger and the `mautrix-telegram` and `mautrix-whatsapp` bridges are. Publishing a package that contains it requires:
+
+- The AGPL-3.0 license text in the package, with existing copyright and third-party notices kept (sections 4 and 6).
+- Prominent notices in the backend repository saying that it was modified, with a date, and that it is released under the AGPL-3.0 (section 5a and 5b).
+- The Corresponding Source of the exact binary, offered at no charge next to where the package is downloaded, with clear directions (section 6d): the tagged commit, the Go modules built into it and the build scripts. It must stay available as long as the binary is offered.
+- An offer of that source to anyone who interacts with a modified backend over a network (section 13). The backend is meant to listen on this computer only; keep the source link visible anyway.
+- A `License:` field in `packaging/unichat.spec` that names both licenses, with the exact AGPL identifier checked against the bundled sources.
+
 ## References
 
 - [LICENSE](../LICENSE)

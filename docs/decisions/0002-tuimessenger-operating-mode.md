@@ -1,6 +1,6 @@
 # Decision: TuiMessenger operating mode
 
-- Status: Accepted for the M0 proof of concept
+- Status: Superseded by [0104](0104-own-backend.md). It describes how UniChat behaves until the 0.2.0 backend ships.
 - Date: 2026-12-19
 - Audit reference: M0 / 02
 - Issue: #2
