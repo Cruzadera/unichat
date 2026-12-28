@@ -152,6 +152,11 @@ impl Composer {
     /// Returns a text to send to `conversation`.
     pub(crate) fn show(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Outgoing> {
         let mut resend = self.show_failed(ui, conversation);
+        let id = Id::unique(("composer", conversation.as_str()));
+        // Before the field sees it, and before the files are listed.
+        if ui.memory(|memory| memory.has_focus(id)) {
+            self.files.paste(ui, conversation);
+        }
         if let Some(upload) = self.files.show(ui, conversation) {
             resend = Some(Outgoing {
                 body: upload.caption,
@@ -159,7 +164,6 @@ impl Composer {
                 files: vec![upload.path],
             });
         }
-        let id = Id::unique(("composer", conversation.as_str()));
         self.show_unreacted(ui, conversation);
         self.show_reply(ui, conversation);
         if std::mem::take(&mut self.focus) {

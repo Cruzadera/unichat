@@ -706,19 +706,26 @@ impl UniChatApp {
                         self.writing.stop(|id, typing| {
                             let _ = backend.set_typing(id, typing);
                         });
-                        for (index, path) in files.iter().enumerate() {
+                        let uploads = files.iter().enumerate().map(|(index, path)| {
                             // The text and what it answers go with the first.
                             let first = index == 0;
-                            let upload = Upload {
+                            Upload {
                                 path: path.clone(),
                                 caption: if first { body.clone() } else { String::new() },
                                 reply_to: reply_to.clone().filter(|_| first),
-                            };
-                            let id = conversation.id.clone();
-                            let attach = &mut self.composer.files;
+                            }
+                        });
+                        let uploads: Vec<_> = uploads.collect();
+                        let id = &conversation.id;
+                        let attach = &mut self.composer.files;
+                        // All listed before any is refused: a pasted picture
+                        // that is listed nowhere is deleted.
+                        for upload in &uploads {
                             attach.sending(id.clone(), upload.clone());
-                            if let Err(error) = self.backend.send_file(&id, &upload) {
-                                attach.failed(id, upload, error);
+                        }
+                        for upload in uploads {
+                            if let Err(error) = self.backend.send_file(id, &upload) {
+                                attach.failed(id.clone(), upload, error);
                             }
                             ui.ctx().request_repaint();
                         }

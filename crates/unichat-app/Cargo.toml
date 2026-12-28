@@ -15,6 +15,9 @@ path = "src/main.rs"
 [dependencies]
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal", "wayland"] }
 zbus = "5"
+# File managers copy files as a list, which eframe does not read.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+tempfile = "3"
 unichat-core.workspace = true
 unichat-matrix.workspace = true
 unichat-store.workspace = true
