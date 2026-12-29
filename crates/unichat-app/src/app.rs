@@ -37,6 +37,7 @@ use crate::{
     pins::Pins,
     preview::Preview,
     profiles::ProfileBar,
+    save::Saves,
     settings::Settings,
     sidebar::{self, RowAction},
     startup::{LoginEntry, Startup},
@@ -64,6 +65,7 @@ pub(crate) struct UniChatApp {
     images: Images,
     pub(crate) files: Files,
     pub(crate) preview: Preview,
+    pub(crate) saves: Saves,
     pub(crate) notifier: Arc<dyn Notifier>,
     throttle: Throttle,
     /// The conversations notified and not read since.
@@ -124,6 +126,7 @@ impl UniChatApp {
             images: Images::default(),
             files: Files::default(),
             preview: Preview::default(),
+            saves: Saves::load(settings.save_folder_path()),
             notifier: Arc::new(Silent),
             throttle: Throttle::default(),
             notified: HashSet::new(),
@@ -156,6 +159,7 @@ impl UniChatApp {
                 self.images.forget(conversation_id, &change.target);
                 self.files.forget(conversation_id, &change.target);
                 self.preview.forget(conversation_id, &change.target);
+                self.saves.forget(conversation_id, &change.target);
             }
             DomainEvent::HistoryLoaded {
                 conversation_id,
@@ -166,6 +170,7 @@ impl UniChatApp {
                     self.images.forget(conversation_id, &message.id);
                     self.files.forget(conversation_id, &message.id);
                     self.preview.forget(conversation_id, &message.id);
+                    self.saves.forget(conversation_id, &message.id);
                 }
             }
             _ => {}
@@ -305,11 +310,13 @@ impl UniChatApp {
                 DomainEvent::MediaLoaded { attachment, bytes } => {
                     self.files.loaded(&self.ctx, attachment, bytes);
                     self.preview.loaded(&self.ctx, attachment, bytes);
+                    self.saves.loaded(&self.ctx, attachment, bytes);
                     self.images.loaded(&self.ctx, attachment, bytes.clone());
                 }
                 DomainEvent::MediaFailed { attachment, .. } => {
                     self.files.failed(attachment);
                     self.preview.failed(attachment);
+                    self.saves.failed(attachment);
                     self.images.failed(attachment);
                 }
                 DomainEvent::ConversationRemoved(id) => {
@@ -457,6 +464,11 @@ impl UniChatApp {
         self.images.begin_frame(ui.ctx());
         self.take_dropped(ui.ctx());
         self.files.begin_frame();
+        for attachment in self.saves.begin_frame(ui.ctx()) {
+            if self.backend.load_media(&attachment).is_err() {
+                self.saves.failed(&attachment);
+            }
+        }
         // The sidebar gives way so that the conversation keeps room to write.
         let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
         Panel::left("sidebar")
@@ -523,11 +535,18 @@ impl UniChatApp {
                 self.preview.failed(&attachment.id);
             }
         }
+        if let Some(view) = &mut self.open
+            && let Some((message, attachment)) = view.downloading.take()
+        {
+            let name = &attachment.file_name;
+            self.saves
+                .ask(ui.ctx(), &message, &attachment.id, name, None);
+        }
         // Left behind when something else opened another conversation.
         if self.preview.conversation() != self.selected.as_ref() {
             self.preview.close();
         }
-        self.preview.show(ui.ctx());
+        self.preview.show(ui.ctx(), &mut self.saves);
         self.profiles
             .show_editor(ui.ctx(), self.conversations.conversations());
         if let Some((old, new)) = self.profiles.take_renamed()
@@ -843,6 +862,7 @@ impl UniChatApp {
                         writing.is_some(),
                         &mut self.images,
                         &self.files,
+                        &self.saves,
                     );
                     match view.take_request() {
                         Some(Request::Reply(message)) => {

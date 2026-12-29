@@ -6,6 +6,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Added
 
+- Every attachment has a Download button, also the ones UniChat does not open. The save dialog starts in the last folder used, and saved files are never executable.
 - Clicking a picture or sticker shows it larger, from the original file, with a button to download it.
 - Ctrl+V in the message field attaches the screenshot or the copied image files in the clipboard, with a preview before they are sent.
 - Notification sounds, with a different one for mentions and replies to you, each of which can be UniChat's, the system's or none, and be previewed. Group messages can be kept quiet unless they address you.

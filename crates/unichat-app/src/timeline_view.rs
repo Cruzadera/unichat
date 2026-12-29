@@ -13,6 +13,7 @@ use crate::{
     composer,
     files::Files,
     images::Images,
+    save::Saves,
     theme, time, typing,
 };
 
@@ -36,6 +37,8 @@ pub(crate) struct TimelineView {
     pub(crate) opening_file: Option<(Message, Attachment)>,
     /// The image clicked, for the application to preview.
     pub(crate) viewing: Option<(Message, Attachment)>,
+    /// An attachment to save.
+    pub(crate) downloading: Option<(Message, Attachment)>,
     /// With `jumps`, numbers the scroll area: a new one starts at the bottom.
     opening: u64,
     /// Times the owner asked for the latest messages again.
@@ -64,6 +67,7 @@ impl TimelineView {
             timeline: Timeline::new(conversation),
             opening_file: None,
             viewing: None,
+            downloading: None,
             opening,
             jumps: 0,
             anchor: None,
@@ -206,6 +210,7 @@ impl TimelineView {
         typing: bool,
         images: &mut Images,
         files: &Files,
+        saves: &Saves,
     ) {
         if self.timeline.messages().next().is_none() {
             self.show_without_messages(ui);
@@ -221,7 +226,7 @@ impl TimelineView {
             .show(ui, |ui| {
                 let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
                 ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
-                self.show_messages(ui, name, images, files);
+                self.show_messages(ui, name, images, files, saves);
                 if typing && self.timeline.is_at_latest() {
                     typing::dots(ui);
                 }
@@ -292,7 +297,14 @@ impl TimelineView {
         });
     }
 
-    fn show_messages(&mut self, ui: &mut Ui, name: &str, images: &mut Images, files: &Files) {
+    fn show_messages(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        images: &mut Images,
+        files: &Files,
+        saves: &Saves,
+    ) {
         let top = ui.min_rect().top();
         let viewport_top = ui.clip_rect().top();
         match self.timeline.load() {
@@ -334,12 +346,16 @@ impl TimelineView {
                 &time::clock(message.sent_at, &now),
                 images,
                 files,
+                saves,
             );
             match on_it {
                 Some(Clicked::Quote(id)) => clicked = Some(id),
                 Some(Clicked::Action(action)) => asked = Some((message.clone(), action)),
                 Some(Clicked::Open(attachment)) => {
                     self.opening_file = Some((message.clone(), attachment));
+                }
+                Some(Clicked::Download(attachment)) => {
+                    self.downloading = Some((message.clone(), attachment));
                 }
                 Some(Clicked::View(attachment)) => {
                     self.viewing = Some((message.clone(), attachment));
