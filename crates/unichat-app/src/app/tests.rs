@@ -155,6 +155,9 @@ fn window_set(
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
         .with_size([900.0, 600.0])
+        // Room for the repaints that background threads ask for on a slow or
+        // loaded machine, past the default of four frames.
+        .with_max_steps(64)
         .build_ui_state(
             move |ui, app: &mut UniChatApp| {
                 if !themed {
