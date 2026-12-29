@@ -155,6 +155,9 @@ fn window_set(
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
         .with_size([900.0, 600.0])
+        // Room for the repaints that background threads ask for on a slow or
+        // loaded machine, past the default of four frames.
+        .with_max_steps(64)
         .build_ui_state(
             move |ui, app: &mut UniChatApp| {
                 if !themed {
@@ -2493,6 +2496,12 @@ fn click(window: &mut Window, label: &str) {
     window.run();
 }
 
+/// A click that starts work in the background, which `run` cannot wait for.
+fn launch(window: &mut Window, label: &str) {
+    window.get_by_label(label).click();
+    window.step();
+}
+
 fn disabled(window: &Window, label: &str) -> bool {
     window.get_by_label(label).accesskit_node().is_disabled()
 }
@@ -2501,7 +2510,7 @@ fn disabled(window: &Window, label: &str) -> bool {
 fn saving_to(window: &mut Window, chosen: Option<std::path::PathBuf>) -> Arc<Mutex<Vec<String>>> {
     let suggested = Arc::new(Mutex::new(Vec::new()));
     let names = suggested.clone();
-    window.state_mut().preview.saver = Arc::new(move |name| {
+    window.state_mut().saves.saver = Arc::new(move |name, _| {
         names.lock().unwrap().push(name.to_owned());
         chosen.clone()
     });
@@ -2591,7 +2600,7 @@ fn an_original_past_the_limits_is_not_shown_but_can_be_downloaded() {
     click(&mut window, "Photo: cat.png");
     let large: Arc<[u8]> = vec![0; 20 * 1024 * 1024 + 1].into();
     media(&mut window, &backend, "mxc://photo", large);
-    window.get_by_label("This image cannot be shown.");
+    wait_for(&mut window, "This image cannot be shown.");
     assert!(!disabled(&window, "Download"));
     click(&mut window, "Close");
     window.get_by_label("Photo: cat.png");
@@ -2607,7 +2616,7 @@ fn downloading_saves_the_original_bytes_under_a_safe_name() {
     click(&mut window, "Photo: ../../.evil.png");
     let original = png_bytes(900, 900);
     media(&mut window, &backend, "mxc://photo", original.clone());
-    click(&mut window, "Download");
+    launch(&mut window, "Download");
     let started = std::time::Instant::now();
     while std::fs::read(&target).ok().as_deref() != Some(&original[..]) {
         assert!(started.elapsed().as_secs() < 20);
@@ -2622,7 +2631,7 @@ fn cancelling_the_save_dialog_does_nothing_and_a_failed_save_says_so() {
     let suggested = saving_to(&mut window, None);
     click(&mut window, "Photo: cat.png");
     media(&mut window, &backend, "mxc://photo", png_bytes(40, 30));
-    click(&mut window, "Download");
+    launch(&mut window, "Download");
     let started = std::time::Instant::now();
     while suggested.lock().unwrap().is_empty() || disabled(&window, "Download") {
         assert!(started.elapsed().as_secs() < 20);
@@ -2630,7 +2639,7 @@ fn cancelling_the_save_dialog_does_nothing_and_a_failed_save_says_so() {
     }
     assert!(window.query_by_label("Could not save the file.").is_none());
     saving_to(&mut window, Some("/nonexistent/cat.png".into()));
-    click(&mut window, "Download");
+    launch(&mut window, "Download");
     wait_for(&mut window, "Could not save the file.");
 }
 
@@ -3009,4 +3018,226 @@ fn a_refused_text_is_sent_again_with_its_mentions() {
     press(&mut window, "Send again");
     let named = r#"1: "@Ana Example" names @Ana Example @ana"#;
     assert_eq!(requests(&backend), [named, named]);
+}
+
+// Downloading attachments
+
+const EVERY_KIND: [(&str, AttachmentKind, &str); 7] = [
+    ("image", AttachmentKind::Image, "cat.png"),
+    ("sticker", AttachmentKind::Sticker, "wave.webp"),
+    ("video", AttachmentKind::Video, "a.mp4"),
+    ("audio", AttachmentKind::Audio, "song.mp3"),
+    ("voice", AttachmentKind::Voice(3), "voice.ogg"),
+    ("document", AttachmentKind::File, "notes.pdf"),
+    ("program", AttachmentKind::File, "setup.exe"),
+];
+
+/// A conversation with one attachment in each message.
+fn with_every_kind() -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut history = messages("1", 1..8);
+    for (message, (id, kind, name)) in history.iter_mut().zip(EVERY_KIND) {
+        let still = (kind == AttachmentKind::Video).then_some("still");
+        message.attachments = vec![file(id, kind, name, still)];
+    }
+    window.set_size(eframe::egui::vec2(900.0, 2000.0));
+    window.run();
+    backend.answer(&mut window, "1", None, history, None);
+    (window, backend)
+}
+
+#[test]
+fn every_attachment_offers_download() {
+    let (window, _) = with_every_kind();
+    for (_, _, name) in EVERY_KIND {
+        window.get_by_label(&format!("Download {name}"));
+    }
+}
+
+/// Makes the save dialog answer `chosen`, and records what it was asked.
+fn choosing(window: &mut Window, chosen: Option<std::path::PathBuf>) -> Dialogs {
+    let dialogs = Dialogs::default();
+    let seen = dialogs.clone();
+    window.state_mut().saves.saver = Arc::new(move |name, folder| {
+        let asked = (name.to_owned(), folder.map(std::path::Path::to_owned));
+        seen.lock().unwrap().push(asked);
+        chosen.clone()
+    });
+    dialogs
+}
+
+type Dialogs = Arc<Mutex<Vec<(String, Option<std::path::PathBuf>)>>>;
+
+fn until(window: &mut Window, what: &str, done: impl Fn(&Window) -> bool) {
+    let started = std::time::Instant::now();
+    while !done(window) {
+        assert!(started.elapsed().as_secs() < 20, "never {what}");
+        window.step();
+    }
+}
+
+fn asked_for(backend: &Scripted, id: &str) -> usize {
+    let request = format!("media {id}");
+    backend.requests().iter().filter(|r| **r == request).count()
+}
+
+fn empty_scratch(name: &str) -> std::path::PathBuf {
+    let directory = scratch(name);
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+fn files_in(directory: &std::path::Path) -> Vec<String> {
+    let entries = std::fs::read_dir(directory).unwrap();
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_file_that_is_not_opened_is_saved_as_it_is_and_never_executable() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = empty_scratch("save-program");
+    let target = directory.join("setup.exe");
+    // Chosen over a program, once the dialog confirmed it.
+    std::fs::write(&target, b"old").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (mut window, backend) = with_every_kind();
+    let opened = Opened::default();
+    window.state_mut().files.opener = Arc::new(opened.clone());
+    let dialogs = choosing(&mut window, Some(target.clone()));
+    launch(&mut window, "Download setup.exe");
+    until(&mut window, "asked", |_| {
+        asked_for(&backend, "program") == 1
+    });
+    window.run();
+    window.get_by_label_contains("Open setup.exe, File · 2 KB, downloading");
+    assert_eq!(std::fs::read(&target).unwrap(), b"old");
+
+    media(&mut window, &backend, "program", (*b"new bytes").into());
+    until(&mut window, "saved", |_| {
+        std::fs::read(&target).unwrap() == b"new bytes"
+    });
+    let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0);
+    assert_eq!(files_in(&directory), ["setup.exe"]);
+    assert_eq!(dialogs.lock().unwrap()[0].0, "setup.exe");
+    assert!(opened.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cancelling_downloads_nothing() {
+    let (mut window, backend) = with_every_kind();
+    let dialogs = choosing(&mut window, None);
+    launch(&mut window, "Download notes.pdf");
+    until(&mut window, "asked", |_| dialogs.lock().unwrap().len() == 1);
+    // The next click is only taken once the answer is in.
+    until(&mut window, "settled", |window| {
+        !window.state().saves.busy(&AttachmentId::new("document"))
+    });
+    assert_eq!(asked_for(&backend, "document"), 0);
+}
+
+#[test]
+fn a_download_that_fails_says_so_and_leaves_no_partial_file() {
+    let directory = empty_scratch("save-failure");
+    // A folder in the way: the bytes are written and cannot take the name.
+    let target = directory.join("song.mp3");
+    std::fs::create_dir(&target).unwrap();
+    let (mut window, backend) = with_every_kind();
+    choosing(&mut window, Some(target));
+    let failed = |window: &Window| {
+        let label = "Open song.mp3, Audio · 2 KB, download failed";
+        window.query_by_label(label).is_some()
+    };
+    launch(&mut window, "Download song.mp3");
+    until(&mut window, "asked", |_| asked_for(&backend, "audio") == 1);
+    media(&mut window, &backend, "audio", (*b"song").into());
+    until(&mut window, "failed", failed);
+    assert_eq!(files_in(&directory), ["song.mp3"]);
+
+    // Asked again, the backend cannot bring it.
+    launch(&mut window, "Download song.mp3");
+    until(&mut window, "asked again", |_| {
+        asked_for(&backend, "audio") == 2
+    });
+    backend.emit(
+        &mut window,
+        DomainEvent::MediaFailed {
+            attachment: AttachmentId::new("audio"),
+            error: BackendError::Unavailable("offline".into()),
+        },
+    );
+    until(&mut window, "failed again", failed);
+}
+
+#[test]
+fn the_dialog_starts_in_the_last_folder_used_even_after_a_restart() {
+    let directory = empty_scratch("save-folder");
+    let kept = directory.join("config").join("save-folder");
+    let (mut window, backend) = with_every_kind();
+    window.state_mut().saves = crate::save::Saves::load(Some(kept.clone()));
+    let dialogs = choosing(&mut window, Some(directory.join("notes.pdf")));
+    launch(&mut window, "Download notes.pdf");
+    until(&mut window, "asked", |_| {
+        asked_for(&backend, "document") == 1
+    });
+    assert_eq!(dialogs.lock().unwrap()[0].1, None);
+
+    window.state_mut().saves = crate::save::Saves::load(Some(kept));
+    let dialogs = choosing(&mut window, None);
+    launch(&mut window, "Download cat.png");
+    until(&mut window, "asked", |_| dialogs.lock().unwrap().len() == 1);
+    assert_eq!(dialogs.lock().unwrap()[0].1, Some(directory));
+}
+
+#[test]
+fn a_download_does_not_replace_another_still_on_its_way() {
+    let directory = empty_scratch("save-collision");
+    let target = directory.join("same.bin");
+    let (mut window, backend) = with_every_kind();
+    let dialogs = choosing(&mut window, Some(target.clone()));
+    let first = AttachmentId::new("document");
+    let second = AttachmentId::new("program");
+    launch(&mut window, "Download notes.pdf");
+    until(&mut window, "asked", |_| {
+        asked_for(&backend, "document") == 1
+    });
+    launch(&mut window, "Download setup.exe");
+    until(&mut window, "refused", |window| {
+        window.state().saves.status(&second) == Some(crate::save::Status::Failed)
+    });
+    assert_eq!(dialogs.lock().unwrap().len(), 2);
+    assert_eq!(asked_for(&backend, "program"), 0);
+    media(&mut window, &backend, "document", (*b"first").into());
+    until(&mut window, "saved", |window| {
+        !window.state().saves.busy(&first)
+    });
+    assert_eq!(std::fs::read(&target).unwrap(), b"first");
+    assert_eq!(files_in(&directory), ["same.bin"]);
+}
+
+#[test]
+fn replacing_a_private_file_keeps_it_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = empty_scratch("save-private");
+    let target = directory.join("notes.pdf");
+    std::fs::write(&target, b"old").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (mut window, backend) = with_every_kind();
+    choosing(&mut window, Some(target.clone()));
+    launch(&mut window, "Download notes.pdf");
+    until(&mut window, "asked", |_| {
+        asked_for(&backend, "document") == 1
+    });
+    media(&mut window, &backend, "document", (*b"new").into());
+    until(&mut window, "saved", |_| {
+        std::fs::read(&target).unwrap() == b"new"
+    });
+    let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }

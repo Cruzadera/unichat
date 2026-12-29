@@ -18,6 +18,7 @@ use crate::{
     actions::{self, Action},
     files::{self, Files, Status},
     images::{Images, Picture},
+    save::{self, Saves},
     theme,
 };
 
@@ -38,6 +39,8 @@ pub(crate) enum Clicked {
     Open(Attachment),
     /// An image to preview.
     View(Attachment),
+    /// An attachment to save.
+    Download(Attachment),
 }
 
 /// Draws the message at the side of whoever sent it and returns where.
@@ -47,6 +50,7 @@ pub(crate) fn show(
     time: &str,
     images: &mut Images,
     files: &Files,
+    saves: &Saves,
 ) -> (Rect, Option<Clicked>) {
     let widest = ui.available_width() * MAX_WIDTH;
     let (job, links) = layout(&content(message), widest);
@@ -156,7 +160,7 @@ pub(crate) fn show(
     for (n, attachment) in cards.iter().enumerate() {
         let down = n as f32 * (card.y + QUOTE_GAP);
         let area = Rect::from_min_size(cards_at + vec2(0.0, down), card);
-        if sense_card(ui, message, attachment, area, files) {
+        if sense_card(ui, message, attachment, area, files, saves) {
             open = Some((*attachment).clone());
         }
         card_areas.push((*attachment, area));
@@ -188,9 +192,29 @@ pub(crate) fn show(
             if play.clicked() {
                 open = Some((*attachment).clone());
             }
-            videos.push((*area, files.status(&attachment.id)));
+            let (opening, saving) = (files.status(&attachment.id), saves.status(&attachment.id));
+            videos.push((*area, opening, saving));
             pictures.push(None);
         }
+    }
+    // Sensed after what they are on, so that the click is theirs.
+    let attached = card_areas
+        .iter()
+        .map(|(attachment, area)| (*attachment, card_button(*area)))
+        .chain(
+            photos
+                .iter()
+                .zip(&areas)
+                .map(|(a, area)| (*a, corner_button(*area))),
+        );
+    let mut downloads = Vec::new();
+    let mut download = None;
+    for (attachment, area) in attached {
+        let response = sense_download(ui, message, attachment, area);
+        if response.clicked() {
+            download = Some(attachment.clone());
+        }
+        downloads.push((attachment, response));
     }
     let pill = reactions(ui, message, bubble);
     let drawn = pill.map_or(bubble, |pill| bubble.union(pill));
@@ -198,6 +222,7 @@ pub(crate) fn show(
         .map(Clicked::Quote)
         .or(open.map(Clicked::Open))
         .or(view.map(Clicked::View))
+        .or(download.map(Clicked::Download))
         .or(action.map(Clicked::Action));
     if !ui.is_rect_visible(bubble) {
         return (drawn, clicked);
@@ -233,12 +258,21 @@ pub(crate) fn show(
         }
         images.belongs(&still.id, message);
         paint_photo(ui, &still, area, images, response);
+        // A video says it over its play button.
+        if attachment.kind != AttachmentKind::Video {
+            paint_saving(ui, area, saves.status(&attachment.id));
+        }
     }
-    for (area, status) in videos {
+    for (area, status, saving) in videos {
         paint_play(ui, area, status);
+        paint_saving(ui, area, saving);
     }
     for (attachment, area) in card_areas {
-        paint_card(ui, attachment, area, files.status(&attachment.id));
+        let (opening, saving) = (files.status(&attachment.id), saves.status(&attachment.id));
+        paint_card(ui, attachment, area, opening, saving);
+    }
+    for (_, response) in &downloads {
+        paint_download(ui, response);
     }
     if let Some(pill) = pill {
         paint_reactions(ui, message, pill);
@@ -319,6 +353,7 @@ fn sense_card(
     attachment: &Attachment,
     area: Rect,
     files: &Files,
+    saves: &Saves,
 ) -> bool {
     let id = ui
         .scope_id()
@@ -330,6 +365,11 @@ fn sense_card(
         Status::Downloading => ", downloading",
         Status::Failed => ", could not be opened",
     };
+    let state = match saves.status(&attachment.id) {
+        None => state,
+        Some(save::Status::Downloading) => ", downloading",
+        Some(save::Status::Failed) => ", download failed",
+    };
     let name = format!(
         "Open {}, {}{state}",
         safe_name(&attachment.file_name),
@@ -339,7 +379,78 @@ fn sense_card(
     response.clicked()
 }
 
-fn paint_card(ui: &Ui, attachment: &Attachment, area: Rect, status: Status) {
+/// The button that saves what a card holds, at its end.
+fn card_button(card: Rect) -> Rect {
+    let center = pos2(card.right() - 20.0, card.center().y);
+    Rect::from_center_size(center, Vec2::splat(DOWNLOAD))
+}
+
+/// The same over a picture, in its top corner.
+fn corner_button(picture: Rect) -> Rect {
+    let corner = picture.right_top() + vec2(-DOWNLOAD - 6.0, 6.0);
+    Rect::from_min_size(corner, Vec2::splat(DOWNLOAD))
+}
+
+fn sense_download(ui: &Ui, message: &Message, attachment: &Attachment, area: Rect) -> Response {
+    let id = ui
+        .scope_id()
+        .with(("download", message.id.as_str(), attachment.id.as_str()));
+    let response = ui
+        .interact(area, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Download");
+    let name = format!("Download {}", safe_name(&attachment.file_name));
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    response
+}
+
+fn paint_download(ui: &Ui, button: &Response) {
+    let painter = ui.painter();
+    let center = button.rect.center();
+    painter.circle_filled(center, DOWNLOAD / 2.0, theme::CONTENT.gamma_multiply(0.85));
+    if button.hovered() || button.has_focus() {
+        let stroke = Stroke::new(1.5, theme::ACCENT);
+        painter.circle_stroke(center, DOWNLOAD / 2.0, stroke);
+    }
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        "⬇",
+        theme::regular(14.0),
+        theme::TEXT,
+    );
+}
+
+/// What a picture says about being saved.
+fn paint_saving(ui: &Ui, area: Rect, status: Option<save::Status>) {
+    let note = match status {
+        None => return,
+        Some(save::Status::Downloading) => "Downloading…",
+        Some(save::Status::Failed) => "Download failed",
+    };
+    let painter = ui.painter();
+    let line = Rect::from_min_max(pos2(area.left(), area.bottom() - 20.0), area.max);
+    painter.rect_filled(
+        line,
+        CornerRadius::ZERO,
+        theme::CONTENT.gamma_multiply(0.85),
+    );
+    painter.text(
+        line.center(),
+        Align2::CENTER_CENTER,
+        note,
+        theme::regular(12.0),
+        theme::TEXT,
+    );
+}
+
+fn paint_card(
+    ui: &Ui,
+    attachment: &Attachment,
+    area: Rect,
+    status: Status,
+    saving: Option<save::Status>,
+) {
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     painter.rect_filled(area, CornerRadius::same(8), theme::CONTENT);
     let disc = pos2(area.left() + 28.0, area.center().y);
@@ -347,13 +458,13 @@ fn paint_card(ui: &Ui, attachment: &Attachment, area: Rect, status: Status) {
     painter.text(
         disc,
         Align2::CENTER_CENTER,
-        "⬇",
+        "📄",
         theme::regular(16.0),
         theme::ACCENT,
     );
     let at = pos2(area.left() + 56.0, area.center().y);
     // Shortened in the middle: the end says what kind of file it is.
-    let room = area.right() - at.x - 8.0;
+    let room = card_button(area).left() - at.x - 6.0;
     let name: Vec<char> = safe_name(&attachment.file_name).chars().collect();
     let layout = |text: String| painter.layout_no_wrap(text, theme::regular(14.0), theme::TEXT);
     let mut shown = layout(name.iter().collect());
@@ -372,6 +483,11 @@ fn paint_card(ui: &Ui, attachment: &Attachment, area: Rect, status: Status) {
         Status::Idle => detail(attachment),
         Status::Downloading => "Downloading…".into(),
         Status::Failed => "Could not be opened. Click to retry.".into(),
+    };
+    let below = match saving {
+        None => below,
+        Some(save::Status::Downloading) => "Downloading…".into(),
+        Some(save::Status::Failed) => "Download failed".into(),
     };
     painter.text(
         at + vec2(0.0, 2.0),
@@ -409,6 +525,9 @@ fn paint_play(ui: &Ui, area: Rect, status: Status) {
         theme::TEXT,
     );
 }
+
+/// The side of a download button.
+const DOWNLOAD: f32 = 26.0;
 
 /// The room a card takes.
 const CARD: f32 = 52.0;

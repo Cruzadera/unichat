@@ -17,6 +17,7 @@ mod notify;
 mod pins;
 mod preview;
 mod profiles;
+mod save;
 mod settings;
 mod shell;
 mod sidebar;
