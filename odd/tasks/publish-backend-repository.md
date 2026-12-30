@@ -15,7 +15,7 @@ Delivery: ask-on-risk. Runner: `gofmt -l cmd internal assets`, `make vet`, `make
 
 - T1 (S1-S4, inline): prepare `publish/dev` locally: personal commit identity, modification notice, no upstream publishing jobs. Status: done, committed as `c9b0522`, `0cc2c68` and `d5631a3` in the backend and independently verified without blockers.
 - T2 (S1, inline): record the backend repository in UniChat's docs. Status: done.
-- T3 (S1, S3, inline): complete the shallow history, create the public repository, push and check CI. Status: approved; repository created and `dev` pushed, CI of `454d905` pending.
+- T3 (S1, S3, inline): complete the shallow history, create the public repository, push and check CI. Status: done; repository created, `dev` pushed and CI of `454d905` green on Ubuntu and macOS.
 
 ## Log
 
@@ -30,3 +30,4 @@ Delivery: ask-on-risk. Runner: `gofmt -l cmd internal assets`, `make vet`, `make
 - L9 (2026-12-30): the owner confirmed two repositories with a single download: "me vale asi entonces, es sobre todo por la descarga". #105 only publishes the backend; bundling it and the QR login belong to other issues of #103. To check there: the recorded plan says a single RPM, while releases also ship an AppImage.
 - L10 (2026-12-30): the owner approved "Push, PR y merge". After `git fetch --unshallow`, gitleaks found nothing in the 847 commits scanned and none carries the work email. Upstream `dev` had moved 16 commits (to `ad4fc61`); the published branch keeps the verified base `95cacbe`, so updating from upstream is a follow-up.
 - L11 (2026-12-30): `Cruzadera/unichat-backend` is public with `dev` as default branch. The first CI run failed on Ubuntu in `TestPinsWrittenOnlyOnChange`: two refreshes of a chat ran at once, writing twice or leaving an unpinned message pinned (reproduced 9 times in 600 runs). Fixed with a per-chat lock (`3121f4f`, verified without blockers) and a regression test that fails without it (`454d905`), which also starts the 30 s timeout after the lock.
+- L12 (2026-12-30): CI run 52788598461 passed (test on Ubuntu and macOS, privacy). The macOS job passed on the third attempt: GitHub assigned no runner the first two times. Follow-ups outside #105: merge upstream `dev`, and review Dependabot's backend pull requests #1 and #2, which fail CI.
