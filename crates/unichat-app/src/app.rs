@@ -30,9 +30,11 @@ use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
     files::Files,
+    header,
     images::Images,
     import::Import,
     instance,
+    logout::Logout,
     notify::{Alert, Notifier, Silent},
     pins::Pins,
     preview::Preview,
@@ -78,6 +80,7 @@ pub(crate) struct UniChatApp {
     awaiting_latest: HashSet<ConversationId>,
     selected: Option<ConversationId>,
     log_out_requested: bool,
+    logout: Logout,
     settings: Settings,
     /// The offer to import profiles; `None` where there is nothing to read.
     import: Option<Import>,
@@ -136,6 +139,7 @@ impl UniChatApp {
             awaiting_latest: HashSet::new(),
             selected: None,
             log_out_requested: false,
+            logout: Logout::default(),
             settings,
             in_settings: false,
             typing: HashMap::new(),
@@ -479,34 +483,22 @@ impl UniChatApp {
                     .fill(theme::SIDEBAR)
                     .inner_margin(Margin::same(10)),
             )
-            .show(ui, |ui| {
-                Panel::bottom("account")
-                    .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
-                    .show(ui, |ui| self.show_account(ui));
-                self.show_sidebar(ui);
-            });
+            .show(ui, |ui| self.show_sidebar(ui));
         CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(theme::CONTENT)
-                    .inner_margin(Margin::same(16)),
-            )
+            .frame(Frame::new().fill(theme::CONTENT))
             .show(ui, |ui| {
                 if self.in_settings {
-                    ScrollArea::vertical().show(ui, |ui| {
-                        if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
-                            self.notifier.preview(sound);
-                        }
-                        if let Some(import) = &mut self.import {
-                            import.show(ui, |imported| {
-                                (self.profiles.add(imported.profiles), imported.left_out)
-                            });
-                        }
-                    });
+                    Frame::new()
+                        .inner_margin(Margin::same(16))
+                        .show(ui, |ui| self.show_settings(ui));
                 } else {
                     self.show_conversation(ui);
                 }
             });
+        if !self.in_settings {
+            self.logout.close();
+        }
+        self.log_out_requested |= self.logout.confirm(ui.ctx());
         // The history draws again once it has found its place.
         if ui.ctx().will_discard() {
             self.images.discard_wanted();
@@ -650,17 +642,17 @@ impl UniChatApp {
         }
     }
 
-    fn show_account(&mut self, ui: &mut Ui) {
-        if let Some(notice) = &self.notice {
-            ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if self.has_session {
-                self.log_out_requested |= ui.button("Log out").clicked();
+    fn show_settings(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical().show(ui, |ui| {
+            if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
+                self.notifier.preview(sound);
             }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(RichText::new(&self.user).color(theme::MUTED_TEXT)).truncate());
-            });
+            self.logout.show(ui, &self.user, self.has_session);
+            if let Some(import) = &mut self.import {
+                import.show(ui, |imported| {
+                    (self.profiles.add(imported.profiles), imported.left_out)
+                });
+            }
         });
     }
 
@@ -688,6 +680,9 @@ impl UniChatApp {
                 );
             });
         });
+        if let Some(notice) = &self.notice {
+            ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
+        }
         ui.add_space(6.0);
         ui.add(
             TextEdit::singleline(&mut self.query)
@@ -768,17 +763,22 @@ impl UniChatApp {
             .find(|conversation| Some(&conversation.id) == self.selected.as_ref());
         match selected {
             Some(conversation) => {
-                ui.heading(
-                    RichText::new(&conversation.name)
-                        .font(theme::semibold(18.0))
-                        .color(theme::TEXT),
-                );
                 let typers = self.typing.get(&conversation.id);
                 let writing = typers.and_then(|names| typing::line(names, &conversation.name));
-                if let Some(line) = &writing {
-                    ui.label(RichText::new(line).color(theme::ACCENT));
-                }
-                ui.separator();
+                let face = sidebar::face(&mut self.images, conversation);
+                let bar = Frame::new()
+                    .fill(theme::SIDEBAR)
+                    .inner_margin(Margin::symmetric(16, 0));
+                let top = Panel::top("header")
+                    .frame(bar)
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        header::show(ui, conversation, face.as_ref(), writing.as_deref());
+                    });
+                let under = top.response.rect;
+                ui.painter()
+                    .hline(under.x_range(), under.bottom() - 0.5, (1.0, theme::LINE));
                 if let Some(view) = &self.open {
                     let answering = self.composer.answering(&conversation.id);
                     let mut loaded = view.timeline.messages();
@@ -789,16 +789,25 @@ impl UniChatApp {
                         view.is_picking() || self.profiles.is_editing() || self.preview.is_open(),
                     );
                 }
-                let outgoing = Panel::bottom("composer")
+                let bottom = ui.max_rect().bottom();
+                let composer = Panel::bottom("composer")
                     .frame(Frame::new().inner_margin(Margin {
+                        left: 12,
+                        right: 12,
                         top: 8,
-                        ..Margin::ZERO
+                        bottom: 12,
                     }))
+                    .show_separator_line(false)
                     .show(ui, |ui| {
                         self.composer
                             .show(ui, &conversation.id, &conversation.members)
-                    })
-                    .inner;
+                    });
+                // A panel takes a frame to learn its height; do not show one
+                // where it hangs off the window or stops short of its end.
+                if (composer.response.rect.bottom() - bottom).abs() > 0.5 {
+                    ui.ctx().request_discard("the composer changed its height");
+                }
+                let outgoing = composer.inner;
                 if let Some(view) = &mut self.open {
                     if let Some(Outgoing {
                         body,
@@ -855,15 +864,24 @@ impl UniChatApp {
                             }
                         }
                     }
-                    view.show_pins(ui, &conversation.pinned);
-                    view.show(
-                        ui,
-                        &conversation.name,
-                        writing.is_some(),
-                        &mut self.images,
-                        &self.files,
-                        &self.saves,
-                    );
+                    // The scroll bar takes the rest of the right margin.
+                    let history = Frame::new().inner_margin(Margin {
+                        left: 20,
+                        right: 10,
+                        top: 8,
+                        bottom: 0,
+                    });
+                    CentralPanel::default().frame(history).show(ui, |ui| {
+                        view.show_pins(ui, &conversation.pinned);
+                        view.show(
+                            ui,
+                            &conversation.name,
+                            writing.is_some(),
+                            &mut self.images,
+                            &self.files,
+                            &self.saves,
+                        );
+                    });
                     match view.take_request() {
                         Some(Request::Reply(message)) => {
                             self.composer.reply_to(*message);

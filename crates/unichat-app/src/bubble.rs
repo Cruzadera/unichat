@@ -17,18 +17,25 @@ use unichat_store::safe_name;
 use crate::{
     actions::{self, Action},
     files::{self, Files, Status},
+    icons,
     images::{Images, Picture},
     save::{self, Saves},
     theme,
 };
 
-const PADDING: Vec2 = vec2(10.0, 7.0);
+const PADDING: Vec2 = vec2(11.0, 7.0);
 const TEXT_SIZE: f32 = 14.5;
 const TIME_SIZE: f32 = 11.0;
 /// That of the font at `TEXT_SIZE`; every glyph of a message has it.
 const LINE_HEIGHT: f32 = 17.0;
 /// Of the width of the timeline.
 const MAX_WIDTH: f32 = 0.7;
+/// What a bubble never goes past, however wide the window is.
+const WIDEST: f32 = 520.0;
+const NAME_SIZE: f32 = 12.5;
+const NAME_GAP: f32 = 2.0;
+/// Between the text and the time on its line.
+const TIME_GAP: f32 = 10.0;
 
 /// What a click on a bubble asks for.
 pub(crate) enum Clicked {
@@ -43,16 +50,28 @@ pub(crate) enum Clicked {
     Download(Attachment),
 }
 
-/// Draws the message at the side of whoever sent it and returns where.
+/// A message as drawn.
+pub(crate) struct Shown {
+    /// The bubble, its reactions included.
+    pub(crate) rect: Rect,
+    /// Where what was said starts, below the name of who said it: it stays put
+    /// when the name goes, as when older messages are loaded above.
+    pub(crate) body: f32,
+    pub(crate) clicked: Option<Clicked>,
+}
+
+/// Draws the message at the side of whoever sent it; `sender` is their name,
+/// when the bubble is to say it.
 pub(crate) fn show(
     ui: &mut Ui,
     message: &Message,
+    sender: Option<&str>,
     time: &str,
     images: &mut Images,
     files: &Files,
     saves: &Saves,
-) -> (Rect, Option<Clicked>) {
-    let widest = ui.available_width() * MAX_WIDTH;
+) -> Shown {
+    let widest = (ui.available_width() * MAX_WIDTH).min(WIDEST);
     let (job, links) = layout(&content(message), widest);
     let galley = ui.painter().layout_job(job);
     let quote = message
@@ -60,8 +79,17 @@ pub(crate) fn show(
         .as_ref()
         .map(|reply| Quoted::new(ui, reply, widest));
     let quote_size = quote.as_ref().map_or(Vec2::ZERO, Quoted::size);
+    let name = sender.map(|sender| {
+        let color = theme::sender(sender);
+        let mut job =
+            LayoutJob::simple_singleline(sender.into(), theme::semibold(NAME_SIZE), color);
+        job.wrap = TextWrapping::truncate_at_width((widest - 2.0 * PADDING.x).max(0.0));
+        ui.painter().layout_job(job)
+    });
+    let name_width = name.as_ref().map_or(0.0, |name| name.size().x);
+    let name_height = name.as_ref().map_or(0.0, |name| name.size().y + NAME_GAP);
     let footer = if message.edited {
-        format!("edited  {time}")
+        format!("edited {time}")
     } else {
         time.to_owned()
     };
@@ -86,15 +114,27 @@ pub(crate) fn show(
     } else {
         galley.size().y
     };
-    let size = vec2(
-        galley
-            .size()
-            .x
-            .max(time_galley.size().x)
-            .max(quote_size.x)
-            .max(photos_width),
-        text_height + time_galley.size().y + quote_size.y + photos_height + cards_height,
-    ) + 2.0 * PADDING;
+    // The time goes after the last line of text, where there is room for it.
+    let after = galley
+        .rows
+        .last()
+        .filter(|_| !galley.text().is_empty())
+        .map(|row| row.rect().right() + TIME_GAP + time_galley.size().x)
+        .filter(|&after| after <= widest - 2.0 * PADDING.x);
+    let footer_height = match after {
+        Some(_) => 0.0,
+        None => time_galley.size().y,
+    };
+    let width = galley
+        .size()
+        .x
+        .max(after.unwrap_or(time_galley.size().x))
+        .max(name_width)
+        .max(quote_size.x)
+        .max(photos_width);
+    let height =
+        name_height + quote_size.y + photos_height + cards_height + text_height + footer_height;
+    let size = vec2(width, height) + 2.0 * PADDING;
     let row = vec2(ui.available_width(), size.y);
     let (row, _) = ui.allocate_exact_size(row, Sense::hover());
     let left = if message.outgoing {
@@ -104,7 +144,8 @@ pub(crate) fn show(
     };
     let bubble = Rect::from_min_size(pos2(left, row.top()), size);
 
-    let photos_at = bubble.min + PADDING + vec2(0.0, quote_size.y);
+    let quote_top = bubble.min + PADDING + vec2(0.0, name_height);
+    let photos_at = quote_top + vec2(0.0, quote_size.y);
     let cards_at = photos_at + vec2(0.0, photos_height);
     let text_at = cards_at + vec2(0.0, cards_height);
     let mut go_to = None;
@@ -118,6 +159,18 @@ pub(crate) fn show(
         }
         actions::menu(&around, message, &mut action);
     }
+    // Before the text, so that a selection runs through both in order.
+    let name = name.map(|name| {
+        let id = ui.scope_id().with(("sender", message.id.as_str()));
+        let area = Rect::from_min_size(bubble.min + PADDING, name.size());
+        let response = ui.interact(area, id, Sense::click_and_drag());
+        let said = name.text().to_owned();
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
+        if !message.deleted {
+            actions::menu(&response, message, &mut action);
+        }
+        (name, response)
+    });
     let response = ui.interact(
         Rect::from_min_size(text_at, galley.size()),
         ui.scope_id().with(("message", message.id.as_str())),
@@ -139,7 +192,7 @@ pub(crate) fn show(
     });
     let quote_at = quote.as_ref().map(|quote| {
         let width = size.x - 2.0 * PADDING.x;
-        let area = Rect::from_min_size(bubble.min + PADDING, vec2(width, quote.height()));
+        let area = Rect::from_min_size(quote_top, vec2(width, quote.height()));
         if quote.sense(ui, message, area) {
             go_to = message.reply.as_ref().map(|reply| reply.to.clone());
         }
@@ -224,8 +277,13 @@ pub(crate) fn show(
         .or(view.map(Clicked::View))
         .or(download.map(Clicked::Download))
         .or(action.map(Clicked::Action));
+    let shown = Shown {
+        rect: drawn,
+        body: bubble.top() + name_height,
+        clicked,
+    };
     if !ui.is_rect_visible(bubble) {
-        return (drawn, clicked);
+        return shown;
     }
     let fill = if message.outgoing {
         theme::OUTGOING
@@ -243,10 +301,20 @@ pub(crate) fn show(
         && !message.deleted;
     if !bare {
         ui.painter()
-            .rect_filled(bubble, CornerRadius::same(10), fill);
+            .rect_filled(bubble, CornerRadius::same(theme::BUBBLE_RADIUS), fill);
+    }
+    if let Some((name, response)) = name {
+        let color = theme::sender(name.text());
+        let at = response.rect.min;
+        LabelSelectionState::label_text_selection(ui, &response, at, name, color, Stroke::NONE);
     }
     if let (Some(quote), Some(area)) = (quote, quote_at) {
-        quote.paint(ui, area);
+        let background = if message.outgoing {
+            theme::QUOTE_OUTGOING
+        } else {
+            theme::QUOTE_INCOMING
+        };
+        quote.paint(ui, area, background);
     }
     for ((attachment, area), response) in photos.iter().zip(areas).zip(pictures) {
         // A video is shown by its still picture.
@@ -277,8 +345,10 @@ pub(crate) fn show(
     if let Some(pill) = pill {
         paint_reactions(ui, message, pill);
     }
+    // Raised by a point beside text, whose baseline is higher.
+    let raised = vec2(0.0, if after.is_some() { 1.0 } else { 0.0 });
     ui.painter().galley(
-        bubble.max - PADDING - time_galley.size(),
+        bubble.max - PADDING - time_galley.size() - raised,
         time_galley,
         theme::MUTED_TEXT,
     );
@@ -291,7 +361,7 @@ pub(crate) fn show(
         Stroke::NONE,
     );
     follow_link(ui, response, &galley, &links, text_at.to_vec2());
-    (drawn, clicked)
+    shown
 }
 
 /// The room a picture takes.
@@ -412,13 +482,8 @@ fn paint_download(ui: &Ui, button: &Response) {
         let stroke = Stroke::new(1.5, theme::ACCENT);
         painter.circle_stroke(center, DOWNLOAD / 2.0, stroke);
     }
-    painter.text(
-        center,
-        Align2::CENTER_CENTER,
-        "⬇",
-        theme::regular(14.0),
-        theme::TEXT,
-    );
+    let area = Rect::from_center_size(center, Vec2::splat(15.0));
+    icons::paint(painter, area, icons::DOWNLOAD, theme::TEXT);
 }
 
 /// What a picture says about being saved.
@@ -452,17 +517,12 @@ fn paint_card(
     saving: Option<save::Status>,
 ) {
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
-    painter.rect_filled(area, CornerRadius::same(8), theme::CONTENT);
-    let disc = pos2(area.left() + 28.0, area.center().y);
-    painter.circle_filled(disc, 18.0, theme::ACCENT.gamma_multiply(0.25));
-    painter.text(
-        disc,
-        Align2::CENTER_CENTER,
-        "📄",
-        theme::regular(16.0),
-        theme::ACCENT,
-    );
-    let at = pos2(area.left() + 56.0, area.center().y);
+    let radius = CornerRadius::same(theme::CARD_RADIUS);
+    painter.rect_filled(area, radius, theme::CONTENT);
+    let center = pos2(area.left() + 21.0, area.center().y);
+    let icon = Rect::from_center_size(center, Vec2::splat(22.0));
+    icons::paint(&painter, icon, icons::FILE, theme::ACCENT);
+    let at = pos2(area.left() + 42.0, area.center().y);
     // Shortened in the middle: the end says what kind of file it is.
     let room = card_button(area).left() - at.x - 6.0;
     let name: Vec<char> = safe_name(&attachment.file_name).chars().collect();
@@ -612,7 +672,12 @@ impl Quoted {
             } else {
                 &quote.sender_name
             };
-            line(who, theme::semibold(QUOTE_SIZE), theme::ACCENT)
+            let color = if quote.outgoing {
+                theme::ACCENT
+            } else {
+                theme::sender(who)
+            };
+            line(who, theme::semibold(QUOTE_SIZE), color)
         });
         let text = quote.map_or("Original message not loaded", |quote| &quote.text);
         let text = line(text, theme::regular(QUOTE_SIZE), theme::MUTED_TEXT);
@@ -645,15 +710,17 @@ impl Quoted {
         response.on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
 
-    fn paint(self, ui: &Ui, area: Rect) {
+    fn paint(self, ui: &Ui, area: Rect, background: Color32) {
         let painter = ui.painter();
-        painter.rect_filled(area, CornerRadius::same(6), theme::FIELD);
+        let radius = CornerRadius::same(theme::QUOTE_RADIUS);
+        painter.rect_filled(area, radius, background);
         let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
         painter.rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
         let mut at = area.min + vec2(QUOTE_INSET, 4.0);
         if let Some(who) = self.who {
             let height = who.size().y;
-            painter.galley(at, who, theme::ACCENT);
+            // It carries its colour.
+            painter.galley(at, who, theme::TEXT);
             at.y += height;
         }
         painter.galley(at, self.text, theme::MUTED_TEXT);

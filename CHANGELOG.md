@@ -14,9 +14,13 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - A setting to announce a chat once and then keep it quiet for 10 minutes.
 - Typing `@` in a group lists its members, searched by name or, on WhatsApp, by phone number. The one chosen is mentioned on WhatsApp or Telegram.
 - Mentions in messages are highlighted by name instead of being links.
+- The open conversation has a header with its picture, name, network and whether it is a group; who is typing shows there.
 
 ### Changed
 
+- Messages take less room: the time sits at the end of the last line, the sender's name is inside the bubble in a colour of their own, messages of one person stay together, bubbles stay narrow in wide windows and dates are centred pills.
+- Messages are written in one rounded bar with buttons to attach, pick an emoji and send; its hint no longer wraps in a narrow window.
+- Log out moved to Settings, under Account, and asks before ending the session.
 - Several messages of a chat within 5 seconds are announced once.
 
 ## [0.1.0] - 2026-12-22

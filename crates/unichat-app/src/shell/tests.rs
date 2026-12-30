@@ -85,6 +85,22 @@ fn window_of(accounts: Arc<dyn Accounts>) -> Window {
         )
 }
 
+/// Asks to log out in Settings and confirms it.
+fn log_out(window: &mut Window) {
+    for label in ["Settings", "Log out…", "Log out"] {
+        let started = Instant::now();
+        while window.query_by_label(label).is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{label:?} never appeared"
+            );
+            window.step();
+        }
+        window.get_by_role_and_label(Role::Button, label).click();
+        window.step();
+    }
+}
+
 /// Runs frames until a widget whose name contains `label` appears.
 fn wait_for(window: &mut Window, label: &str) {
     let started = Instant::now();
@@ -232,7 +248,7 @@ fn logging_out_ends_and_forgets_the_session() {
     let mut window = window(&store);
     log_in(&mut window, &server, PASSWORD);
     wait_for(&mut window, "María Sample");
-    window.get_by_label("Log out").click();
+    log_out(&mut window);
     wait_for(&mut window, "Address");
     assert_eq!(server.logouts(), 1);
     assert!(store.is_empty());
@@ -246,7 +262,7 @@ fn logging_out_forgets_the_session_before_the_backend_answers() {
     log_in(&mut window, &server, PASSWORD);
     wait_for(&mut window, "María Sample");
     server.hold_logouts();
-    window.get_by_label("Log out").click();
+    log_out(&mut window);
     wait_for(&mut window, "Logging out");
     wait_until_empty(&store);
 }
@@ -255,7 +271,9 @@ fn logging_out_forgets_the_session_before_the_backend_answers() {
 fn synthetic_data_offers_no_logout() {
     let mut window = window_of(Arc::new(SyntheticAccounts));
     wait_for(&mut window, "María Sample");
-    assert!(window.query_by_label("Log out").is_none());
+    window.get_by_label("Settings").click();
+    wait_for(&mut window, "Account");
+    assert!(window.query_by_label_contains("Log out").is_none());
 }
 
 fn wait_until_empty(store: &MemoryStore) {

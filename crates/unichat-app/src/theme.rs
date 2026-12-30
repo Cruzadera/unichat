@@ -24,6 +24,9 @@ const YELLOW: Color32 = rgb(0xf9e2af);
 const PEACH: Color32 = rgb(0xfab387);
 const GREEN: Color32 = rgb(0xa6e3a1);
 const BLUE: Color32 = rgb(0x89b4fa);
+const MAUVE: Color32 = rgb(0xcba6f7);
+const PINK: Color32 = rgb(0xf5c2e7);
+const TEAL: Color32 = rgb(0x94e2d5);
 
 pub(crate) const SIDEBAR: Color32 = MANTLE;
 pub(crate) const CONTENT: Color32 = BASE;
@@ -41,6 +44,37 @@ pub(crate) const INCOMING: Color32 = SURFACE0;
 /// The accent, faint over the content.
 pub(crate) const OUTGOING: Color32 = rgb(0x45_4142);
 pub(crate) const AVATAR: Color32 = SURFACE1;
+/// Between a header and what is under it.
+pub(crate) const LINE: Color32 = SURFACE0;
+/// Behind a quote: apart from the bubble it is in.
+pub(crate) const QUOTE_INCOMING: Color32 = BASE;
+pub(crate) const QUOTE_OUTGOING: Color32 = SURFACE0;
+/// Behind a drawn button under the pointer.
+pub(crate) const CONTROL_HOVERED: Color32 = SURFACE1;
+/// Behind the date between the messages of two days.
+pub(crate) const PILL: Color32 = SURFACE0;
+
+pub(crate) const BUBBLE_RADIUS: u8 = 14;
+/// Cards inside a bubble.
+pub(crate) const CARD_RADIUS: u8 = 10;
+pub(crate) const QUOTE_RADIUS: u8 = 6;
+/// Drawn buttons.
+pub(crate) const CONTROL_RADIUS: u8 = 10;
+pub(crate) const PILL_RADIUS: u8 = 10;
+/// The bar messages are written in.
+pub(crate) const BAR_RADIUS: u8 = 24;
+
+/// What the names of the people in a conversation are told apart by.
+const SENDERS: [Color32; 6] = [MAUVE, GREEN, BLUE, PINK, PEACH, TEAL];
+
+/// The colour of a person's name, the same one every time.
+pub(crate) fn sender(name: &str) -> Color32 {
+    // FNV-1a: the standard library's hash may change between releases.
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    SENDERS[hash as usize % SENDERS.len()]
+}
 
 /// The badge for a network: its colour and short text. `None` when unknown.
 pub(crate) fn network_badge(network: Network) -> Option<(Color32, &'static str)> {
@@ -123,7 +157,11 @@ mod tests {
 
     #[test]
     fn every_text_can_be_read_on_what_it_is_drawn_on() {
-        for (text, under) in [
+        // Names, in a bubble and in the quote of either kind of bubble.
+        let names = SENDERS.iter().flat_map(|&name| {
+            [INCOMING, QUOTE_INCOMING, QUOTE_OUTGOING].map(|under| (name, under))
+        });
+        let pairs = [
             (TEXT, SIDEBAR),
             (TEXT, CONTENT),
             (TEXT, FIELD),
@@ -139,7 +177,19 @@ mod tests {
             (ON_ACCENT, ACCENT),
             (ON_ACCENT, GREEN),
             (ON_ACCENT, BLUE),
-        ] {
+            (ON_ACCENT, WARNING),
+            (ACCENT, SIDEBAR),
+            (ACCENT, QUOTE_OUTGOING),
+            (ACCENT, QUOTE_INCOMING),
+            (WARNING, SIDEBAR),
+            (MUTED_TEXT, CONTENT),
+            (MUTED_TEXT, FIELD),
+            (MUTED_TEXT, PILL),
+            (MUTED_TEXT, QUOTE_INCOMING),
+            (MUTED_TEXT, QUOTE_OUTGOING),
+            (TEXT, CONTROL_HOVERED),
+        ];
+        for (text, under) in pairs.into_iter().chain(names) {
             let ratio = contrast(text, under);
             assert!(ratio >= 4.5, "{text:?} on {under:?}: {ratio}");
         }

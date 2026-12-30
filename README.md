@@ -87,7 +87,7 @@ To see the window with invented conversations and nothing else:
 cargo run -p unichat-app -- --synthetic
 ```
 
-To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out.
+To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out from Settings.
 
 ```sh
 cargo run -p fake-homeserver

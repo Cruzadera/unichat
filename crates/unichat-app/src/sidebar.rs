@@ -57,14 +57,7 @@ pub(crate) fn conversations(
                 let pinned = pins.contains(&conversation.id);
                 let writing = writing.as_deref();
                 // Asked for only here, where the row is on screen.
-                let avatar = conversation.avatar.as_ref();
-                let face = avatar.and_then(|id| {
-                    images.portrait(id, &conversation.id);
-                    match images.see(id) {
-                        Picture::Ready(texture) => Some(texture.clone()),
-                        Picture::Loading | Picture::Failed => None,
-                    }
-                });
+                let face = face(images, conversation);
                 let face = face.as_ref();
                 let response = row(ui, conversation, face, is_selected, pinned, now, writing);
                 let mut action = response.clicked().then_some(RowAction::Open);
@@ -88,6 +81,17 @@ pub(crate) fn conversations(
         },
     );
     chosen
+}
+
+/// The picture of `conversation`, asked for if it has one not here yet. Call
+/// only for what is on screen.
+pub(crate) fn face(images: &mut Images, conversation: &Conversation) -> Option<TextureHandle> {
+    let avatar = conversation.avatar.as_ref()?;
+    images.portrait(avatar, &conversation.id);
+    match images.see(avatar) {
+        Picture::Ready(texture) => Some(texture.clone()),
+        Picture::Loading | Picture::Failed => None,
+    }
 }
 
 fn row(
@@ -129,7 +133,14 @@ fn row(
     }
 
     let avatar = pos2(rect.left() + PADDING + AVATAR_RADIUS, rect.center().y);
-    paint_avatar(&painter, avatar, conversation, face, background);
+    paint_avatar(
+        &painter,
+        avatar,
+        AVATAR_RADIUS,
+        conversation,
+        face,
+        background,
+    );
 
     let left = avatar.x + AVATAR_RADIUS + 12.0;
     let right = rect.right() - PADDING;
@@ -205,9 +216,12 @@ fn accessible_name(conversation: &Conversation, pinned: bool, writing: Option<&s
     name
 }
 
-fn paint_avatar(
+/// The round picture or initials of a conversation, with the badge of its
+/// network ringed in the colour `behind`.
+pub(crate) fn paint_avatar(
     painter: &Painter,
     center: Pos2,
+    radius: f32,
     conversation: &Conversation,
     face: Option<&TextureHandle>,
     behind: Color32,
@@ -217,25 +231,22 @@ fn paint_avatar(
         let size = face.resolution_vec2();
         let side = size.x.min(size.y).max(1.0);
         let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(side / size.x, side / size.y));
-        let area = Rect::from_center_size(center, Vec2::splat(AVATAR_RADIUS * 2.0));
-        let shape = RectShape::filled(
-            area,
-            CornerRadius::same(AVATAR_RADIUS as u8),
-            Color32::WHITE,
-        );
+        let area = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+        let shape = RectShape::filled(area, CornerRadius::same(radius as u8), Color32::WHITE);
         painter.add(shape.with_texture(face.id(), uv));
     } else {
-        painter.circle_filled(center, AVATAR_RADIUS, theme::AVATAR);
+        painter.circle_filled(center, radius, theme::AVATAR);
         painter.text(
             center,
             Align2::CENTER_CENTER,
             initials(&conversation.name),
-            theme::semibold(14.0),
+            theme::semibold((radius * 2.0 / 3.0).round()),
             theme::TEXT,
         );
     }
     if let Some((color, text)) = theme::network_badge(conversation.network) {
-        let badge = Rect::from_center_size(center + vec2(14.0, 14.0), vec2(22.0, 14.0));
+        let corner = Vec2::splat(radius * 2.0 / 3.0);
+        let badge = Rect::from_center_size(center + corner, vec2(22.0, 14.0));
         // The ring separates the badge from the avatar.
         painter.rect_filled(badge.expand(2.0), CornerRadius::same(9), behind);
         painter.rect_filled(badge, CornerRadius::same(7), color);

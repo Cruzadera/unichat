@@ -137,20 +137,24 @@ fn window_set(
     backend: Box<dyn MessagingBackend>,
     settings: Settings,
 ) -> Harness<'static, UniChatApp> {
+    window_for(account(backend), settings)
+}
+
+/// An account without a session, as with synthetic data.
+fn account(backend: Box<dyn MessagingBackend>) -> Account {
+    Account {
+        user: "Synthetic owner".into(),
+        backend,
+        has_session: false,
+        notice: None,
+    }
+}
+
+fn window_for(account: Account, settings: Settings) -> Harness<'static, UniChatApp> {
     plain_emoji();
     let ctx = Context::default();
     theme::install(&ctx);
-    let app = UniChatApp::new(
-        &ctx,
-        Account {
-            user: "Synthetic owner".into(),
-            backend,
-            has_session: false,
-            notice: None,
-        },
-        settings,
-    )
-    .unwrap();
+    let app = UniChatApp::new(&ctx, account, settings).unwrap();
     let mut themed = false;
     let mut harness = Harness::builder()
         .allow_missing_glyphs()
@@ -785,6 +789,130 @@ fn the_synthetic_history_can_be_read() {
     assert!((0.0..600.0).contains(&top_of(&window, "See you at the station!")));
 }
 
+// Header and bubbles
+
+/// The conversation `id` of `both_networks`, now as a group or not.
+fn regrouped(id: usize, is_group: bool) -> DomainEvent {
+    let mut conversation = both_networks().remove(id - 1);
+    conversation.is_group = is_group;
+    DomainEvent::ConversationUpdated(conversation)
+}
+
+#[test]
+fn the_header_says_the_network_and_whether_it_is_a_group() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    window.get_by_label("WhatsApp");
+    backend.emit(&mut window, regrouped(1, true));
+    window.get_by_label("WhatsApp · Group");
+
+    open(&mut window, RUST);
+    window.get_by_label("Telegram");
+    backend.emit(&mut window, regrouped(2, true));
+    window.get_by_label("Telegram · Group");
+    // Who is writing takes the place of that line.
+    backend.emit(&mut window, typing("2", &["Ada"]));
+    window.get_by_label("Ada is typing…");
+    assert!(window.query_by_label("Telegram · Group").is_none());
+    backend.emit(&mut window, typing("2", &[]));
+    window.get_by_label("Telegram · Group");
+
+    open(&mut window, "Unlabelled Room");
+    assert!(window.query_by_label("Group").is_none());
+    backend.emit(&mut window, regrouped(3, true));
+    window.get_by_label("Group");
+}
+
+#[test]
+fn the_sender_name_is_inside_the_first_bubble_of_a_run() {
+    let (mut window, backend) = scripted();
+    open(&mut window, RUST);
+    backend.answer(&mut window, "2", None, messages("2", 1..3), None);
+    // Once for the two messages, over the text of the first and as far in.
+    let name = window.get_by_label("Sam").rect();
+    let text = window.get_by_label_contains("Message 1.").rect();
+    assert!((name.left() - text.left()).abs() < 1.0, "{name:?} {text:?}");
+    let gap = text.top() - name.bottom();
+    assert!((0.0..6.0).contains(&gap), "{name:?} {text:?}");
+}
+
+#[test]
+fn short_messages_keep_the_time_on_their_line_and_runs_sit_close() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut other = message("1", 4);
+    other.sender = ContactId::new("ada");
+    other.sender_name = "Ada".into();
+    let mut history = messages("1", 1..3);
+    history.push(other);
+    backend.answer(&mut window, "1", None, history, None);
+    let top = |text: &str| top_of(&window, text);
+    // One line of text and its padding each, 2 apart.
+    let run = top("Message 2.") - top("Message 1.");
+    assert!((32.0..35.0).contains(&run), "{run}");
+    // Another sender: 10 apart, with the padding of both bubbles.
+    let name = window.get_by_label("Ada").rect();
+    let change = name.top() - window.get_by_label_contains("Message 2.").rect().bottom();
+    assert!((23.0..26.0).contains(&change), "{change}");
+}
+
+#[test]
+fn a_bubble_stays_narrow_in_a_wide_window() {
+    let (mut window, backend) = scripted();
+    window.set_size(vec2(1600.0, 600.0));
+    window.run();
+    open(&mut window, MARIA);
+    let mut long = message("1", 1);
+    long.body = "word ".repeat(200);
+    backend.answer(&mut window, "1", None, vec![long], None);
+    let width = window.get_by_label_contains("word word").rect().width();
+    // 520 at most, padding included.
+    assert!((400.0..=498.0).contains(&width), "{width}");
+}
+
+// Log out
+
+fn signed_in() -> Window {
+    let account = Account {
+        has_session: true,
+        ..account(Box::new(SyntheticBackend::new(both_networks())))
+    };
+    window_for(account, Settings::load(None))
+}
+
+#[test]
+fn logging_out_is_asked_from_settings_and_confirmed() {
+    let mut window = signed_in();
+    assert!(window.query_by_label("Synthetic owner").is_none());
+    assert!(window.query_by_label("Log out…").is_none());
+    press(&mut window, "Settings");
+    window.get_by_label("Account");
+    window.get_by_label("Synthetic owner");
+
+    press(&mut window, "Log out…");
+    assert!(!window.state().wants_to_log_out());
+    press(&mut window, "Cancel");
+    assert!(window.query_by_label("Log out").is_none());
+    assert!(!window.state().wants_to_log_out());
+
+    press(&mut window, "Log out…");
+    window.key_press(Key::Escape);
+    window.run();
+    assert!(window.query_by_label("Log out").is_none());
+
+    press(&mut window, "Log out…");
+    press(&mut window, "Log out");
+    assert!(window.state().wants_to_log_out());
+}
+
+#[test]
+fn without_a_session_no_log_out_is_offered() {
+    let (mut window, _) = scripted();
+    press(&mut window, "Settings");
+    window.get_by_label("Synthetic owner");
+    assert!(window.query_by_label("Log out…").is_none());
+}
+
 // Composer
 
 impl Scripted {
@@ -964,6 +1092,20 @@ fn the_field_fills_the_row_under_the_messages() {
 }
 
 #[test]
+fn the_composer_holds_attach_emoji_field_and_send_in_order() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    let [attach, emoji, field, send] =
+        ["Attach files", "Emoji", "Message", "Send"].map(|label| window.get_by_label(label).rect());
+    assert!(attach.right() <= emoji.left(), "{attach:?} {emoji:?}");
+    assert!(emoji.right() <= field.left(), "{emoji:?} {field:?}");
+    assert!(field.right() <= send.left(), "{field:?} {send:?}");
+    for label in ["Attach files", "Emoji", "Send"] {
+        window.get_by_role_and_label(Role::Button, label);
+    }
+}
+
+#[test]
 fn a_chosen_emoji_replaces_the_selection() {
     let (mut window, _) = scripted();
     open(&mut window, MARIA);
@@ -989,6 +1131,8 @@ fn the_composer_fits_the_smallest_window() {
     let field = window.get_by_label("Message").rect();
     assert!(send.right() <= 480.0, "{send:?}");
     assert!(field.width() > 80.0, "{field:?}");
+    // The hint of the empty field stays on one line.
+    assert!(field.height() < 40.0, "{field:?}");
 }
 
 // Read markers
