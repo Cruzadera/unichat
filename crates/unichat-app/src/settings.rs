@@ -2,10 +2,13 @@
 
 use std::{env, fs, io, path::PathBuf};
 
-use eframe::egui::{Checkbox, ComboBox, RichText, Ui};
+use eframe::egui::{
+    Align, Button, ComboBox, CornerRadius, Frame, Label, Layout, Rect, Response, RichText, Role,
+    Sense, Stroke, StrokeKind, Ui, UiBuilder, Visuals, WidgetInfo, pos2, vec2,
+};
 use unichat_core::{Cue, RepeatLimit};
 
-use crate::{notify::Sound, startup::Startup, theme};
+use crate::{composer, notify::Sound, startup::Startup, theme};
 
 const RECEIPTS: &str = "send_read_receipts";
 const TYPING: &str = "send_typing";
@@ -85,7 +88,156 @@ fn saved_as<T: PartialEq>(value: &T, choices: &[(T, &'static str, &str)]) -> &'s
     found.map_or("", |(_, saved, _)| saved)
 }
 
-/// A labelled list of `choices`; says whether another was chosen.
+/// Between the edges of a card and what is in it.
+const PADDING: f32 = 14.0;
+/// The least height of a row of a card.
+const ROW_HEIGHT: f32 = 40.0;
+const SWITCH: eframe::egui::Vec2 = vec2(34.0, 20.0);
+
+/// The buttons and lists of a card or a dialog, told apart from what is behind.
+pub(crate) fn control_visuals(visuals: &mut Visuals) {
+    let widgets = &mut visuals.widgets;
+    let radius = CornerRadius::same(theme::BUTTON_RADIUS);
+    let edge = Stroke::new(1.0, theme::KEY_EDGE);
+    for (widget, stroke) in [
+        (&mut widgets.inactive, Stroke::NONE),
+        (&mut widgets.hovered, edge),
+        (&mut widgets.active, edge),
+        (&mut widgets.open, edge),
+    ] {
+        widget.bg_fill = theme::CONTROL_HOVERED;
+        widget.weak_bg_fill = theme::CONTROL_HOVERED;
+        widget.bg_stroke = stroke;
+        widget.corner_radius = radius;
+    }
+}
+
+/// A group of settings: its title and, under it, a card of rows.
+pub(crate) fn card(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(title)
+                .font(theme::bold(12.0))
+                .color(theme::ACCENT),
+        );
+    });
+    ui.add_space(4.0);
+    Frame::new()
+        .fill(theme::FIELD)
+        .corner_radius(theme::GROUP_RADIUS)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.spacing_mut().button_padding = vec2(12.0, 5.0);
+            ui.spacing_mut().interact_size.y = 28.0;
+            control_visuals(ui.visuals_mut());
+            rows(ui);
+        });
+    ui.add_space(10.0);
+}
+
+/// The line between two rows of a card.
+pub(crate) fn divider(ui: &mut Ui) {
+    let size = vec2(ui.available_width(), 1.0);
+    let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter()
+        .hline(line.x_range(), line.center().y, (1.0, theme::OUTLINE));
+}
+
+/// Who tells a screen reader the title of a row.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Titled {
+    /// A label of its own.
+    ByItself,
+    /// The control, which has it as its name: it is only painted.
+    ByControl,
+}
+
+/// A row of a card: `title`, with the lines of `help` under it, and at the
+/// right `control`, for which `room` points are kept.
+pub(crate) fn row(
+    ui: &mut Ui,
+    (title, titled): (&str, Titled),
+    help: &[&str],
+    room: f32,
+    sense: Sense,
+    control: impl FnOnce(&mut Ui),
+) -> Response {
+    let width = ui.available_width();
+    let text_width = (width - 3.0 * PADDING - room).max(60.0);
+    let layout = |text: &str, size, color| {
+        ui.painter()
+            .layout(text.into(), theme::regular(size), color, text_width)
+    };
+    let title = layout(title, 14.0, theme::TEXT);
+    let help: Vec<_> = help
+        .iter()
+        .map(|line| layout(line, 12.0, theme::MUTED_TEXT))
+        .collect();
+    let text_height = title.size().y + help.iter().map(|line| line.size().y).sum::<f32>();
+    let height = (text_height + 8.0).max(ROW_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+
+    let left = rect.left() + PADDING;
+    let mut top = rect.center().y - text_height / 2.0;
+    if titled == Titled::ByControl {
+        ui.painter()
+            .galley(pos2(left, top), title.clone(), theme::TEXT);
+        top += title.size().y;
+    }
+    let text = Rect::from_min_size(pos2(left, top), vec2(text_width, text_height));
+    let mut lines = ui.new_child(UiBuilder::new().max_rect(text));
+    let labelled = (titled == Titled::ByItself).then_some(title);
+    for galley in labelled.into_iter().chain(help) {
+        let area = Rect::from_min_size(pos2(left, top), galley.size());
+        top = area.bottom();
+        lines.put(area, Label::new(galley).selectable(false));
+    }
+
+    let right = rect.right() - PADDING;
+    let area = Rect::from_min_max(pos2(right - room, rect.top()), pos2(right, rect.bottom()));
+    let layout = Layout::right_to_left(Align::Center);
+    control(&mut ui.new_child(UiBuilder::new().max_rect(area).layout(layout)));
+    response
+}
+
+/// A row that turns `on` on and off; the whole of it is the switch.
+pub(crate) fn switch(ui: &mut Ui, title: &str, help: &[&str], on: &mut bool) -> Response {
+    let enabled = ui.is_enabled();
+    let title_of = (title, Titled::ByControl);
+    let mut response = row(ui, title_of, help, SWITCH.x, Sense::click(), |_| {});
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, enabled, *on, title));
+    let right = response.rect.right() - PADDING;
+    let track = Rect::from_min_size(
+        pos2(right - SWITCH.x, response.rect.center().y - SWITCH.y / 2.0),
+        SWITCH,
+    );
+    let (fill, knob, at) = if *on {
+        (theme::ACCENT, theme::ON_ACCENT, track.right() - 10.0)
+    } else {
+        (
+            theme::CONTROL_HOVERED,
+            theme::MUTED_TEXT,
+            track.left() + 10.0,
+        )
+    };
+    let painter = ui.painter();
+    painter.rect_filled(track, CornerRadius::same(10), fill);
+    painter.circle_filled(pos2(at, track.center().y), 7.0, knob);
+    if response.has_focus() {
+        let stroke = Stroke::new(1.5, theme::ACCENT);
+        let around = track.expand(3.0);
+        painter.rect_stroke(around, CornerRadius::same(13), stroke, StrokeKind::Inside);
+    }
+    response
+}
+
+/// A list of `choices` named `label`; says whether another was chosen.
 fn pick<T: Copy + PartialEq>(
     ui: &mut Ui,
     label: &str,
@@ -94,23 +246,16 @@ fn pick<T: Copy + PartialEq>(
 ) -> bool {
     let before = *value;
     let shown = choices.iter().find(|(choice, _, _)| choice == value);
-    ComboBox::from_label(label)
+    let list = ComboBox::from_id_salt(label)
         .selected_text(shown.map_or("", |(_, _, shown)| shown))
         .show_ui(ui, |ui| {
             for (choice, _, name) in choices {
                 ui.selectable_value(value, *choice, *name);
             }
         });
+    ui.ctx()
+        .accesskit_node_builder(list.response.id, |node| node.set_label(label));
     *value != before
-}
-
-/// The title of a group of settings.
-pub(crate) fn section(ui: &mut Ui, title: &str) {
-    ui.label(
-        RichText::new(title)
-            .font(theme::semibold(14.0))
-            .color(theme::ACCENT),
-    );
 }
 
 pub(crate) struct Settings {
@@ -253,101 +398,87 @@ impl Settings {
             .map(|error| format!("The settings could not be saved: {error}"));
     }
 
-    /// Draws the page; returns a sound asked to be heard.
+    /// Draws its groups of the page; returns a sound asked to be heard.
     pub(crate) fn show<'a>(
         &mut self,
         ui: &mut Ui,
         profiles: impl Iterator<Item = &'a str>,
     ) -> Option<Sound> {
-        ui.heading(
-            RichText::new("Settings")
-                .font(theme::semibold(18.0))
-                .color(theme::TEXT),
-        );
-        ui.separator();
-        ui.add_space(8.0);
-        section(ui, "Privacy");
-        let receipts = ui.checkbox(&mut self.send_read_receipts, "Send read receipts");
-        ui.label(
-            RichText::new("Let people see when you read their messages.")
-                .font(theme::regular(12.0))
-                .color(theme::MUTED_TEXT),
-        );
-        if !self.send_read_receipts {
-            // The backend tells no one, not even the owner's phone.
-            ui.label(
-                RichText::new("While off, chats read here stay unread on your phone.")
-                    .font(theme::regular(12.0))
-                    .color(theme::MUTED_TEXT),
-            );
-        }
-        ui.add_space(8.0);
-        let typing = ui.checkbox(&mut self.send_typing, "Show when you are typing");
-        ui.add_space(12.0);
-        section(ui, "Notifications");
-        let notify = ui.checkbox(&mut self.notifications, "Desktop notifications");
-        let preview = ui.add_enabled(
-            self.notifications,
-            Checkbox::new(&mut self.notification_preview, "Show message text"),
-        );
-        let mut heard = None;
         let mut changed = false;
-        ui.add_enabled_ui(self.notifications, |ui| {
-            for (label, cue) in [
-                ("Message sound", Cue::Message),
-                ("Mention sound", Cue::Mention),
-            ] {
-                ui.horizontal(|ui| {
-                    let value = match cue {
-                        Cue::Message => &mut self.message_sound,
-                        Cue::Mention => &mut self.mention_sound,
-                    };
-                    changed |= pick(ui, label, value, &SOUNDS);
-                    let sound = self.sound(cue);
-                    let play = ui.add_enabled_ui(sound.is_some(), |ui| {
-                        ui.button(format!("Play {}", label.to_lowercase()))
-                    });
-                    if play.inner.clicked() {
-                        heard = sound;
-                    }
-                });
+        card(ui, "Privacy", |ui| {
+            let mut help = vec!["Let people see when you read their messages."];
+            if !self.send_read_receipts {
+                // The backend tells no one, not even the owner's phone.
+                help.push("While off, chats read here stay unread on your phone.");
             }
-            changed |= ui
-                .checkbox(&mut self.group_sounds, "Play sounds for group messages")
-                .changed();
-            ui.label(
-                RichText::new("When off, only mentions and replies to you make a sound.")
-                    .font(theme::regular(12.0))
-                    .color(theme::MUTED_TEXT),
-            );
-            changed |= pick(
-                ui,
-                "Limit repeat notifications",
-                &mut self.limit_repeats,
-                &LIMITS,
-            );
-            ui.label(
-                RichText::new(
-                    "After one notification, a chat stays quiet for 10 minutes. \
-                     Reading it resets this. Mentions and replies to you still notify.",
-                )
-                .font(theme::regular(12.0))
-                .color(theme::MUTED_TEXT),
-            );
+            let receipts = &mut self.send_read_receipts;
+            changed |= switch(ui, "Send read receipts", &help, receipts).changed();
+            divider(ui);
+            let typing = &mut self.send_typing;
+            changed |= switch(ui, "Show when you are typing", &[], typing).changed();
         });
-        if changed
-            || receipts.changed()
-            || typing.changed()
-            || notify.changed()
-            || preview.changed()
-        {
+        let mut heard = None;
+        card(ui, "Notifications", |ui| {
+            let notifications = &mut self.notifications;
+            changed |= switch(ui, "Desktop notifications", &[], notifications).changed();
+            ui.add_enabled_ui(self.notifications, |ui| {
+                divider(ui);
+                let preview = &mut self.notification_preview;
+                changed |= switch(ui, "Show message text", &[], preview).changed();
+                for (label, cue) in [
+                    ("Message sound", Cue::Message),
+                    ("Mention sound", Cue::Mention),
+                ] {
+                    divider(ui);
+                    let title = (label, Titled::ByControl);
+                    row(ui, title, &[], 210.0, Sense::hover(), |ui| {
+                        // From the right: the button, then the list.
+                        let sound = self.sound(cue);
+                        let play = ui.add_enabled(sound.is_some(), Button::new("Play"));
+                        let name = format!("Play {}", label.to_lowercase());
+                        composer::name(ui, &play, Role::Button, &name);
+                        if play.clicked() {
+                            heard = sound;
+                        }
+                        let value = match cue {
+                            Cue::Message => &mut self.message_sound,
+                            Cue::Mention => &mut self.mention_sound,
+                        };
+                        changed |= pick(ui, label, value, &SOUNDS);
+                    });
+                }
+                divider(ui);
+                changed |= switch(
+                    ui,
+                    "Play sounds for group messages",
+                    &["When off, only mentions and replies to you make a sound."],
+                    &mut self.group_sounds,
+                )
+                .changed();
+                divider(ui);
+                let label = "Limit repeat notifications";
+                row(
+                    ui,
+                    (label, Titled::ByControl),
+                    &[
+                        "After one notification, a chat stays quiet for 10 minutes. \
+                       Reading it resets this. Mentions and replies to you still notify.",
+                    ],
+                    210.0,
+                    Sense::hover(),
+                    |ui| changed |= pick(ui, label, &mut self.limit_repeats, &LIMITS),
+                );
+            });
+        });
+        if changed {
             self.save();
+        }
+        if let Some(error) = &self.error {
+            ui.add(Label::new(RichText::new(error).color(theme::WARNING)).wrap());
+            ui.add_space(8.0);
         }
         if let Some(startup) = &mut self.startup {
             startup.show(ui, profiles);
-        }
-        if let Some(error) = &self.error {
-            ui.label(RichText::new(error).color(theme::WARNING));
         }
         heard
     }

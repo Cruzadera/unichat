@@ -189,6 +189,7 @@ impl Shell {
 
     fn log_in_because(&mut self, reason: Option<String>) -> Screen {
         self.form.notice = reason;
+        self.form.appear();
         // With no session, nothing of its conversations is kept.
         if let Some(cache) = &self.cache {
             let _ = Thumbnails::new(cache.join("thumbnails")).clear();

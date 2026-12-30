@@ -2,27 +2,67 @@
 //! writing.
 
 use eframe::egui::{
-    Align, Label, Layout, Rect, RichText, Sense, TextureHandle, Ui, UiBuilder, pos2, vec2,
+    Align, Frame, Label, Layout, Margin, Panel, Rect, RichText, Sense, TextureHandle, Ui,
+    UiBuilder, pos2, vec2,
 };
 use unichat_core::{Conversation, Network};
 
-use crate::{sidebar, theme};
+use crate::{icons, sidebar, theme};
 
 pub(crate) const HEIGHT: f32 = 60.0;
 const AVATAR_RADIUS: f32 = 19.0;
+const BACK_SIDE: f32 = 34.0;
 /// The two lines of text, or the name alone.
 const TEXT_HEIGHT: f32 = 40.0;
 const NAME_HEIGHT: f32 = 22.0;
 
-/// Draws the header; `writing` takes the place of the second line.
+/// A bar over a page, on the sidebar's colour with a line under it; `margin`
+/// keeps its sides.
+pub(crate) fn bar<R>(
+    ui: &mut Ui,
+    id: &'static str,
+    margin: i8,
+    contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let frame = Frame::new()
+        .fill(theme::SIDEBAR)
+        .inner_margin(Margin::symmetric(margin, 0));
+    let top = Panel::top(id)
+        .frame(frame)
+        .resizable(false)
+        .show_separator_line(false)
+        .show(ui, contents);
+    let under = top.response.rect;
+    ui.painter()
+        .hline(under.x_range(), under.bottom() - 0.5, (1.0, theme::LINE));
+    top.inner
+}
+
+/// The button that leaves a page for the list, in a narrow window.
+pub(crate) fn back_button(ui: &mut Ui) -> bool {
+    icons::button(ui, icons::BACK, "Back to conversations", BACK_SIDE).clicked()
+}
+
+/// Draws the header of a conversation; `writing` takes the place of the second
+/// line, and `back` adds the button that leaves it. True when that is clicked.
 pub(crate) fn show(
     ui: &mut Ui,
     conversation: &Conversation,
     face: Option<&TextureHandle>,
     writing: Option<&str>,
-) {
+    back: bool,
+) -> bool {
     let size = vec2(ui.available_width(), HEIGHT);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (mut rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let mut left_it = false;
+    if back {
+        let area = Rect::from_center_size(
+            pos2(rect.left() + BACK_SIDE / 2.0, rect.center().y),
+            vec2(BACK_SIDE, BACK_SIDE),
+        );
+        left_it = back_button(&mut ui.new_child(UiBuilder::new().max_rect(area)));
+        rect.min.x = area.right() + 8.0;
+    }
     let center = pos2(rect.left() + AVATAR_RADIUS, rect.center().y);
     sidebar::paint_avatar(
         ui.painter(),
@@ -58,6 +98,7 @@ pub(crate) fn show(
             ui.add(Label::new(line.color(color)).truncate());
         }
     });
+    left_it
 }
 
 /// The network of a conversation and whether it is a group.

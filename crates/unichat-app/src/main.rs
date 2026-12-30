@@ -7,6 +7,7 @@ mod attach;
 mod bubble;
 mod composer;
 mod emoji;
+mod empty;
 mod files;
 mod header;
 mod icons;

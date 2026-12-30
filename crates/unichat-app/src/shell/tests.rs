@@ -6,7 +6,10 @@ use std::{
 };
 
 use eframe::egui::{Key, Modifiers, accesskit::Role};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use fake_homeserver::{Homeserver, PASSWORD, USER_NAME};
 use serde_json::json;
 use unichat_core::{Secret, SecretStore, SecretStoreError};
@@ -66,7 +69,8 @@ fn window_of(accounts: Arc<dyn Accounts>) -> Window {
     let mut themed = false;
     Harness::builder()
         .allow_missing_glyphs()
-        .with_size([900.0, 600.0])
+        // As tall as the app opens.
+        .with_size([900.0, 720.0])
         .build_ui_state(
             move |ui, shell: &mut Option<Shell>| {
                 if !themed {
@@ -320,7 +324,68 @@ fn an_unreachable_backend_is_not_mistaken_for_an_empty_one() {
     drop(server);
 
     let mut second = window(&store);
-    wait_for(&mut second, "Cannot reach the backend");
+    wait_for(&mut second, "The backend is not running");
+}
+
+fn is_focused(window: &Window, role: Role, label: &str) -> bool {
+    let field = window.get_by_role_and_label(role, label);
+    field.accesskit_node().is_focused()
+}
+
+#[test]
+fn the_login_focuses_the_first_empty_field_once() {
+    let mut window = window(&MemoryStore::default());
+    wait_for(&mut window, "Address");
+    window.step();
+    window.step();
+    assert!(is_focused(&window, Role::TextInput, "User"));
+    window
+        .get_by_role_and_label(Role::TextInput, "Address")
+        .focus();
+    for _ in 0..3 {
+        window.step();
+    }
+    assert!(is_focused(&window, Role::TextInput, "Address"));
+}
+
+#[test]
+fn a_refused_login_focuses_the_emptied_password() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    log_in(&mut window, &server, "wrong");
+    wait_for(&mut window, "Wrong user or password");
+    window.step();
+    window.step();
+    assert!(is_focused(&window, Role::PasswordInput, "Password"));
+}
+
+#[test]
+fn the_password_can_be_shown_and_is_hidden_again_after_submitting() {
+    let (server, store) = (server(), MemoryStore::default());
+    let mut window = window(&store);
+    wait_for(&mut window, "Address");
+    window.get_by_label("Show password").click();
+    window.step();
+    window.step();
+    window.get_by_role_and_label(Role::TextInput, "Password");
+    window.get_by_label("Hide password").click();
+    window.step();
+    window.step();
+    window.get_by_role_and_label(Role::PasswordInput, "Password");
+
+    window.get_by_label("Show password").click();
+    window.step();
+    window.state_mut().as_mut().unwrap().form.address = server.url.clone();
+    type_into(&mut window, "User", USER_NAME);
+    type_into(&mut window, "Password", "wrong");
+    for _ in 0..40 {
+        window.step();
+    }
+    window.get_by_role_and_label(Role::Button, "Log in").click();
+    window.step();
+    wait_for(&mut window, "Wrong user or password");
+    window.get_by_role_and_label(Role::PasswordInput, "Password");
+    assert_password_is_gone(&mut window);
 }
 
 #[derive(Clone, Default)]

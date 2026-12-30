@@ -4,18 +4,24 @@
 use std::{io, path::PathBuf};
 
 use eframe::egui::{
-    Button, Color32, Context, CornerRadius, Id, Modal, Response, RichText, Role, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, TextFormat, Ui, WidgetInfo, text::LayoutJob, vec2,
+    Align, Button, Color32, Context, CornerRadius, Frame, Id, Layout, Margin, Modal, Rect,
+    Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, TextFormat, Ui,
+    WidgetInfo, pos2,
+    text::{LayoutJob, TextWrapping},
+    vec2,
 };
-use unichat_core::{Conversation, ConversationId, Network, Profile, Profiles};
+use unichat_core::{Conversation, ConversationId, ConversationList, Network, Profile, Profiles};
 use unichat_store::{load_profiles, save_profiles};
 
 use crate::startup::AtLogin;
-use crate::{icons, settings, theme};
+use crate::{composer, icons, images::Images, search, settings, sidebar, theme};
 
 /// The chip that shows every conversation, so no profile can be called it.
 const ALL: &str = "All";
 const CHIP_HEIGHT: f32 = 28.0;
+const DIALOG_WIDTH: f32 = 420.0;
+/// The height of a chat in the dialog.
+const CHAT_ROW: f32 = 38.0;
 
 pub(crate) struct ProfileBar {
     /// `None` keeps them for this run only.
@@ -37,6 +43,8 @@ struct Editor {
     at: Option<usize>,
     draft: Profile,
     confirming_delete: bool,
+    /// What the list of chats is searched for.
+    search: String,
 }
 
 impl ProfileBar {
@@ -150,21 +158,24 @@ impl ProfileBar {
 
     /// The profiles group of Settings, which opens the same dialog.
     pub(crate) fn show_list(&mut self, ui: &mut Ui) {
-        settings::section(ui, "Profiles");
         let (mut edit, mut add) = (None, false);
-        ui.add_enabled_ui(!self.damaged, |ui| {
-            for (at, profile) in self.profiles.list.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    // The name in line with the button after it.
-                    ui.set_min_height(30.0);
-                    ui.label(RichText::new(&profile.name).color(theme::TEXT));
-                    let name = format!("Edit {}", profile.name);
-                    if icons::button(ui, icons::PENCIL, &name, 30.0).clicked() {
-                        edit = Some(at);
-                    }
+        settings::card(ui, "Profiles", |ui| {
+            ui.add_enabled_ui(!self.damaged, |ui| {
+                for (at, profile) in self.profiles.list.iter().enumerate() {
+                    let title = (profile.name.as_str(), settings::Titled::ByItself);
+                    settings::row(ui, title, &[], 30.0, Sense::hover(), |ui| {
+                        let name = format!("Edit {}", profile.name);
+                        if icons::button(ui, icons::PENCIL, &name, 30.0).clicked() {
+                            edit = Some(at);
+                        }
+                    });
+                    settings::divider(ui);
+                }
+                let margin = Margin::symmetric(14, 6);
+                Frame::new().inner_margin(margin).show(ui, |ui| {
+                    add = ui.button("New profile").clicked();
                 });
-            }
-            add = ui.button("New profile").clicked();
+            });
         });
         if let Some(at) = edit {
             self.start_edit(at);
@@ -181,6 +192,7 @@ impl ProfileBar {
                 at: Some(at),
                 draft: self.profiles.list[at].clone(),
                 confirming_delete: false,
+                search: String::new(),
             });
         }
     }
@@ -191,6 +203,7 @@ impl ProfileBar {
             at: None,
             draft: Profile::default(),
             confirming_delete: false,
+            search: String::new(),
         });
     }
 
@@ -245,7 +258,12 @@ impl ProfileBar {
     }
 
     /// The dialog, while a profile is being edited.
-    pub(crate) fn show_editor(&mut self, ctx: &Context, conversations: &[Conversation]) {
+    pub(crate) fn show_editor(
+        &mut self,
+        ctx: &Context,
+        conversations: &ConversationList,
+        images: &mut Images,
+    ) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -261,55 +279,87 @@ impl ProfileBar {
         let mut save = false;
         let mut delete = false;
         let mut cancel = false;
-        let modal = Modal::new(Id::unique("profile")).show(ctx, |ui| {
-            ui.set_width(320.0);
-            let title = if editor.at.is_some() {
-                "Edit profile"
-            } else {
-                "New profile"
-            };
-            ui.heading(title);
-            let field = TextEdit::singleline(&mut editor.draft.name)
-                .hint_text("Name")
-                .desired_width(f32::INFINITY);
-            let response = ui.add(field);
-            response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Profile name"));
-            ui.ctx()
-                .accesskit_node_builder(response.id, |node| node.set_label("Profile name"));
-            if taken {
-                ui.label(RichText::new("That name is taken.").color(theme::WARNING));
-            }
-            ui.add_space(8.0);
-            hint(ui, "Every chat of these networks.");
-            ui.horizontal(|ui| {
-                for (network, label) in [
-                    (Network::WhatsApp, "WhatsApp"),
-                    (Network::Telegram, "Telegram"),
-                ] {
-                    toggle(ui, &mut editor.draft.networks, &network, label);
-                }
-            });
-            ui.add_space(8.0);
-            hint(ui, "And these chats. With nothing chosen, every chat.");
-            ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                for conversation in conversations {
-                    let chosen: &mut Vec<ConversationId> = &mut editor.draft.conversations;
-                    toggle(ui, chosen, &conversation.id, &conversation.name);
-                }
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                save = ui.add_enabled(valid, Button::new("Save")).clicked();
-                cancel = ui.button("Cancel").clicked();
-                if editor.at.is_some() {
-                    if editor.confirming_delete {
-                        delete = ui.button("Confirm delete").clicked();
-                    } else if ui.button("Delete profile").clicked() {
-                        editor.confirming_delete = true;
+        let chat_search = Id::unique("profile chats");
+        // Before the dialog, which would close on the same Esc.
+        search::escape(ctx, chat_search, &mut editor.search);
+        let frame = Frame::new()
+            .fill(theme::SIDEBAR)
+            .stroke(Stroke::new(1.0, theme::OUTLINE))
+            .corner_radius(theme::DIALOG_RADIUS)
+            .inner_margin(Margin::same(22));
+        let screen = ctx.content_rect().size();
+        let modal = Modal::new(Id::unique("profile"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width((screen.x - 32.0).min(DIALOG_WIDTH) - 44.0);
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.spacing_mut().button_padding = vec2(14.0, 6.0);
+                settings::control_visuals(ui.visuals_mut());
+                let title = if editor.at.is_some() {
+                    "Edit profile"
+                } else {
+                    "New profile"
+                };
+                let title = RichText::new(title).font(theme::semibold(18.0));
+                ui.label(title.color(theme::TEXT));
+                // In a low window the fields scroll, and the buttons stay.
+                ScrollArea::vertical()
+                    .id_salt("profile fields")
+                    .max_height((screen.y - 150.0).max(80.0))
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        name_field(ui, &mut editor.draft.name);
+                        if taken {
+                            ui.label(RichText::new("That name is taken.").color(theme::WARNING));
+                        }
+                        hint(ui, "Every chat of these networks");
+                        ui.horizontal(|ui| {
+                            for (network, label) in [
+                                (Network::WhatsApp, "WhatsApp"),
+                                (Network::Telegram, "Telegram"),
+                            ] {
+                                network_chip(ui, &mut editor.draft.networks, network, label);
+                            }
+                        });
+                        let chosen = editor.draft.conversations.len();
+                        hint(ui, &format!("And these chats · {chosen} chosen"));
+                        if chosen == 0 && editor.draft.networks.is_empty() {
+                            hint(ui, "With nothing chosen, every chat.");
+                        }
+                        search::field(
+                            ui,
+                            chat_search,
+                            &mut editor.search,
+                            "Search chats",
+                            "Search chats",
+                            None,
+                        );
+                        // Shorter in a low window, so that the buttons stay on it.
+                        let height = (screen.y - 420.0).clamp(2.0 * CHAT_ROW, 5.0 * CHAT_ROW);
+                        let found = conversations.search(&editor.search);
+                        chat_list(ui, &found, &mut editor.draft.conversations, images, height);
+                    });
+                let size = vec2(ui.available_width(), 1.0);
+                let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+                ui.painter()
+                    .hline(line.x_range(), line.center().y, (1.0, theme::LINE));
+                ui.horizontal(|ui| {
+                    if editor.at.is_some() {
+                        let warned = |text| RichText::new(text).color(theme::WARNING);
+                        if editor.confirming_delete {
+                            delete = ui.button(warned("Confirm delete")).clicked();
+                        } else if ui.button(warned("Delete profile")).clicked() {
+                            editor.confirming_delete = true;
+                        }
                     }
-                }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let text = RichText::new("Save").color(theme::ON_ACCENT);
+                        let button = Button::new(text).fill(theme::ACCENT);
+                        save = ui.add_enabled(valid, button).clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                });
             });
-        });
         if save || delete {
             let mut profiles = self.profiles.clone();
             let mut draft = editor.draft.clone();
@@ -369,16 +419,8 @@ fn name_of(profile: &Profile) -> String {
 
 /// An outlined pill that chooses a profile, with its count of unread chats.
 fn chip(ui: &mut Ui, name: &str, unread: usize, selected: bool) -> Response {
-    let color = if selected { theme::ACCENT } else { theme::TEXT };
-    let mut job = LayoutJob::default();
-    let format = |font| TextFormat::simple(font, color);
-    job.append(name, 0.0, format(theme::regular(13.0)));
-    if unread > 0 {
-        job.append(&unread.to_string(), 6.0, format(theme::bold(13.0)));
-    }
-    let galley = ui.painter().layout_job(job);
-    let size = vec2(galley.size().x + 24.0, CHIP_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let count = (unread > 0).then(|| unread.to_string());
+    let response = pill(ui, name, count.as_deref(), selected);
     response.widget_info(|| {
         let label = if unread > 0 {
             format!("Profile {name}, {unread} unread")
@@ -387,6 +429,32 @@ fn chip(ui: &mut Ui, name: &str, unread: usize, selected: bool) -> Response {
         };
         WidgetInfo::selected(Role::Button, true, selected, label)
     });
+    response
+}
+
+/// A pill that takes a whole network into the profile.
+fn network_chip(ui: &mut Ui, chosen: &mut Vec<Network>, network: Network, label: &str) {
+    let mut on = chosen.contains(&network);
+    let response = pill(ui, label, None, on);
+    if response.clicked() {
+        on = !on;
+        set(chosen, &network, on);
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, label));
+}
+
+/// Draws an outlined pill, its accent edge and faint fill telling it is chosen.
+fn pill(ui: &mut Ui, text: &str, count: Option<&str>, selected: bool) -> Response {
+    let color = if selected { theme::ACCENT } else { theme::TEXT };
+    let mut job = LayoutJob::default();
+    let format = |font| TextFormat::simple(font, color);
+    job.append(text, 0.0, format(theme::regular(13.0)));
+    if let Some(count) = count {
+        job.append(count, 6.0, format(theme::bold(13.0)));
+    }
+    let galley = ui.painter().layout_job(job);
+    let size = vec2(galley.size().x + 24.0, CHIP_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if selected {
             theme::CHIP_SELECTED
@@ -419,14 +487,106 @@ fn hint(ui: &mut Ui, text: &str) {
     );
 }
 
-/// A checkbox that keeps `value` in `chosen`.
-fn toggle<T: PartialEq + Clone>(ui: &mut Ui, chosen: &mut Vec<T>, value: &T, label: &str) {
-    let mut on = chosen.contains(value);
-    if ui.checkbox(&mut on, label).changed() {
-        if on {
-            chosen.push(value.clone());
-        } else {
-            chosen.retain(|other| other != value);
+/// The labelled field for the name of the profile.
+fn name_field(ui: &mut Ui, value: &mut String) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        hint(ui, "Name");
+        let id = Id::unique("profile name");
+        search::bar(ui, id, theme::CONTROL_RADIUS, 34.0, |ui| {
+            let field = TextEdit::singleline(value)
+                .id(id)
+                .hint_text("For example, Work")
+                .font(theme::regular(14.0))
+                .frame(Frame::NONE)
+                .desired_width(f32::INFINITY);
+            let response = ui.add(field);
+            composer::name(ui, &response, Role::TextInput, "Profile name");
+        });
+    });
+}
+
+/// The conversations that match the search, each with its checkbox. Only those
+/// on screen are drawn.
+fn chat_list(
+    ui: &mut Ui,
+    found: &[&Conversation],
+    chosen: &mut Vec<ConversationId>,
+    images: &mut Images,
+    height: f32,
+) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        if found.is_empty() {
+            hint(ui, "No chats match");
         }
+        ScrollArea::vertical()
+            .max_height(height)
+            .min_scrolled_height(height)
+            .auto_shrink([false, true])
+            .show_rows(ui, CHAT_ROW, found.len(), |ui, visible| {
+                for conversation in &found[visible] {
+                    chat_row(ui, conversation, chosen, images);
+                }
+            });
+    });
+}
+
+/// One chat of the list: avatar, name and checkbox, the whole of it clickable.
+fn chat_row(
+    ui: &mut Ui,
+    conversation: &Conversation,
+    chosen: &mut Vec<ConversationId>,
+    images: &mut Images,
+) {
+    let size = vec2(ui.available_width(), CHAT_ROW);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let mut on = chosen.contains(&conversation.id);
+    if response.clicked() {
+        on = !on;
+        set(chosen, &conversation.id, on);
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, &conversation.name));
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let face = sidebar::face(images, conversation);
+    let painter = ui.painter();
+    let radius = CornerRadius::same(theme::BUTTON_RADIUS);
+    let lit = response.hovered() || response.has_focus();
+    if lit {
+        painter.rect_filled(rect, radius, theme::HOVERED);
+    }
+    let behind = if lit { theme::HOVERED } else { theme::SIDEBAR };
+    let avatar = pos2(rect.left() + 14.0, rect.center().y);
+    sidebar::paint_avatar(painter, avatar, 14.0, conversation, face.as_ref(), behind);
+    let tick = Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(18.0, 18.0));
+    let corner = CornerRadius::same(5);
+    if on {
+        painter.rect_filled(tick, corner, theme::ACCENT);
+        icons::paint(painter, tick.shrink(2.0), icons::CHECK, theme::ON_ACCENT);
+    } else {
+        let stroke = Stroke::new(1.0, theme::KEY_EDGE);
+        painter.rect_stroke(tick, corner, stroke, StrokeKind::Inside);
+    }
+    let name = conversation.name.replace('\n', " ");
+    let font = theme::regular(14.0);
+    let mut job = LayoutJob::simple_singleline(name, font, theme::TEXT);
+    let left = rect.left() + 42.0;
+    job.wrap = TextWrapping::truncate_at_width((tick.left() - 8.0 - left).max(0.0));
+    let galley = painter.layout_job(job);
+    painter.galley(
+        pos2(left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        theme::TEXT,
+    );
+}
+
+/// Keeps `value` in `chosen`, or out of it.
+fn set<T: PartialEq + Clone>(chosen: &mut Vec<T>, value: &T, on: bool) {
+    if !on {
+        chosen.retain(|other| other != value);
+    } else if !chosen.contains(value) {
+        chosen.push(value.clone());
     }
 }

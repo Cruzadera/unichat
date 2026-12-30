@@ -46,7 +46,7 @@ tuimessenger service uninstall  # back to running inside the terminal interface
 
 Opening TuiMessenger then attaches to the running service instead of starting a second backend.
 
-While UniChat is not connected, a warning above the list says whether it is connecting, cannot reach the backend and is retrying, or is signed out.
+While UniChat is not connected, a warning above the list says whether it is connecting, cannot reach the backend and is retrying, or is signed out. If it cannot reach the backend and has no conversations to show, it also says how to start it, with a button that copies the command.
 
 ## Desktop entry
 
@@ -56,7 +56,9 @@ Starting at login is off until turned on in Settings, which also chooses the pro
 
 Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
-A profile shows every chat of its networks plus the chats listed in it. Profiles are created and edited from the chips above the list (right-click a chip) or from Settings. Settings can import the profiles of TuiMessenger's `tuimessenger.yaml`: the file is only read, profiles with a name already taken are left alone, and networks UniChat does not have are reported.
+In a window narrower than 640 points, the list, a conversation or Settings is shown alone, with a button back to the conversations. Settings closes with its close button or Esc.
+
+A profile shows every chat of its networks plus the chats listed in it, which can be searched while choosing them. Profiles are created and edited from the chips above the list (right-click a chip) or from Settings. Settings can import the profiles of TuiMessenger's `tuimessenger.yaml`: the file is only read, profiles with a name already taken are left alone, and networks UniChat does not have are reported.
 
 ## Running from a checkout
 

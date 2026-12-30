@@ -10,8 +10,9 @@ use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Pinned,
 use crate::{
     actions::Action,
     bubble::{self, Clicked},
-    composer,
+    composer, empty,
     files::Files,
+    icons,
     images::Images,
     save::Saves,
     theme, time, typing,
@@ -256,17 +257,31 @@ impl TimelineView {
         if matches!(self.timeline.load(), Load::Idle) && self.timeline.has_older() {
             self.timeline.load_older();
         }
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.4);
-            match self.timeline.load() {
-                Load::Idle => muted(ui, "No messages"),
-                Load::Loading { .. } => muted(ui, "Loading messages…"),
-                Load::Failed { error, .. } => {
-                    let reason = error.to_string();
-                    self.show_failure(ui, &reason);
+        match self.timeline.load() {
+            Load::Idle => empty::state(
+                ui,
+                icons::CHAT,
+                "No messages",
+                "Write the first one below.",
+                |_| {},
+            ),
+            Load::Loading { .. } => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.4);
+                    muted(ui, "Loading messages…");
+                });
+            }
+            Load::Failed { error, .. } => {
+                let reason = error.to_string();
+                let mut again = false;
+                empty::state(ui, icons::ALERT, "Could not load messages", &reason, |ui| {
+                    again = ui.button("Try again").clicked();
+                });
+                if again {
+                    self.timeline.retry();
                 }
             }
-        });
+        }
     }
 
     fn show_failure(&mut self, ui: &mut Ui, reason: &str) {

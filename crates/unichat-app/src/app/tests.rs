@@ -878,7 +878,11 @@ fn signed_in() -> Window {
         has_session: true,
         ..account(Box::new(SyntheticBackend::new(both_networks())))
     };
-    window_for(account, Settings::load(None))
+    let mut window = window_for(account, Settings::load(None));
+    // As tall as the app opens: Account is at the foot of Settings.
+    window.set_size(vec2(900.0, 720.0));
+    window.run();
+    window
 }
 
 #[test]
@@ -3544,6 +3548,7 @@ fn the_search_shows_its_shortcut_while_empty_and_a_clear_button_otherwise() {
 fn profiles_are_edited_and_added_from_settings_too() {
     let directory = scratch("settings-profiles");
     let mut window = kept_in(&directory);
+    window.set_size(vec2(900.0, 720.0));
     new_profile(&mut window, "Work", &["Telegram"]);
     press(&mut window, "Settings");
     window.get_by_label("Profiles");
@@ -3572,4 +3577,273 @@ fn synthetic_groups_say_they_are_groups() {
     let (mut window, _) = window(SyntheticBackend::sample_conversations());
     open(&mut window, "Rust Study Group");
     window.get_by_label("Telegram · Group");
+}
+
+// Settings page
+
+fn escape(window: &mut Window) {
+    window.key_press(Key::Escape);
+    window.run();
+}
+
+fn settings_are_open(window: &Window) -> bool {
+    window.query_by_label("Privacy").is_some()
+}
+
+#[test]
+fn settings_close_with_their_button_or_escape() {
+    let (mut window, _) = talking();
+    on_message(&mut window, "Message 1.", "Reply");
+    press(&mut window, "Settings");
+    press(&mut window, "Close settings");
+    assert!(!settings_are_open(&window));
+
+    press(&mut window, "Settings");
+    escape(&mut window);
+    assert!(!settings_are_open(&window));
+    // That Esc did nothing else.
+    window.get_by_label("Replying to Sam: Message 1.");
+}
+
+#[test]
+fn escape_closes_what_is_open_over_the_settings_first() {
+    let mut window = signed_in();
+    press(&mut window, "Settings");
+    window
+        .get_by_role_and_label(Role::ComboBox, "Message sound")
+        .click();
+    window.run();
+    window.get_by_label("System default");
+    escape(&mut window);
+    assert!(window.query_by_label("System default").is_none());
+    assert!(settings_are_open(&window));
+
+    press(&mut window, "Log out…");
+    window.get_by_label("Log out");
+    escape(&mut window);
+    assert!(window.query_by_label("Log out").is_none());
+    assert!(settings_are_open(&window));
+
+    // The one in Settings; the other is beside the chips.
+    window
+        .query_all_by_label("New profile")
+        .find(|button| button.rect().left() > 360.0)
+        .unwrap()
+        .click();
+    window.run();
+    window.get_by_label("Profile name");
+    escape(&mut window);
+    assert!(window.query_by_label("Profile name").is_none());
+    assert!(settings_are_open(&window));
+
+    write_into(&mut window, "Search by name", "maria");
+    escape(&mut window);
+    assert_eq!(window.state().query, "");
+    assert!(settings_are_open(&window));
+
+    escape(&mut window);
+    assert!(!settings_are_open(&window));
+}
+
+#[test]
+fn settings_are_switches_in_a_centred_column() {
+    let (mut window, _) = scripted();
+    window.set_size(vec2(1600.0, 800.0));
+    press(&mut window, "Settings");
+    for label in [
+        "Send read receipts",
+        "Show when you are typing",
+        "Desktop notifications",
+        "Show message text",
+        "Play sounds for group messages",
+    ] {
+        let row = window.get_by_role_and_label(Role::CheckBox, label).rect();
+        assert!(row.width() <= 600.0, "{label}: {row:?}");
+        // The middle of what is right of the sidebar.
+        let middle = (340.0 + 1600.0) / 2.0;
+        assert!((row.center().x - middle).abs() < 2.0, "{label}: {row:?}");
+    }
+    for name in ["Play message sound", "Play mention sound"] {
+        window.get_by_role_and_label(Role::Button, name);
+    }
+    press(&mut window, "Desktop notifications");
+    assert!(disabled(&window, "Show message text"));
+}
+
+// Profile editor
+
+#[test]
+fn searching_the_chats_of_a_profile_keeps_the_hidden_choices() {
+    let directory = scratch("search-chats");
+    let mut window = kept_in(&directory);
+    press(&mut window, "New profile");
+    write_into(&mut window, "Profile name", "Work");
+    window.get_by_label("And these chats · 0 chosen");
+    let check = |window: &mut Window, name: &str| {
+        window.get_by_role_and_label(Role::CheckBox, name).click();
+        window.run();
+    };
+    check(&mut window, "María Sample");
+    write_into(&mut window, "Search chats", "rust");
+    assert!(
+        window
+            .query_by_role_and_label(Role::CheckBox, "María Sample")
+            .is_none()
+    );
+    check(&mut window, "Rust Study Group");
+    window.get_by_label("And these chats · 2 chosen");
+
+    // Esc in the search clears it and keeps the dialog.
+    window.get_by_label("Search chats").focus();
+    window.run();
+    escape(&mut window);
+    window.get_by_role_and_label(Role::CheckBox, "María Sample");
+    window.get_by_label("And these chats · 2 chosen");
+
+    press(&mut window, "Save");
+    let mut names = listed(&window);
+    names.sort();
+    assert_eq!(names, ["María Sample", "Rust Study Group"]);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn the_profile_editor_fits_the_smallest_window() {
+    let (mut window, _) = scripted();
+    window.set_size(vec2(480.0, 320.0));
+    window.run();
+    press(&mut window, "New profile");
+    for name in ["Cancel", "Save"] {
+        let button = window.get_by_label(name).rect();
+        assert!(button.bottom() <= 320.0, "{name}: {button:?}");
+    }
+}
+
+// Empty and error states
+
+const START: &str = "systemctl --user start tuimessenger";
+
+#[test]
+fn an_unreachable_backend_says_how_to_start_it() {
+    let (mut window, _) = window(Vec::new());
+    assert!(window.query_by_label(START).is_none());
+    window.state_mut().connection = ConnectionState::Disconnected;
+    window.run();
+    window.get_by_label("Can't reach the backend. Retrying…");
+    window.get_by_label("The backend is not running");
+    window.get_by_label("UniChat reconnects by itself as soon as it answers. To start it:");
+    window.get_by_label(START);
+    window.get_by_label("or open TuiMessenger");
+    assert!(window.query_by_label_contains("`").is_none());
+
+    window.get_by_label("Copy command").click();
+    window.step();
+    let commands = &window.output().platform_output.commands;
+    let copied = OutputCommand::CopyText(START.into());
+    assert!(commands.contains(&copied), "{commands:?}");
+}
+
+#[test]
+fn what_is_loaded_stays_while_the_backend_is_unreachable() {
+    let (mut window, _) = talking();
+    window.state_mut().connection = ConnectionState::Disconnected;
+    window.run();
+    window.get_by_label("Can't reach the backend. Retrying…");
+    window.get_by_label_contains("Message 1.");
+    assert!(
+        window
+            .query_by_label("The backend is not running")
+            .is_none()
+    );
+}
+
+#[test]
+fn empty_and_failed_states_have_a_title_and_a_hint() {
+    let (mut window, backend) = scripted();
+    window.get_by_label("Select a conversation");
+    window.get_by_label("Choose one from the list to read and answer it.");
+
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, Vec::new(), None);
+    window.get_by_label("No messages");
+    window.get_by_label("Write the first one below.");
+
+    open(&mut window, RUST);
+    backend.emit(
+        &mut window,
+        DomainEvent::HistoryFailed {
+            conversation_id: ConversationId::new("2"),
+            before: None,
+            error: BackendError::Unavailable("synthetic failure".into()),
+        },
+    );
+    window.get_by_label("Could not load messages");
+    window.get_by_label_contains("synthetic failure");
+    window.get_by_label("Try again");
+
+    write_into(&mut window, "Search by name", "nobody");
+    window.get_by_label("No conversations match");
+    window.get_by_label("Try another name.");
+}
+
+// Narrow windows
+
+fn narrow_window() -> Window {
+    let (mut window, _) = scripted();
+    window.set_size(vec2(480.0, 600.0));
+    window.run();
+    window
+}
+
+fn shown(window: &Window, label: &str) -> bool {
+    window.query_by_label(label).is_some()
+}
+
+#[test]
+fn a_narrow_window_shows_one_pane_at_a_time() {
+    let mut window = narrow_window();
+    assert!(shown(&window, "Search by name"));
+    assert!(!shown(&window, "Select a conversation"));
+    assert!(!shown(&window, "Back to conversations"));
+    let row = window.get_by_label(MARIA).rect();
+    assert!(row.width() > 440.0, "{row:?}");
+
+    open(&mut window, MARIA);
+    assert!(!shown(&window, "Search by name"));
+    write(&mut window, "half a draft");
+    press(&mut window, "Back to conversations");
+    assert!(!shown(&window, "Message"));
+    assert_eq!(window.state().selected, None);
+    open(&mut window, "María Sample");
+    assert_eq!(written(&window), "half a draft");
+
+    window.set_size(vec2(900.0, 600.0));
+    window.run();
+    assert!(shown(&window, "Search by name") && shown(&window, "Message"));
+    assert!(!shown(&window, "Back to conversations"));
+}
+
+#[test]
+fn a_narrow_window_goes_back_from_settings() {
+    let mut window = narrow_window();
+    press(&mut window, "Settings");
+    assert!(settings_are_open(&window));
+    assert!(!shown(&window, "Search by name"));
+    press(&mut window, "Back to conversations");
+    assert!(!settings_are_open(&window));
+    assert!(shown(&window, "Search by name"));
+}
+
+#[test]
+fn control_k_in_a_narrow_window_returns_to_the_search() {
+    let mut window = narrow_window();
+    open(&mut window, MARIA);
+    write(&mut window, "hello");
+    window.key_press(Key::Home);
+    window.run();
+    window.key_press_modifiers(CONTROL, Key::K);
+    window.run();
+    assert!(search_is_focused(&window));
+    open(&mut window, "María Sample");
+    assert_eq!(written(&window), "hello");
 }

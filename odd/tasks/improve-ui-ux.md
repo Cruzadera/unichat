@@ -65,8 +65,8 @@ All UI text is English.
 ## Tasks
 
 - T1 (P1) S1-S4, also the shared groundwork (drawn icons, tokens) · delegated · done, 10 tests RED then GREEN, suite, fmt and clippy clean · e074bda
-- T2 (P2) S5-S8 · delegated · done, 8 tests RED then GREEN, suite, fmt and clippy clean
-- T3 (P3) S9-S13 · delegated · pending
+- T2 (P2) S5-S8 · delegated · done, 8 tests RED then GREEN, suite, fmt and clippy clean · 60d7ec1
+- T3 (P3) S9-S13 · delegated · done, 12 tests RED then GREEN, 340 pass, fmt and clippy clean; help texts kept, Account scrolls at 720 px
 - T4 S14 style guide and README link · delegated · pending
 - T5 S15 README and screenshots · inline · pending
 

@@ -1,6 +1,6 @@
 //! Logging out: asked for in Settings, and done only once confirmed.
 
-use eframe::egui::{Button, Context, Id, Modal, RichText, Ui};
+use eframe::egui::{Button, Context, Id, Modal, RichText, Sense, Ui};
 
 use crate::{settings, theme};
 
@@ -13,12 +13,20 @@ pub(crate) struct Logout {
 impl Logout {
     /// The account group of Settings; `has_session` when there is one to end.
     pub(crate) fn show(&mut self, ui: &mut Ui, user: &str, has_session: bool) {
-        ui.add_space(12.0);
-        settings::section(ui, "Account");
-        ui.label(RichText::new(user).color(theme::TEXT));
-        if has_session && ui.button("Log out…").clicked() {
-            self.asking = true;
-        }
+        let help: &[&str] = if has_session {
+            &["Asks for confirmation first."]
+        } else {
+            &[]
+        };
+        settings::card(ui, "Account", |ui| {
+            let title = (user, settings::Titled::ByItself);
+            settings::row(ui, title, help, 100.0, Sense::hover(), |ui| {
+                let text = RichText::new("Log out…").color(theme::WARNING);
+                if has_session && ui.button(text).clicked() {
+                    self.asking = true;
+                }
+            });
+        });
     }
 
     /// Drops the question without an answer.

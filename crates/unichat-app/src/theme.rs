@@ -57,8 +57,10 @@ pub(crate) const PILL: Color32 = SURFACE0;
 pub(crate) const OUTLINE: Color32 = SURFACE1;
 /// Behind the chosen chip: the accent, faint.
 pub(crate) const CHIP_SELECTED: Color32 = OUTGOING;
-/// Around the keys of a shortcut.
+/// Around the keys of a shortcut, and a button of a card under the pointer.
 pub(crate) const KEY_EDGE: Color32 = SURFACE2;
+/// Behind a command to copy.
+pub(crate) const CODE_BOX: Color32 = CRUST;
 
 pub(crate) const BUBBLE_RADIUS: u8 = 14;
 /// Cards inside a bubble.
@@ -73,6 +75,12 @@ pub(crate) const BAR_RADIUS: u8 = 24;
 pub(crate) const ROW_RADIUS: u8 = 12;
 pub(crate) const CHIP_RADIUS: u8 = 14;
 pub(crate) const SEARCH_RADIUS: u8 = 18;
+/// The cards of Settings.
+pub(crate) const GROUP_RADIUS: u8 = 12;
+/// The buttons and lists inside a card or a dialog.
+pub(crate) const BUTTON_RADIUS: u8 = 8;
+/// Dialogs and the login card.
+pub(crate) const DIALOG_RADIUS: u8 = 16;
 
 /// What the names of the people in a conversation are told apart by.
 const SENDERS: [Color32; 6] = [MAUVE, GREEN, BLUE, PINK, PEACH, TEAL];
@@ -210,6 +218,8 @@ mod tests {
             (MUTED_TEXT, HOVERED),
             (ACCENT, HOVERED),
             (ACCENT, CHIP_SELECTED),
+            (WARNING, CONTROL_HOVERED),
+            (TEXT, CODE_BOX),
         ];
         for (text, under) in pairs.into_iter().chain(names) {
             let ratio = contrast(text, under);

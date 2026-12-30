@@ -14,8 +14,8 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, CentralPanel, Context, Frame, Id, Label, Layout, Margin, Panel, RichText, ScrollArea,
-    Sense, Stroke, Ui, Vec2,
+    Align, CentralPanel, Context, Frame, Id, Key, Label, Layout, Margin, Modifiers, Panel, Popup,
+    RichText, ScrollArea, Sense, Stroke, Ui, Vec2, vec2,
 };
 use jiff::Zoned;
 use unichat_core::{
@@ -29,6 +29,7 @@ use unichat_store::Thumbnails;
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    empty,
     files::Files,
     header, icons,
     images::Images,
@@ -52,6 +53,10 @@ use crate::{
 /// The least width the conversation is given.
 const CONTENT_WIDTH: f32 = 280.0;
 const SIDEBAR_NARROWEST: f32 = 180.0;
+/// Under this width of window, one pane is shown at a time.
+const NARROW: f32 = 640.0;
+/// The widest the groups of Settings are.
+const SETTINGS_WIDTH: f32 = 600.0;
 
 pub(crate) struct UniChatApp {
     user: String,
@@ -466,7 +471,14 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
-        search::keys(ui.ctx(), search_id(), &mut self.query);
+        let to_search = search::keys(ui.ctx(), search_id(), &mut self.query);
+        self.leave_settings_on_escape(ui.ctx());
+        let narrow = ui.available_width() < NARROW;
+        // The search is on the list, which a page of its own hides.
+        if narrow && to_search {
+            self.in_settings = false;
+            self.close_conversation();
+        }
         self.images.begin_frame(ui.ctx());
         self.take_dropped(ui.ctx());
         self.files.begin_frame();
@@ -475,45 +487,39 @@ impl UniChatApp {
                 self.saves.failed(&attachment);
             }
         }
-        // The sidebar gives way so that the conversation keeps room to write.
-        let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
-        Panel::left("sidebar")
-            .default_size(340.0)
-            .size_range(widest.min(240.0)..=widest)
-            .frame(
-                Frame::new()
-                    .fill(theme::SIDEBAR)
-                    .inner_margin(Margin::same(10)),
-            )
-            .show(ui, |ui| self.show_sidebar(ui));
-        CentralPanel::default()
-            .frame(Frame::new().fill(theme::CONTENT))
-            .show(ui, |ui| {
-                if self.in_settings {
-                    Frame::new()
-                        .inner_margin(Margin::same(16))
-                        .show(ui, |ui| self.show_settings(ui));
-                } else {
-                    self.show_conversation(ui);
-                }
-            });
+        let page = self.in_settings || self.open_one().is_some();
+        let sidebar = Frame::new()
+            .fill(theme::SIDEBAR)
+            .inner_margin(Margin::same(10));
+        if narrow && !page {
+            CentralPanel::default()
+                .frame(sidebar)
+                .show(ui, |ui| self.show_sidebar(ui, true));
+        } else {
+            if !narrow {
+                // The sidebar gives way so that the conversation keeps room to
+                // write.
+                let widest = (ui.available_width() - CONTENT_WIDTH).clamp(SIDEBAR_NARROWEST, 520.0);
+                Panel::left("sidebar")
+                    .default_size(340.0)
+                    .size_range(widest.min(240.0)..=widest)
+                    .frame(sidebar)
+                    .show(ui, |ui| self.show_sidebar(ui, false));
+            }
+            CentralPanel::default()
+                .frame(Frame::new().fill(theme::CONTENT))
+                .show(ui, |ui| {
+                    if self.in_settings {
+                        self.show_settings(ui, narrow);
+                    } else {
+                        self.show_conversation(ui, narrow);
+                    }
+                });
+        }
         if !self.in_settings {
             self.logout.close();
         }
         self.log_out_requested |= self.logout.confirm(ui.ctx());
-        // The history draws again once it has found its place.
-        if ui.ctx().will_discard() {
-            self.images.discard_wanted();
-        }
-        for attachment in self.images.take_wanted() {
-            if self.images.load_cached(ui.ctx(), &attachment) {
-                continue;
-            }
-            if self.backend.load_media(&attachment).is_err() {
-                self.images.failed(&attachment);
-            }
-        }
-        self.images.evict();
         if let Some(view) = &mut self.open
             && let Some((message, attachment)) = view.opening_file.take()
             && self.files.open(ui.ctx(), &message, &attachment)
@@ -542,7 +548,20 @@ impl UniChatApp {
         }
         self.preview.show(ui.ctx(), &mut self.saves);
         self.profiles
-            .show_editor(ui.ctx(), self.conversations.conversations());
+            .show_editor(ui.ctx(), &self.conversations, &mut self.images);
+        // The history draws again once it has found its place.
+        if ui.ctx().will_discard() {
+            self.images.discard_wanted();
+        }
+        for attachment in self.images.take_wanted() {
+            if self.images.load_cached(ui.ctx(), &attachment) {
+                continue;
+            }
+            if self.backend.load_media(&attachment).is_err() {
+                self.images.failed(&attachment);
+            }
+        }
+        self.images.evict();
         if let Some((old, new)) = self.profiles.take_renamed()
             && let Some(startup) = &mut self.settings.startup
         {
@@ -644,24 +663,61 @@ impl UniChatApp {
         }
     }
 
-    fn show_settings(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().show(ui, |ui| {
-            if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
-                self.notifier.preview(sound);
-            }
-            ui.add_space(12.0);
-            self.profiles.show_list(ui);
-            // Part of the profiles group.
-            if let Some(import) = &mut self.import {
-                import.show(ui, |imported| {
-                    (self.profiles.add(imported.profiles), imported.left_out)
+    /// Esc closes Settings, unless something is open over it: that takes it.
+    fn leave_settings_on_escape(&mut self, ctx: &Context) {
+        if self.in_settings
+            && !Popup::is_any_open(ctx)
+            && ctx.memory(|memory| memory.top_modal_layer().is_none())
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            self.in_settings = false;
+        }
+    }
+
+    fn show_settings(&mut self, ui: &mut Ui, narrow: bool) {
+        header::bar(ui, "settings header", if narrow { 8 } else { 16 }, |ui| {
+            let size = vec2(ui.available_width(), 52.0);
+            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_size(size);
+                if narrow && header::back_button(ui) {
+                    self.in_settings = false;
+                }
+                let title = RichText::new("Settings").font(theme::semibold(18.0));
+                ui.label(title.color(theme::TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icons::button(ui, icons::CLOSE, "Close settings", 34.0).clicked() {
+                        self.in_settings = false;
+                    }
                 });
-            }
-            self.logout.show(ui, &self.user, self.has_session);
+            });
+        });
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let width = (ui.available_width() - 32.0).min(SETTINGS_WIDTH);
+            ui.vertical_centered(|ui| {
+                let column = Layout::top_down(Align::Min);
+                ui.allocate_ui_with_layout(vec2(width, 0.0), column, |ui| {
+                    ui.set_width(width);
+                    ui.add_space(12.0);
+                    self.show_settings_groups(ui);
+                });
+            });
         });
     }
 
-    fn show_sidebar(&mut self, ui: &mut Ui) {
+    fn show_settings_groups(&mut self, ui: &mut Ui) {
+        if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
+            self.notifier.preview(sound);
+        }
+        self.profiles.show_list(ui);
+        if let Some(import) = &mut self.import {
+            import.show(ui, |imported| {
+                (self.profiles.add(imported.profiles), imported.left_out)
+            });
+        }
+        self.logout.show(ui, &self.user, self.has_session);
+    }
+
+    fn show_sidebar(&mut self, ui: &mut Ui, alone: bool) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("UniChat")
@@ -671,6 +727,7 @@ impl UniChatApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icons::button(ui, icons::GEAR, "Settings", 34.0).clicked() {
                     self.in_settings = !self.in_settings;
+                    ui.ctx().request_repaint();
                 }
             });
         });
@@ -701,21 +758,7 @@ impl UniChatApp {
             ui.label(RichText::new(error).color(theme::WARNING));
         }
         if shown.is_empty() {
-            let text = match self.connection {
-                _ if self.query.is_empty() && self.profiles.is_filtering() => {
-                    "No conversations in this profile"
-                }
-                _ if !self.conversations.conversations().is_empty() => "No conversations match",
-                ConnectionState::Connecting => "Loading conversations…",
-                ConnectionState::Disconnected => {
-                    "Cannot reach the backend. Trying again…\n\n\
-                     Start it with `systemctl --user start tuimessenger`, \
-                     or open TuiMessenger."
-                }
-                ConnectionState::Connected | ConnectionState::SignedOut => "No conversations yet",
-            };
-            ui.add_space(24.0);
-            ui.vertical_centered(|ui| ui.label(RichText::new(text).color(theme::MUTED_TEXT)));
+            self.show_empty_list(ui, alone);
             return;
         }
         let chosen = sidebar::conversations(
@@ -741,6 +784,55 @@ impl UniChatApp {
         }
     }
 
+    /// What the list says when it has no row to show; `alone` when there is no
+    /// pane beside it to say the rest.
+    fn show_empty_list(&mut self, ui: &mut Ui, alone: bool) {
+        if self.is_backend_down() {
+            if alone {
+                empty::backend_down(ui);
+            }
+            return;
+        }
+        let (icon, title, hint) = if self.query.is_empty() && self.profiles.is_filtering() {
+            (
+                icons::CHAT,
+                "No conversations in this profile",
+                "Choose All, or add chats to the profile.",
+            )
+        } else if !self.conversations.conversations().is_empty() {
+            (icons::SEARCH, "No conversations match", "Try another name.")
+        } else if self.connection == ConnectionState::Connecting {
+            (
+                icons::CHAT,
+                "Loading conversations…",
+                "UniChat is asking the backend for them.",
+            )
+        } else {
+            (
+                icons::CHAT,
+                "No conversations yet",
+                "They appear here as they reach the backend.",
+            )
+        };
+        empty::state(ui, icon, title, hint, |_| {});
+    }
+
+    /// Nothing was loaded, and the backend does not answer.
+    fn is_backend_down(&self) -> bool {
+        self.connection == ConnectionState::Disconnected
+            && self.conversations.conversations().is_empty()
+    }
+
+    /// The conversation on screen, or to be.
+    fn open_one(&self) -> Option<&Conversation> {
+        self.selected.as_ref().and_then(|id| self.conversation(id))
+    }
+
+    fn close_conversation(&mut self) {
+        self.selected = None;
+        self.open = None;
+    }
+
     fn open_conversation(&mut self, ctx: &Context, id: ConversationId) {
         self.in_settings = false;
         // Choosing it reads it, a mark included.
@@ -754,7 +846,8 @@ impl UniChatApp {
         }
     }
 
-    fn show_conversation(&mut self, ui: &mut Ui) {
+    fn show_conversation(&mut self, ui: &mut Ui, narrow: bool) {
+        let mut back = false;
         let selected = self
             .conversations
             .conversations()
@@ -765,19 +858,10 @@ impl UniChatApp {
                 let typers = self.typing.get(&conversation.id);
                 let writing = typers.and_then(|names| typing::line(names, &conversation.name));
                 let face = sidebar::face(&mut self.images, conversation);
-                let bar = Frame::new()
-                    .fill(theme::SIDEBAR)
-                    .inner_margin(Margin::symmetric(16, 0));
-                let top = Panel::top("header")
-                    .frame(bar)
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .show(ui, |ui| {
-                        header::show(ui, conversation, face.as_ref(), writing.as_deref());
-                    });
-                let under = top.response.rect;
-                ui.painter()
-                    .hline(under.x_range(), under.bottom() - 0.5, (1.0, theme::LINE));
+                back = header::bar(ui, "header", if narrow { 8 } else { 16 }, |ui| {
+                    let writing = writing.as_deref();
+                    header::show(ui, conversation, face.as_ref(), writing, narrow)
+                });
                 if let Some(view) = &self.open {
                     let answering = self.composer.answering(&conversation.id);
                     let mut loaded = view.timeline.messages();
@@ -897,11 +981,18 @@ impl UniChatApp {
                     }
                 }
             }
-            None => {
-                ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new("Select a conversation").color(theme::MUTED_TEXT));
-                });
-            }
+            None if self.is_backend_down() => empty::backend_down(ui),
+            None => empty::state(
+                ui,
+                icons::CHAT,
+                "Select a conversation",
+                "Choose one from the list to read and answer it.",
+                |_| {},
+            ),
+        }
+        if back {
+            self.close_conversation();
+            ui.ctx().request_repaint();
         }
     }
 }
