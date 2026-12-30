@@ -2,6 +2,18 @@
 
 UniChat is an early-stage desktop messaging project for Linux. Its goal is to bring WhatsApp and Telegram conversations into one interface, starting with Fedora KDE Plasma.
 
+## Screenshots
+
+All of them show invented conversations.
+
+![The conversation list beside a group conversation](docs/screenshots/conversation.png)
+
+| Settings | Log in |
+| --- | --- |
+| ![Settings as cards, with switches](docs/screenshots/settings.png) | ![The log in card](docs/screenshots/login.png) |
+
+<img src="docs/screenshots/narrow.png" alt="A conversation alone in a narrow window, with a button back to the list" width="360">
+
 ## Status
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
@@ -66,7 +78,7 @@ Plasma takes the window and task bar icon from an installed desktop entry. After
 
 ## Releases
 
-The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.md) describes the steps. Nothing has been released yet.
+The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.md) describes the steps. The first release is 0.1.0.
 
 ## Packages
 
@@ -84,6 +96,8 @@ The AppImage adds its launcher entry and icon only when asked: `./UniChat-*.AppI
 ## Development
 
 Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
+
+Interface changes follow the [style guide](STYLE_GUIDE.md).
 
 To see the window with invented conversations and nothing else:
 
