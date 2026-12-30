@@ -3,8 +3,8 @@ use std::sync::Mutex;
 use crate::notify::{Alert, Click, Notifier, Sound};
 use crate::settings::SoundChoice;
 use eframe::egui::{
-    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton,
-    TouchPhase, ViewportId, accesskit::Role, pos2, vec2,
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton, Shape,
+    TextFormat, TouchPhase, ViewportId, accesskit::Role, pos2, vec2,
 };
 use egui_kittest::{
     Harness,
@@ -193,7 +193,8 @@ fn rows(harness: &Harness<'_, UniChatApp>) -> Vec<String> {
         .query_all_by_role(Role::Button)
         .filter_map(|node| node.accesskit_node().label())
         .filter(|label| {
-            label != "Settings" && label != "New profile" && !label.starts_with("Profile ")
+            !["Settings", "New profile", "Clear search"].contains(&label.as_str())
+                && !label.starts_with("Profile ")
         })
         .collect()
 }
@@ -2552,6 +2553,8 @@ fn profiles_are_imported_once_and_never_replace_one() {
         ..Profile::default()
     }];
     state.offer_import(source.clone());
+    // Tall enough for the list of profiles and what is under it.
+    window.set_size(vec2(900.0, 900.0));
     press(&mut window, "Settings");
     press(&mut window, "Import from TuiMessenger");
     window.get_by_label("1 of 2 profiles added.");
@@ -3384,4 +3387,189 @@ fn replacing_a_private_file_keeps_it_private() {
     });
     let mode = std::fs::metadata(&target).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+// The list, the search and the header of the sidebar
+
+/// The font and colour `text` was painted with in the last frame.
+fn painted(window: &Window, text: &str) -> Option<TextFormat> {
+    fn find(shape: &Shape, text: &str) -> Option<TextFormat> {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+            Shape::Text(shape) if shape.galley.job.text == text => {
+                let section = shape.galley.job.sections.first();
+                section.map(|section| section.format.clone())
+            }
+            _ => None,
+        }
+    }
+    let mut shapes = window.output().shapes.iter();
+    shapes.find_map(|clipped| find(&clipped.shape, text))
+}
+
+/// Whether the name, time and preview of the only row stand out.
+fn stands_out(conversation: Conversation) -> [bool; 3] {
+    let name = conversation.name.clone();
+    let sent_at = conversation.last_message.as_ref().unwrap().sent_at;
+    let (window, _) = window(vec![conversation]);
+    let format = |text: &str| painted(&window, text).unwrap();
+    let time = format(&time::short(sent_at, &jiff::Zoned::now()));
+    [
+        format(&name).font_id == theme::bold(14.5),
+        time.color == theme::ACCENT && time.font_id == theme::bold(12.0),
+        format("Synthetic message").color == theme::TEXT,
+    ]
+}
+
+#[test]
+fn unread_chats_stand_out_unless_muted() {
+    let chat = |unread| conversation(1, Network::WhatsApp, "Ada", unread);
+    assert_eq!(stands_out(chat(0)), [false; 3]);
+    assert_eq!(stands_out(chat(2)), [true; 3]);
+    let marked = Conversation {
+        marked_unread: true,
+        ..chat(0)
+    };
+    assert_eq!(stands_out(marked), [true; 3]);
+    let muted = Conversation {
+        muted: true,
+        ..chat(2)
+    };
+    assert_eq!(stands_out(muted), [false; 3]);
+}
+
+#[test]
+fn a_muted_and_pinned_row_says_both() {
+    let muted = Conversation {
+        muted: true,
+        ..conversation(1, Network::WhatsApp, "Ada", 2)
+    };
+    let (mut window, _) = window(vec![muted]);
+    row_menu(&mut window, "Ada", "Pin");
+    assert_eq!(rows(&window), ["Ada, WhatsApp, 2 unread, muted, pinned"]);
+}
+
+#[test]
+fn the_connection_is_mentioned_only_when_something_is_wrong() {
+    let (mut window, backend) = scripted();
+    let banners = [
+        (ConnectionState::Connecting, "Connecting…"),
+        (
+            ConnectionState::Disconnected,
+            "Can't reach the backend. Retrying…",
+        ),
+        (ConnectionState::SignedOut, "Signed out"),
+    ];
+    let quiet = |window: &Window| {
+        let mut texts = banners.iter().map(|(_, text)| *text).chain(["Connected"]);
+        texts.all(|text| window.query_by_label(text).is_none())
+    };
+    assert!(quiet(&window));
+    for (state, text) in banners {
+        backend.emit(&mut window, DomainEvent::ConnectionChanged(state));
+        window.get_by_label(text);
+    }
+    let connected = DomainEvent::ConnectionChanged(ConnectionState::Connected);
+    backend.emit(&mut window, connected);
+    assert!(quiet(&window));
+}
+
+const CONTROL: Modifiers = Modifiers {
+    ctrl: true,
+    command: true,
+    ..Modifiers::NONE
+};
+
+fn search_is_focused(window: &Window) -> bool {
+    let search = window.get_by_label("Search by name");
+    search.accesskit_node().is_focused()
+}
+
+#[test]
+fn control_k_reaches_the_search_from_the_message_field_without_deleting() {
+    let (mut window, _) = scripted();
+    open(&mut window, MARIA);
+    write(&mut window, "hello world");
+    // At the start, where Ctrl+K in a text field deletes the line.
+    window.key_press(Key::Home);
+    window.run();
+    window.key_press_modifiers(CONTROL, Key::K);
+    window.run();
+    assert_eq!(written(&window), "hello world");
+    assert!(search_is_focused(&window));
+    window.event(Event::Text("rust".into()));
+    window.run();
+    assert_eq!(window.state().query, "rust");
+}
+
+#[test]
+fn control_k_does_not_leave_a_dialog() {
+    let (mut window, _) = scripted();
+    press(&mut window, "New profile");
+    write_into(&mut window, "Profile name", "Work");
+    window.key_press_modifiers(CONTROL, Key::K);
+    window.run();
+    assert!(!search_is_focused(&window));
+}
+
+#[test]
+fn escape_in_the_search_clears_it_and_does_nothing_else() {
+    let (mut window, _) = talking();
+    on_message(&mut window, "Message 1.", "Reply");
+    write_into(&mut window, "Search by name", "maria");
+    window.key_press(Key::Escape);
+    window.run();
+    assert_eq!(window.state().query, "");
+    assert!(!search_is_focused(&window));
+    window.get_by_label("Replying to Sam: Message 1.");
+}
+
+#[test]
+fn the_search_shows_its_shortcut_while_empty_and_a_clear_button_otherwise() {
+    let (mut window, _) = window(both_networks());
+    assert!(painted(&window, "Search").is_some());
+    window.get_by_label("Ctrl K");
+    assert!(window.query_by_label("Clear search").is_none());
+
+    write_into(&mut window, "Search by name", "maria");
+    assert!(window.query_by_label("Ctrl K").is_none());
+    press(&mut window, "Clear search");
+    assert_eq!(window.state().query, "");
+    assert_eq!(rows(&window).len(), both_networks().len());
+    assert!(search_is_focused(&window));
+    window.get_by_label("Ctrl K");
+}
+
+#[test]
+fn profiles_are_edited_and_added_from_settings_too() {
+    let directory = scratch("settings-profiles");
+    let mut window = kept_in(&directory);
+    new_profile(&mut window, "Work", &["Telegram"]);
+    press(&mut window, "Settings");
+    window.get_by_label("Profiles");
+    press(&mut window, "Edit Work");
+    window.get_by_label("Edit profile");
+    write_into(&mut window, "Profile name", " time");
+    press(&mut window, "Save");
+    window.get_by_label("Edit Work time");
+
+    // The other one of that name is beside the chips.
+    window
+        .query_all_by_label("New profile")
+        .find(|button| button.rect().left() > 360.0)
+        .unwrap()
+        .click();
+    window.run();
+    write_into(&mut window, "Profile name", "Home");
+    press(&mut window, "Save");
+    window.get_by_label("Edit Home");
+    window.get_by_label_contains("Profile Home");
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn synthetic_groups_say_they_are_groups() {
+    let (mut window, _) = window(SyntheticBackend::sample_conversations());
+    open(&mut window, "Rust Study Group");
+    window.get_by_label("Telegram · Group");
 }

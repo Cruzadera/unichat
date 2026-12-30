@@ -15,12 +15,13 @@ use jiff::Zoned;
 use unichat_core::{Conversation, ConversationId, Network};
 
 use crate::{
+    icons,
     images::{Images, Picture},
     pins::Pins,
     theme, time, typing,
 };
 
-const ROW_HEIGHT: f32 = 64.0;
+const ROW_HEIGHT: f32 = 62.0;
 const AVATAR_RADIUS: f32 = 21.0;
 const PADDING: f32 = 10.0;
 
@@ -122,11 +123,12 @@ fn row(
     } else {
         theme::SIDEBAR
     };
-    painter.rect_filled(rect, CornerRadius::same(8), background);
+    let radius = CornerRadius::same(theme::ROW_RADIUS);
+    painter.rect_filled(rect, radius, background);
     if response.has_focus() {
         painter.rect_stroke(
             rect.shrink(1.0),
-            CornerRadius::same(8),
+            radius,
             Stroke::new(1.5, theme::ACCENT),
             eframe::egui::StrokeKind::Inside,
         );
@@ -145,17 +147,26 @@ fn row(
     let left = avatar.x + AVATAR_RADIUS + 12.0;
     let right = rect.right() - PADDING;
     let name_y = rect.top() + 21.0;
-    let preview_y = rect.top() + 43.0;
+    let preview_y = rect.top() + 42.0;
+    // Something waiting that the owner has not silenced or opened.
+    let loud = (conversation.unread_count > 0 || conversation.marked_unread)
+        && !conversation.muted
+        && !selected;
 
     let mut name_right = right;
     let mut preview_right = right;
     if let Some(last) = &conversation.last_message {
+        let (font, color) = if loud {
+            (theme::bold(12.0), theme::ACCENT)
+        } else {
+            (theme::regular(12.0), theme::MUTED_TEXT)
+        };
         let sent_at = painter.text(
             pos2(right, name_y),
             Align2::RIGHT_CENTER,
             time::short(last.sent_at, now),
-            theme::regular(12.0),
-            theme::MUTED_TEXT,
+            font,
+            color,
         );
         name_right = sent_at.left() - 8.0;
     }
@@ -163,21 +174,30 @@ fn row(
         preview_right = paint_unread(&painter, pos2(right, preview_y), conversation).left() - 8.0;
     }
 
-    if pinned {
-        let area = Rect::from_center_size(pos2(preview_right - 7.0, preview_y), vec2(13.0, 13.0));
-        fastframe_emoji::paint_cluster(ui, "📌", area);
-        preview_right = area.left() - 8.0;
+    // From the right, before the count.
+    for (shown, icon) in [(conversation.muted, icons::MUTE), (pinned, icons::PIN)] {
+        if shown {
+            let center = pos2(preview_right - 7.0, preview_y);
+            let area = Rect::from_center_size(center, Vec2::splat(14.0));
+            icons::paint(&painter, area, icon, theme::MUTED_TEXT);
+            preview_right = area.left() - 6.0;
+        }
     }
     paint_line(
         &painter,
         pos2(left, name_y),
         name_right,
         &conversation.name,
-        theme::semibold(14.5),
+        if loud {
+            theme::bold(14.5)
+        } else {
+            theme::medium(14.5)
+        },
         theme::TEXT,
     );
+    let preview_color = if loud { theme::TEXT } else { theme::MUTED_TEXT };
     let preview = conversation.last_message.as_ref();
-    let preview = preview.map(|last| (last.text.as_str(), theme::MUTED_TEXT));
+    let preview = preview.map(|last| (last.text.as_str(), preview_color));
     let writing = writing.map(|line| (line, theme::ACCENT));
     if let Some((text, color)) = writing.or(preview) {
         paint_line(

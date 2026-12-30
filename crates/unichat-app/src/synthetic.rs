@@ -166,7 +166,7 @@ impl SyntheticBackend {
                     }),
                     unread_count,
                     muted,
-                    is_group: false,
+                    is_group: GROUPS.contains(&name),
                     marked_unread: false,
                     avatar: (index == 1).then(|| AttachmentId::new("mxc://synthetic.test/avatar")),
                     // A direct chat and a group, each with a pin.

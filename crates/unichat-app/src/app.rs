@@ -14,8 +14,8 @@ use std::{
 };
 
 use eframe::egui::{
-    Align, CentralPanel, Context, Frame, Label, Layout, Margin, Panel, RichText, ScrollArea,
-    TextEdit, Ui,
+    Align, CentralPanel, Context, Frame, Id, Label, Layout, Margin, Panel, RichText, ScrollArea,
+    Sense, Stroke, Ui, Vec2,
 };
 use jiff::Zoned;
 use unichat_core::{
@@ -30,7 +30,7 @@ use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
     files::Files,
-    header,
+    header, icons,
     images::Images,
     import::Import,
     instance,
@@ -40,6 +40,7 @@ use crate::{
     preview::Preview,
     profiles::ProfileBar,
     save::Saves,
+    search,
     settings::Settings,
     sidebar::{self, RowAction},
     startup::{LoginEntry, Startup},
@@ -465,6 +466,7 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
+        search::keys(ui.ctx(), search_id(), &mut self.query);
         self.images.begin_frame(ui.ctx());
         self.take_dropped(ui.ctx());
         self.files.begin_frame();
@@ -647,12 +649,15 @@ impl UniChatApp {
             if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
                 self.notifier.preview(sound);
             }
-            self.logout.show(ui, &self.user, self.has_session);
+            ui.add_space(12.0);
+            self.profiles.show_list(ui);
+            // Part of the profiles group.
             if let Some(import) = &mut self.import {
                 import.show(ui, |imported| {
                     (self.profiles.add(imported.profiles), imported.left_out)
                 });
             }
+            self.logout.show(ui, &self.user, self.has_session);
         });
     }
 
@@ -660,36 +665,30 @@ impl UniChatApp {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("UniChat")
-                    .font(theme::semibold(20.0))
+                    .font(theme::bold(20.0))
                     .color(theme::TEXT),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Settings").clicked() {
+                if icons::button(ui, icons::GEAR, "Settings", 34.0).clicked() {
                     self.in_settings = !self.in_settings;
                 }
-                let status = match self.connection {
-                    ConnectionState::Connecting => "Connecting…",
-                    ConnectionState::Connected => "Connected",
-                    ConnectionState::Disconnected => "Disconnected",
-                    ConnectionState::SignedOut => "Signed out",
-                };
-                ui.label(
-                    RichText::new(status)
-                        .font(theme::regular(12.0))
-                        .color(theme::MUTED_TEXT),
-                );
             });
         });
         if let Some(notice) = &self.notice {
             ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
         }
         ui.add_space(6.0);
-        ui.add(
-            TextEdit::singleline(&mut self.query)
-                .hint_text("Search by name")
-                .font(theme::regular(14.0))
-                .margin(Margin::symmetric(10, 8))
-                .desired_width(f32::INFINITY),
+        if let Some(warning) = connection_warning(self.connection) {
+            show_banner(ui, warning);
+            ui.add_space(6.0);
+        }
+        search::field(
+            ui,
+            search_id(),
+            &mut self.query,
+            "Search",
+            "Search by name",
+            Some("Ctrl K"),
         );
         ui.add_space(6.0);
         self.profiles.show(ui, self.conversations.conversations());
@@ -905,6 +904,38 @@ impl UniChatApp {
             }
         }
     }
+}
+
+/// The search over the conversation list.
+fn search_id() -> Id {
+    Id::unique("search")
+}
+
+/// What to warn of; nothing while the backend answers.
+fn connection_warning(connection: ConnectionState) -> Option<&'static str> {
+    match connection {
+        ConnectionState::Connecting => Some("Connecting…"),
+        ConnectionState::Connected => None,
+        ConnectionState::Disconnected => Some("Can't reach the backend. Retrying…"),
+        ConnectionState::SignedOut => Some("Signed out"),
+    }
+}
+
+/// An outlined warning across the sidebar.
+fn show_banner(ui: &mut Ui, text: &str) {
+    Frame::new()
+        .stroke(Stroke::new(1.0, theme::WARNING))
+        .corner_radius(theme::CONTROL_RADIUS)
+        .inner_margin(Margin::symmetric(11, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                let (area, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                icons::paint(ui.painter(), area, icons::PLUG, theme::WARNING);
+                let text = RichText::new(text).font(theme::regular(13.0));
+                ui.add(Label::new(text.color(theme::WARNING)).wrap());
+            });
+        });
 }
 
 /// Reacts as the networks do: choosing one's own reaction takes it back, and

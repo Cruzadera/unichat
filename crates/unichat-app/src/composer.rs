@@ -462,7 +462,7 @@ pub(crate) fn cell(ui: &mut Ui, emoji: &str) -> Response {
 pub(crate) fn name(ui: &Ui, response: &Response, role: Role, name: &str) {
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
-    response.widget_info(|| WidgetInfo::labeled(role, true, name));
+    response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), name));
 }
 
 /// Puts `text` in place of the selection of the field `id`, or at its end, and

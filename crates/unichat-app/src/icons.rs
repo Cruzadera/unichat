@@ -71,6 +71,75 @@ pub(crate) const DOWNLOAD: Icon = &[
     Part::Line(&[(5.0, 20.0), (19.0, 20.0)]),
 ];
 
+pub(crate) const GEAR: Icon = &[
+    Part::Circle((12.0, 12.0), 3.0),
+    Part::Line(&[(12.0, 2.0), (12.0, 5.0)]),
+    Part::Line(&[(12.0, 19.0), (12.0, 22.0)]),
+    Part::Line(&[(2.0, 12.0), (5.0, 12.0)]),
+    Part::Line(&[(19.0, 12.0), (22.0, 12.0)]),
+    Part::Line(&[(4.9, 4.9), (7.0, 7.0)]),
+    Part::Line(&[(17.0, 17.0), (19.1, 19.1)]),
+    Part::Line(&[(19.1, 4.9), (17.0, 7.0)]),
+    Part::Line(&[(7.0, 17.0), (4.9, 19.1)]),
+];
+
+pub(crate) const SEARCH: Icon = &[
+    Part::Circle((11.0, 11.0), 7.0),
+    Part::Line(&[(20.0, 20.0), (16.0, 16.0)]),
+];
+
+pub(crate) const CLOSE: Icon = &[
+    Part::Line(&[(6.0, 6.0), (18.0, 18.0)]),
+    Part::Line(&[(18.0, 6.0), (6.0, 18.0)]),
+];
+
+pub(crate) const PLUS: Icon = &[
+    Part::Line(&[(12.0, 5.0), (12.0, 19.0)]),
+    Part::Line(&[(5.0, 12.0), (19.0, 12.0)]),
+];
+
+pub(crate) const PENCIL: Icon = &[Part::Closed(&[
+    (4.0, 20.0),
+    (5.0, 16.0),
+    (16.0, 5.0),
+    (19.0, 8.0),
+    (8.0, 19.0),
+])];
+
+pub(crate) const PIN: Icon = &[
+    Part::Closed(&[
+        (9.0, 3.0),
+        (15.0, 3.0),
+        (14.0, 9.0),
+        (17.0, 13.0),
+        (7.0, 13.0),
+        (10.0, 9.0),
+    ]),
+    Part::Line(&[(12.0, 13.0), (12.0, 21.0)]),
+];
+
+/// A speaker crossed out.
+pub(crate) const MUTE: Icon = &[
+    Part::Closed(&[
+        (11.0, 5.0),
+        (6.0, 9.0),
+        (3.0, 9.0),
+        (3.0, 15.0),
+        (6.0, 15.0),
+        (11.0, 19.0),
+    ]),
+    Part::Line(&[(16.0, 9.0), (21.0, 15.0)]),
+    Part::Line(&[(21.0, 9.0), (16.0, 15.0)]),
+];
+
+pub(crate) const PLUG: Icon = &[
+    Part::Line(&[(9.0, 3.0), (9.0, 8.0)]),
+    Part::Line(&[(15.0, 3.0), (15.0, 8.0)]),
+    Part::Line(&[(7.0, 11.0), (7.0, 8.0), (17.0, 8.0), (17.0, 11.0)]),
+    Part::Arc((12.0, 11.0), 5.0, 0.0, 180.0),
+    Part::Line(&[(12.0, 16.0), (12.0, 21.0)]),
+];
+
 /// The side of the square an icon is drawn in inside a button.
 const IN_BUTTON: f32 = 19.0;
 

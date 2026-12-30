@@ -53,6 +53,12 @@ pub(crate) const QUOTE_OUTGOING: Color32 = SURFACE0;
 pub(crate) const CONTROL_HOVERED: Color32 = SURFACE1;
 /// Behind the date between the messages of two days.
 pub(crate) const PILL: Color32 = SURFACE0;
+/// Around a chip that is not chosen.
+pub(crate) const OUTLINE: Color32 = SURFACE1;
+/// Behind the chosen chip: the accent, faint.
+pub(crate) const CHIP_SELECTED: Color32 = OUTGOING;
+/// Around the keys of a shortcut.
+pub(crate) const KEY_EDGE: Color32 = SURFACE2;
 
 pub(crate) const BUBBLE_RADIUS: u8 = 14;
 /// Cards inside a bubble.
@@ -63,6 +69,10 @@ pub(crate) const CONTROL_RADIUS: u8 = 10;
 pub(crate) const PILL_RADIUS: u8 = 10;
 /// The bar messages are written in.
 pub(crate) const BAR_RADIUS: u8 = 24;
+/// The rows of the conversation list.
+pub(crate) const ROW_RADIUS: u8 = 12;
+pub(crate) const CHIP_RADIUS: u8 = 14;
+pub(crate) const SEARCH_RADIUS: u8 = 18;
 
 /// What the names of the people in a conversation are told apart by.
 const SENDERS: [Color32; 6] = [MAUVE, GREEN, BLUE, PINK, PEACH, TEAL];
@@ -87,6 +97,14 @@ pub(crate) fn network_badge(network: Network) -> Option<(Color32, &'static str)>
 
 pub(crate) fn regular(size: f32) -> FontId {
     Weight::Regular.font_id(size)
+}
+
+pub(crate) fn medium(size: f32) -> FontId {
+    Weight::Medium.font_id(size)
+}
+
+pub(crate) fn bold(size: f32) -> FontId {
+    Weight::Bold.font_id(size)
 }
 
 pub(crate) fn semibold(size: f32) -> FontId {
@@ -188,6 +206,10 @@ mod tests {
             (MUTED_TEXT, QUOTE_INCOMING),
             (MUTED_TEXT, QUOTE_OUTGOING),
             (TEXT, CONTROL_HOVERED),
+            (TEXT, HOVERED),
+            (MUTED_TEXT, HOVERED),
+            (ACCENT, HOVERED),
+            (ACCENT, CHIP_SELECTED),
         ];
         for (text, under) in pairs.into_iter().chain(names) {
             let ratio = contrast(text, under);

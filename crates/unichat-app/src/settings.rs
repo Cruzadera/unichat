@@ -104,6 +104,15 @@ fn pick<T: Copy + PartialEq>(
     *value != before
 }
 
+/// The title of a group of settings.
+pub(crate) fn section(ui: &mut Ui, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .font(theme::semibold(14.0))
+            .color(theme::ACCENT),
+    );
+}
+
 pub(crate) struct Settings {
     /// `None` keeps them for this run only.
     path: Option<PathBuf>,
@@ -257,11 +266,7 @@ impl Settings {
         );
         ui.separator();
         ui.add_space(8.0);
-        ui.label(
-            RichText::new("Privacy")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
+        section(ui, "Privacy");
         let receipts = ui.checkbox(&mut self.send_read_receipts, "Send read receipts");
         ui.label(
             RichText::new("Let people see when you read their messages.")
@@ -279,11 +284,7 @@ impl Settings {
         ui.add_space(8.0);
         let typing = ui.checkbox(&mut self.send_typing, "Show when you are typing");
         ui.add_space(12.0);
-        ui.label(
-            RichText::new("Notifications")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
+        section(ui, "Notifications");
         let notify = ui.checkbox(&mut self.notifications, "Desktop notifications");
         let preview = ui.add_enabled(
             self.notifications,

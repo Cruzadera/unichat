@@ -4,16 +4,18 @@
 use std::{io, path::PathBuf};
 
 use eframe::egui::{
-    Button, Context, Id, Modal, RichText, Role, ScrollArea, TextEdit, Ui, WidgetInfo,
+    Button, Color32, Context, CornerRadius, Id, Modal, Response, RichText, Role, ScrollArea, Sense,
+    Stroke, StrokeKind, TextEdit, TextFormat, Ui, WidgetInfo, text::LayoutJob, vec2,
 };
 use unichat_core::{Conversation, ConversationId, Network, Profile, Profiles};
 use unichat_store::{load_profiles, save_profiles};
 
 use crate::startup::AtLogin;
-use crate::theme;
+use crate::{icons, settings, theme};
 
 /// The chip that shows every conversation, so no profile can be called it.
 const ALL: &str = "All";
+const CHIP_HEIGHT: f32 = 28.0;
 
 pub(crate) struct ProfileBar {
     /// `None` keeps them for this run only.
@@ -122,14 +124,11 @@ impl ProfileBar {
                         }
                     });
                 }
-                let add = ui.add_enabled(!self.damaged, Button::new("+"));
-                add.widget_info(|| WidgetInfo::labeled(Role::Button, !self.damaged, "New profile"));
-                if add.on_hover_text("New profile").clicked() {
-                    self.editor = Some(Editor {
-                        at: None,
-                        draft: Profile::default(),
-                        confirming_delete: false,
-                    });
+                let add = ui.add_enabled_ui(!self.damaged, |ui| {
+                    icons::button(ui, icons::PLUS, "New profile", CHIP_HEIGHT)
+                });
+                if add.inner.clicked() {
+                    self.start_new();
                 }
             });
         });
@@ -144,15 +143,55 @@ impl ProfileBar {
             self.save(&profiles);
             self.profiles = profiles;
         }
-        if let Some(at) = edit
-            && !self.damaged
-        {
+        if let Some(at) = edit {
+            self.start_edit(at);
+        }
+    }
+
+    /// The profiles group of Settings, which opens the same dialog.
+    pub(crate) fn show_list(&mut self, ui: &mut Ui) {
+        settings::section(ui, "Profiles");
+        let (mut edit, mut add) = (None, false);
+        ui.add_enabled_ui(!self.damaged, |ui| {
+            for (at, profile) in self.profiles.list.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    // The name in line with the button after it.
+                    ui.set_min_height(30.0);
+                    ui.label(RichText::new(&profile.name).color(theme::TEXT));
+                    let name = format!("Edit {}", profile.name);
+                    if icons::button(ui, icons::PENCIL, &name, 30.0).clicked() {
+                        edit = Some(at);
+                    }
+                });
+            }
+            add = ui.button("New profile").clicked();
+        });
+        if let Some(at) = edit {
+            self.start_edit(at);
+        }
+        if add {
+            self.start_new();
+        }
+    }
+
+    /// Opens the dialog on the profile at `at`.
+    fn start_edit(&mut self, at: usize) {
+        if !self.damaged {
             self.editor = Some(Editor {
                 at: Some(at),
                 draft: self.profiles.list[at].clone(),
                 confirming_delete: false,
             });
         }
+    }
+
+    /// Opens the dialog on a new profile.
+    fn start_new(&mut self) {
+        self.editor = Some(Editor {
+            at: None,
+            draft: Profile::default(),
+            confirming_delete: false,
+        });
     }
 
     fn save(&mut self, profiles: &Profiles) -> bool {
@@ -328,13 +367,18 @@ fn name_of(profile: &Profile) -> String {
     profile.name.trim().to_owned()
 }
 
-fn chip(ui: &mut Ui, name: &str, unread: usize, selected: bool) -> eframe::egui::Response {
-    let text = if unread > 0 {
-        format!("{name}  {unread}")
-    } else {
-        name.to_owned()
-    };
-    let response = ui.add(Button::selectable(selected, text));
+/// An outlined pill that chooses a profile, with its count of unread chats.
+fn chip(ui: &mut Ui, name: &str, unread: usize, selected: bool) -> Response {
+    let color = if selected { theme::ACCENT } else { theme::TEXT };
+    let mut job = LayoutJob::default();
+    let format = |font| TextFormat::simple(font, color);
+    job.append(name, 0.0, format(theme::regular(13.0)));
+    if unread > 0 {
+        job.append(&unread.to_string(), 6.0, format(theme::bold(13.0)));
+    }
+    let galley = ui.painter().layout_job(job);
+    let size = vec2(galley.size().x + 24.0, CHIP_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
         let label = if unread > 0 {
             format!("Profile {name}, {unread} unread")
@@ -343,6 +387,27 @@ fn chip(ui: &mut Ui, name: &str, unread: usize, selected: bool) -> eframe::egui:
         };
         WidgetInfo::selected(Role::Button, true, selected, label)
     });
+    if ui.is_rect_visible(rect) {
+        let fill = if selected {
+            theme::CHIP_SELECTED
+        } else if response.hovered() {
+            theme::HOVERED
+        } else {
+            Color32::TRANSPARENT
+        };
+        let stroke = if response.has_focus() {
+            Stroke::new(2.0, theme::ACCENT)
+        } else if selected {
+            Stroke::new(1.0, theme::ACCENT)
+        } else {
+            Stroke::new(1.0, theme::OUTLINE)
+        };
+        let radius = CornerRadius::same(theme::CHIP_RADIUS);
+        ui.painter()
+            .rect(rect, radius, fill, stroke, StrokeKind::Inside);
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, color);
+    }
     response
 }
 

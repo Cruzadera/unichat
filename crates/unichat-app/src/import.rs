@@ -39,12 +39,6 @@ impl Import {
         ui: &mut Ui,
         add: impl FnOnce(Imported) -> (Result<usize, String>, Vec<String>),
     ) {
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("Profiles")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
         if ui.button("Import from TuiMessenger").clicked() {
             self.report = match unichat_store::read_profiles(&self.source) {
                 Ok(imported) => {

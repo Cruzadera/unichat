@@ -7,7 +7,7 @@ use std::{fs, io, path::PathBuf, sync::Arc};
 use eframe::egui::{ComboBox, RichText, Ui};
 use fastframe_autostart::{Autostart, Start};
 
-use crate::theme;
+use crate::{settings, theme};
 
 /// What the autostart entry runs UniChat with.
 pub(crate) const ARGUMENT: &str = "--autostart";
@@ -129,11 +129,7 @@ impl Startup {
 
     pub(crate) fn show<'a>(&mut self, ui: &mut Ui, profiles: impl Iterator<Item = &'a str>) {
         ui.add_space(12.0);
-        ui.label(
-            RichText::new("Startup")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
+        settings::section(ui, "Startup");
         let mut on = self.on;
         if ui
             .checkbox(&mut on, "Start UniChat when you log in")

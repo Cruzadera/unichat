@@ -2,7 +2,7 @@
 
 use eframe::egui::{Button, Context, Id, Modal, RichText, Ui};
 
-use crate::theme;
+use crate::{settings, theme};
 
 #[derive(Default)]
 pub(crate) struct Logout {
@@ -14,11 +14,7 @@ impl Logout {
     /// The account group of Settings; `has_session` when there is one to end.
     pub(crate) fn show(&mut self, ui: &mut Ui, user: &str, has_session: bool) {
         ui.add_space(12.0);
-        ui.label(
-            RichText::new("Account")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
+        settings::section(ui, "Account");
         ui.label(RichText::new(user).color(theme::TEXT));
         if has_session && ui.button("Log out…").clicked() {
             self.asking = true;
