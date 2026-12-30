@@ -1,8 +1,8 @@
 //! The messages of the open conversation, newest at the bottom.
 
 use eframe::egui::{
-    Align, Button, Frame, Label, Layout, Panel, Popup, PopupCloseBehavior, Pos2, RichText,
-    ScrollArea, TextFormat, Ui, text::LayoutJob, vec2,
+    Align, Button, CornerRadius, Frame, Label, Panel, Popup, PopupCloseBehavior, Pos2, Rect,
+    RichText, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, text::LayoutJob, vec2,
 };
 use jiff::Zoned;
 use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Pinned, Timeline};
@@ -10,8 +10,9 @@ use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Pinned,
 use crate::{
     actions::Action,
     bubble::{self, Clicked},
-    composer,
+    composer, empty,
     files::Files,
+    icons,
     images::Images,
     save::Saves,
     theme, time, typing,
@@ -21,6 +22,10 @@ use crate::{
 const NEAR_TOP: f32 = 300.0;
 /// Keeps the scroll bar off the outgoing messages.
 const SCROLL_BAR_ROOM: f32 = 10.0;
+/// Between two messages of one sender in a row.
+const RUN_GAP: f32 = 2.0;
+/// Between those of different senders or sides.
+const SENDER_GAP: f32 = 10.0;
 
 /// What the owner asks to do with a message.
 pub(crate) enum Request {
@@ -228,6 +233,7 @@ impl TimelineView {
                 ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
                 self.show_messages(ui, name, images, files, saves);
                 if typing && self.timeline.is_at_latest() {
+                    ui.add_space(RUN_GAP);
                     typing::dots(ui);
                 }
                 drawn_at
@@ -251,17 +257,31 @@ impl TimelineView {
         if matches!(self.timeline.load(), Load::Idle) && self.timeline.has_older() {
             self.timeline.load_older();
         }
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.4);
-            match self.timeline.load() {
-                Load::Idle => muted(ui, "No messages"),
-                Load::Loading { .. } => muted(ui, "Loading messages…"),
-                Load::Failed { error, .. } => {
-                    let reason = error.to_string();
-                    self.show_failure(ui, &reason);
+        match self.timeline.load() {
+            Load::Idle => empty::state(
+                ui,
+                icons::CHAT,
+                "No messages",
+                "Write the first one below.",
+                |_| {},
+            ),
+            Load::Loading { .. } => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.4);
+                    muted(ui, "Loading messages…");
+                });
+            }
+            Load::Failed { error, .. } => {
+                let reason = error.to_string();
+                let mut again = false;
+                empty::state(ui, icons::ALERT, "Could not load messages", &reason, |ui| {
+                    again = ui.button("Try again").clicked();
+                });
+                if again {
+                    self.timeline.retry();
                 }
             }
-        });
+        }
     }
 
     fn show_failure(&mut self, ui: &mut Ui, reason: &str) {
@@ -323,26 +343,34 @@ impl TimelineView {
         let mut moved = None;
         let mut clicked = None;
         let mut asked = None;
+        // The gaps between messages are added one by one.
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         for message in self.timeline.messages() {
             let date = time::date(message.sent_at, &now);
             let new_day = previous.is_none_or(|p| time::date(p.sent_at, &now) != date);
             if new_day && let Some(date) = date {
-                ui.vertical_centered(|ui| muted(ui, &time::day(date, &now)));
+                if previous.is_some() {
+                    ui.add_space(SENDER_GAP);
+                }
+                day_pill(ui, &time::day(date, &now));
+                ui.add_space(6.0);
+            } else if let Some(previous) = previous {
+                let run = previous.outgoing == message.outgoing
+                    && (message.outgoing || previous.sender == message.sender);
+                ui.add_space(if run { RUN_GAP } else { SENDER_GAP });
             }
             let first_of_sender =
                 new_day || previous.is_none_or(|p| p.outgoing || p.sender != message.sender);
-            if !message.outgoing && first_of_sender && message.sender_name != name {
-                ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                    ui.label(
-                        RichText::new(&message.sender_name)
-                            .font(theme::semibold(12.5))
-                            .color(theme::ACCENT),
-                    );
-                });
-            }
-            let (rect, on_it) = bubble::show(
+            let sender = (!message.outgoing && first_of_sender && message.sender_name != name)
+                .then_some(message.sender_name.as_str());
+            let bubble::Shown {
+                rect,
+                body,
+                clicked: on_it,
+            } = bubble::show(
                 ui,
                 message,
+                sender,
                 &time::clock(message.sent_at, &now),
                 images,
                 files,
@@ -366,7 +394,7 @@ impl TimelineView {
                 ui.scroll_to_rect(rect, Some(Align::Center));
                 self.go_to = None;
             }
-            let place = rect.top() - top;
+            let place = body - top;
             if first_visible.is_none() && rect.bottom() > viewport_top {
                 first_visible = Some((message.id.clone(), place));
             }
@@ -377,6 +405,7 @@ impl TimelineView {
             }
             previous = Some(message);
         }
+        ui.spacing_mut().item_spacing.y = spacing;
         if let Some(moved) = moved
             && moved.abs() > 0.5
             && !self.at_bottom
@@ -404,6 +433,25 @@ impl TimelineView {
             self.go_to = clicked;
             ui.ctx().request_repaint();
         }
+    }
+}
+
+/// The day of the messages under it, as a centred pill.
+fn day_pill(ui: &mut Ui, day: &str) {
+    let font = theme::regular(12.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(day.to_owned(), font, theme::MUTED_TEXT);
+    let size = galley.size() + vec2(24.0, 4.0);
+    let row = vec2(ui.available_width(), size.y);
+    let (row, response) = ui.allocate_exact_size(row, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, day));
+    if ui.is_rect_visible(row) {
+        let pill = Rect::from_center_size(row.center(), size);
+        let radius = CornerRadius::same(theme::PILL_RADIUS);
+        ui.painter().rect_filled(pill, radius, theme::PILL);
+        let at = pill.center() - galley.size() / 2.0;
+        ui.painter().galley(at, galley, theme::MUTED_TEXT);
     }
 }
 

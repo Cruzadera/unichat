@@ -14,9 +14,28 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - A setting to announce a chat once and then keep it quiet for 10 minutes.
 - Typing `@` in a group lists its members, searched by name or, on WhatsApp, by phone number. The one chosen is mentioned on WhatsApp or Telegram.
 - Mentions in messages are highlighted by name instead of being links.
+- The open conversation has a header with its picture, name, network and whether it is a group; who is typing shows there.
+- Ctrl+K goes to the conversation search from anywhere, Esc clears it and leaves, and a button clears it.
+- Profiles can also be created and edited from Settings.
+- Settings closes with its close button or Esc.
+- In a window narrower than 640 points, the list, a conversation or Settings is shown alone, with a button back to the conversations.
+- The chats of a profile can be searched while editing it.
+- The command that starts the backend can be copied.
+- The password can be shown while logging in.
 
 ### Changed
 
+- Chats with something unread stand out with a bold name and a highlighted time, and muted and pinned chats show an icon.
+- Settings opens from a gear button, and the connection is mentioned only when something is wrong.
+- The search field and the profile chips are rounded, and the chosen profile is outlined in yellow.
+- Settings is a centred column of cards, with switches instead of checkboxes; importing the profiles of TuiMessenger has its own card, under the profiles.
+- The profile dialog is roomier: networks are chips, chats show their picture and how many are chosen, and Save stands out.
+- Empty and failed states have an icon, a title and a hint. When the backend is not running and nothing is loaded, the main pane says how to start it.
+- The login form is a card with the app's icon, and starts in its first empty field.
+- The Settings button is a toothed gear.
+- Messages take less room: the time sits at the end of the last line, the sender's name is inside the bubble in a colour of their own, messages of one person stay together, bubbles stay narrow in wide windows and dates are centred pills.
+- Messages are written in one rounded bar with buttons to attach, pick an emoji and send; its hint no longer wraps in a narrow window.
+- Log out moved to Settings, under Account, and asks before ending the session.
 - Several messages of a chat within 5 seconds are announced once.
 
 ## [0.1.0] - 2026-12-22

@@ -4,10 +4,10 @@
 
 use std::{fs, io, path::PathBuf, sync::Arc};
 
-use eframe::egui::{ComboBox, RichText, Ui};
+use eframe::egui::{ComboBox, Label, RichText, Sense, Ui};
 use fastframe_autostart::{Autostart, Start};
 
-use crate::theme;
+use crate::{settings, theme};
 
 /// What the autostart entry runs UniChat with.
 pub(crate) const ARGUMENT: &str = "--autostart";
@@ -128,36 +128,38 @@ impl Startup {
     }
 
     pub(crate) fn show<'a>(&mut self, ui: &mut Ui, profiles: impl Iterator<Item = &'a str>) {
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("Startup")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
-        let mut on = self.on;
-        if ui
-            .checkbox(&mut on, "Start UniChat when you log in")
-            .changed()
-        {
-            self.turn(on);
-        }
-        let mut chosen = self.profile.clone();
-        ui.add_enabled_ui(self.on, |ui| {
-            ComboBox::from_label("Profile opened then")
-                .selected_text(chosen.label())
-                .show_ui(ui, |ui| {
-                    let named = profiles.map(|name| AtLogin::Profile(name.into()));
-                    for option in [AtLogin::LastUsed, AtLogin::All].into_iter().chain(named) {
-                        let label = option.label().to_owned();
-                        ui.selectable_value(&mut chosen, option, label);
-                    }
+        settings::card(ui, "Startup", |ui| {
+            let mut on = self.on;
+            if settings::switch(ui, "Start UniChat when you log in", &[], &mut on).changed() {
+                self.turn(on);
+            }
+            let mut chosen = self.profile.clone();
+            ui.add_enabled_ui(self.on, |ui| {
+                settings::divider(ui);
+                let label = "Profile opened then";
+                let title = (label, settings::Titled::ByControl);
+                settings::row(ui, title, &[], 200.0, Sense::hover(), |ui| {
+                    let list = ComboBox::from_id_salt(label)
+                        .selected_text(chosen.label())
+                        .show_ui(ui, |ui| {
+                            let named = profiles.map(|name| AtLogin::Profile(name.into()));
+                            for option in [AtLogin::LastUsed, AtLogin::All].into_iter().chain(named)
+                            {
+                                let label = option.label().to_owned();
+                                ui.selectable_value(&mut chosen, option, label);
+                            }
+                        });
+                    ui.ctx()
+                        .accesskit_node_builder(list.response.id, |node| node.set_label(label));
                 });
+            });
+            if chosen != self.profile {
+                self.choose(chosen);
+            }
         });
-        if chosen != self.profile {
-            self.choose(chosen);
-        }
         if let Some(error) = &self.error {
-            ui.label(RichText::new(error).color(theme::WARNING));
+            ui.add(Label::new(RichText::new(error).color(theme::WARNING)).wrap());
+            ui.add_space(8.0);
         }
     }
 }

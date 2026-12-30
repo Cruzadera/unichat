@@ -2,10 +2,10 @@
 
 use std::{env, path::PathBuf};
 
-use eframe::egui::{RichText, Ui};
+use eframe::egui::{Frame, Label, Margin, RichText, Sense, Ui};
 use unichat_store::Imported;
 
-use crate::theme;
+use crate::{settings, theme};
 
 /// TuiMessenger's settings file, found the way it finds it.
 pub(crate) fn source() -> Option<PathBuf> {
@@ -19,7 +19,7 @@ pub(crate) fn source() -> Option<PathBuf> {
     Some(config.join("tuimessenger").join("tuimessenger.yaml"))
 }
 
-/// The button in Settings and what came of pressing it.
+/// The card in Settings and what came of pressing its button.
 pub(crate) struct Import {
     source: PathBuf,
     report: Vec<String>,
@@ -39,33 +39,40 @@ impl Import {
         ui: &mut Ui,
         add: impl FnOnce(Imported) -> (Result<usize, String>, Vec<String>),
     ) {
-        ui.add_space(12.0);
-        ui.label(
-            RichText::new("Profiles")
-                .font(theme::semibold(14.0))
-                .color(theme::ACCENT),
-        );
-        if ui.button("Import from TuiMessenger").clicked() {
-            self.report = match unichat_store::read_profiles(&self.source) {
-                Ok(imported) => {
-                    let found = imported.profiles.len();
-                    let (added, mut left_out) = add(imported);
-                    let summary = match added {
-                        Ok(added) => format!("{added} of {found} profiles added."),
-                        Err(error) => format!("Nothing was imported: {error}."),
-                    };
-                    left_out.insert(0, summary);
-                    left_out
-                }
-                Err(error) => vec![format!("Nothing was imported: {error}.")],
-            };
-        }
-        for line in &self.report {
-            ui.label(
-                RichText::new(line)
-                    .font(theme::regular(12.0))
-                    .color(theme::MUTED_TEXT),
-            );
-        }
+        settings::card(ui, "TuiMessenger", |ui| {
+            let mut pressed = false;
+            let title = ("Copy its profiles", settings::Titled::ByItself);
+            let help = ["Its settings file is only read."];
+            settings::row(ui, title, &help, 200.0, Sense::hover(), |ui| {
+                pressed = ui.button("Import from TuiMessenger").clicked();
+            });
+            if pressed {
+                self.report = match unichat_store::read_profiles(&self.source) {
+                    Ok(imported) => {
+                        let found = imported.profiles.len();
+                        let (added, mut left_out) = add(imported);
+                        let summary = match added {
+                            Ok(added) => format!("{added} of {found} profiles added."),
+                            Err(error) => format!("Nothing was imported: {error}."),
+                        };
+                        left_out.insert(0, summary);
+                        left_out
+                    }
+                    Err(error) => vec![format!("Nothing was imported: {error}.")],
+                };
+            }
+            if !self.report.is_empty() {
+                settings::divider(ui);
+                let margin = Margin::symmetric(14, 8);
+                Frame::new().inner_margin(margin).show(ui, |ui| {
+                    for line in &self.report {
+                        let text = RichText::new(line)
+                            .font(theme::regular(12.0))
+                            .color(theme::MUTED_TEXT);
+                        ui.add(Label::new(text).wrap());
+                    }
+                });
+            }
+        });
     }
 }

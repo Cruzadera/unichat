@@ -2,11 +2,23 @@
 
 UniChat is an early-stage desktop messaging project for Linux. Its goal is to bring WhatsApp and Telegram conversations into one interface, starting with Fedora KDE Plasma.
 
+## Screenshots
+
+All of them show invented conversations.
+
+![The conversation list beside a group conversation](docs/screenshots/conversation.png)
+
+| Settings | Log in |
+| --- | --- |
+| ![Settings as cards, with switches](docs/screenshots/settings.png) | ![The log in card](docs/screenshots/login.png) |
+
+<img src="docs/screenshots/narrow.png" alt="A conversation alone in a narrow window, with a button back to the list" width="360">
+
 ## Status
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name, each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, and mentioning group members with `@`.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, and mentioning group members with `@`.
 - **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
@@ -46,6 +58,8 @@ tuimessenger service uninstall  # back to running inside the terminal interface
 
 Opening TuiMessenger then attaches to the running service instead of starting a second backend.
 
+While UniChat is not connected, a warning above the list says whether it is connecting, cannot reach the backend and is retrying, or is signed out. If it cannot reach the backend and has no conversations to show, it also says how to start it, with a button that copies the command.
+
 ## Desktop entry
 
 `packaging/unichat.desktop` names the window (`unichat`) for the launcher and the task bar. A tray item counts the chats waiting to be read; muted ones and those the active profile hides are not counted. Closing the window still quits.
@@ -54,7 +68,9 @@ Starting at login is off until turned on in Settings, which also chooses the pro
 
 Only one copy runs: launching again asks the running window to show itself. Wayland may only highlight it in the task bar.
 
-A profile shows every chat of its networks plus the chats listed in it. Settings can import the profiles of TuiMessenger's `tuimessenger.yaml`: the file is only read, profiles with a name already taken are left alone, and networks UniChat does not have are reported.
+In a window narrower than 640 points, the list, a conversation or Settings is shown alone, with a button back to the conversations. Settings closes with its close button or Esc.
+
+A profile shows every chat of its networks plus the chats listed in it, which can be searched while choosing them. Profiles are created and edited from the chips above the list (right-click a chip) or from Settings. Settings can import the profiles of TuiMessenger's `tuimessenger.yaml`: the file is only read, profiles with a name already taken are left alone, and networks UniChat does not have are reported.
 
 ## Running from a checkout
 
@@ -62,7 +78,7 @@ Plasma takes the window and task bar icon from an installed desktop entry. After
 
 ## Releases
 
-The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.md) describes the steps. Nothing has been released yet.
+The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.md) describes the steps. The first release is 0.1.0.
 
 ## Packages
 
@@ -81,13 +97,15 @@ The AppImage adds its launcher entry and icon only when asked: `./UniChat-*.AppI
 
 Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
 
+Interface changes follow the [style guide](STYLE_GUIDE.md).
+
 To see the window with invented conversations and nothing else:
 
 ```sh
 cargo run -p unichat-app -- --synthetic
 ```
 
-To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out.
+To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out from Settings.
 
 ```sh
 cargo run -p fake-homeserver

@@ -1,16 +1,22 @@
 //! The login form.
 
 use eframe::egui::{
-    Align, Button, Key, Label, Layout, Margin, Response, RichText, TextEdit, Ui,
+    Align, Button, CornerRadius, Frame, Id, Image, Key, Label, Layout, Margin, Response, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, TextureHandle, TextureOptions, Ui, Vec2,
     text_edit::TextEditState, vec2,
 };
 use unichat_core::Secret;
 
-use crate::{accounts::Credentials, theme};
+use crate::{accounts::Credentials, empty, icons, images, search, theme};
 
 /// Where TuiMessenger listens unless told otherwise.
 const DEFAULT_ADDRESS: &str = "http://127.0.0.1:8008";
-const WIDTH: f32 = 320.0;
+/// The width of the card, its margins included.
+const WIDTH: f32 = 380.0;
+const MARGIN: i8 = 28;
+const FIELD_HEIGHT: f32 = 36.0;
+const EYE_SIDE: f32 = 28.0;
+const ICON_SIDE: f32 = 56.0;
 
 pub(crate) struct LoginForm {
     pub(crate) address: String,
@@ -20,6 +26,12 @@ pub(crate) struct LoginForm {
     pub(crate) notice: Option<String>,
     /// A login is under way.
     pub(crate) busy: bool,
+    /// The form just appeared: its first empty field takes the focus.
+    focus_first: bool,
+    /// The password is shown as written.
+    reveal: bool,
+    /// The app's icon, once loaded.
+    icon: Option<TextureHandle>,
 }
 
 impl Default for LoginForm {
@@ -30,61 +42,59 @@ impl Default for LoginForm {
             password: String::new(),
             notice: None,
             busy: false,
+            focus_first: false,
+            reveal: false,
+            icon: None,
         }
     }
 }
 
 impl LoginForm {
+    /// The form is about to be shown again.
+    pub(crate) fn appear(&mut self) {
+        self.focus_first = true;
+    }
+
     /// Draws the form and returns the credentials when they are submitted.
     /// The password leaves the form with them, including its undo history.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<Credentials> {
         let mut submitted = false;
         let mut password_field = None;
-        ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() * 0.18).max(12.0));
-            ui.allocate_ui_with_layout(vec2(WIDTH, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.label(
-                    RichText::new("Log in to your backend")
-                        .font(theme::semibold(20.0))
-                        .color(theme::TEXT),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("UniChat connects to a messaging backend on this computer.")
-                        .color(theme::MUTED_TEXT),
-                );
-                ui.add_space(14.0);
-                ui.add_enabled_ui(!self.busy, |ui| {
-                    let address = field(ui, "Address", &mut self.address, false);
-                    let user = field(ui, "User", &mut self.user, false);
-                    let password = field(ui, "Password", &mut self.password, true);
-                    let enter = ui.input(|input| input.key_pressed(Key::Enter));
-                    submitted |= enter
-                        && [&address, &user, &password]
-                            .iter()
-                            .any(|field| field.lost_focus());
-                    password_field = Some(password.id);
-                });
-                if let Some(notice) = &self.notice {
-                    ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
-                    ui.add_space(8.0);
-                }
-                let label = if self.busy { "Logging in…" } else { "Log in" };
-                let button = Button::new(
-                    RichText::new(label)
-                        .font(theme::semibold(14.0))
-                        .color(theme::ON_ACCENT),
-                )
-                .fill(theme::ACCENT)
-                .min_size(vec2(WIDTH, 36.0));
-                // Centres the text in the button.
-                ui.vertical_centered(|ui| {
-                    submitted |= ui.add_enabled(self.is_complete(), button).clicked();
+        // Scrolls in a window too low for the card.
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            empty::centred(ui, Id::unique("login"), |ui| {
+                let width = ui.available_width().min(WIDTH);
+                let column = Layout::top_down(Align::Min);
+                ui.allocate_ui_with_layout(vec2(width, 0.0), column, |ui| {
+                    let card = Frame::new()
+                        .fill(theme::SIDEBAR)
+                        .stroke(Stroke::new(1.0, theme::LINE))
+                        .corner_radius(theme::DIALOG_RADIUS)
+                        .inner_margin(Margin::same(MARGIN));
+                    card.show(ui, |ui| {
+                        ui.set_width(width - 2.0 * f32::from(MARGIN) - 2.0);
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        self.show_title(ui);
+                        ui.add_enabled_ui(!self.busy, |ui| {
+                            let (address, user, password) = self.show_fields(ui);
+                            let enter = ui.input(|input| input.key_pressed(Key::Enter));
+                            submitted |= enter
+                                && [&address, &user, &password]
+                                    .iter()
+                                    .any(|field| field.lost_focus());
+                            password_field = Some(password.id);
+                        });
+                        if let Some(notice) = &self.notice {
+                            show_notice(ui, notice);
+                        }
+                        submitted |= self.show_button(ui);
+                    });
                 });
             });
         });
         (submitted && self.is_complete()).then(|| {
             self.busy = true;
+            self.reveal = false;
             // Otherwise Ctrl+Z would bring the password back.
             if let Some(id) = password_field {
                 TextEditState::default().store(ui.ctx(), id);
@@ -98,6 +108,68 @@ impl LoginForm {
         })
     }
 
+    /// The icon, what the form is and what it connects to.
+    fn show_title(&mut self, ui: &mut Ui) {
+        if self.icon.is_none() {
+            let png = include_bytes!("../../../assets/unichat.png");
+            // Twice the size drawn, for high-density screens.
+            let picture = images::decode_source(png, 2 * ICON_SIDE as u32);
+            self.icon = picture.map(|picture| {
+                ui.ctx()
+                    .load_texture("app icon", picture, TextureOptions::LINEAR)
+            });
+        }
+        ui.vertical_centered(|ui| {
+            if let Some(icon) = &self.icon {
+                ui.add(Image::new(icon).fit_to_exact_size(Vec2::splat(ICON_SIDE)));
+            }
+            ui.label(
+                RichText::new("Log in to your backend")
+                    .font(theme::semibold(20.0))
+                    .color(theme::TEXT),
+            );
+            let text = "UniChat connects to a messaging backend on this computer.";
+            let text = RichText::new(text).font(theme::regular(13.0));
+            ui.add(Label::new(text.color(theme::MUTED_TEXT)).wrap());
+        });
+    }
+
+    /// The three fields, and the focus for the first empty one.
+    fn show_fields(&mut self, ui: &mut Ui) -> (Response, Response, Response) {
+        let address = field(ui, "Address", &mut self.address, None);
+        let user = field(ui, "User", &mut self.user, None);
+        let password = field(ui, "Password", &mut self.password, Some(&mut self.reveal));
+        if ui.is_enabled() && std::mem::take(&mut self.focus_first) {
+            let values = [
+                (&self.address, &address),
+                (&self.user, &user),
+                (&self.password, &password),
+            ];
+            if let Some((_, empty)) = values.iter().find(|(value, _)| value.is_empty()) {
+                empty.request_focus();
+            }
+        }
+        (address, user, password)
+    }
+
+    /// The button that submits, lit once the form is complete.
+    fn show_button(&self, ui: &mut Ui) -> bool {
+        let label = if self.busy { "Logging in…" } else { "Log in" };
+        let (fill, color) = if self.is_complete() {
+            (theme::ACCENT, theme::ON_ACCENT)
+        } else {
+            (theme::CONTROL_HOVERED, theme::TEXT)
+        };
+        let text = RichText::new(label).font(theme::semibold(14.0));
+        let button = Button::new(text.color(color))
+            .fill(fill)
+            .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
+            .min_size(vec2(ui.available_width(), 40.0));
+        // Centres the text in the button.
+        ui.vertical_centered(|ui| ui.add_enabled(self.is_complete(), button).clicked())
+            .inner
+    }
+
     fn is_complete(&self) -> bool {
         !self.busy
             && !self.address.trim().is_empty()
@@ -106,22 +178,51 @@ impl LoginForm {
     }
 }
 
-/// A labelled text field.
-fn field(ui: &mut Ui, name: &str, value: &mut String, password: bool) -> Response {
-    let label = ui.label(
-        RichText::new(name)
-            .font(theme::regular(13.0))
-            .color(theme::MUTED_TEXT),
-    );
-    let response = ui
-        .add(
-            TextEdit::singleline(value)
-                .password(password)
+/// Why the form is shown, or why the last attempt failed.
+fn show_notice(ui: &mut Ui, notice: &str) {
+    ui.horizontal(|ui| {
+        let (area, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+        icons::paint(ui.painter(), area, icons::ALERT, theme::WARNING);
+        let text = RichText::new(notice).font(theme::regular(13.0));
+        ui.add(Label::new(text.color(theme::WARNING)).wrap());
+    });
+}
+
+/// A labelled text field; a password comes with `reveal`, and a button that
+/// turns it.
+fn field(ui: &mut Ui, name: &str, value: &mut String, reveal: Option<&mut bool>) -> Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let label = ui.label(
+            RichText::new(name)
+                .font(theme::regular(13.0))
+                .color(theme::MUTED_TEXT),
+        );
+        let id = Id::unique(("login", name));
+        let mut drawn = None;
+        search::bar(ui, id, theme::CONTROL_RADIUS, FIELD_HEIGHT, |ui| {
+            let spacing = ui.spacing().item_spacing.x;
+            let trailing = reveal.as_ref().map_or(0.0, |_| EYE_SIDE + spacing);
+            let edit = TextEdit::singleline(value)
+                .id(id)
+                .password(reveal.as_ref().is_some_and(|shown| !**shown))
                 .font(theme::regular(14.0))
-                .margin(Margin::symmetric(10, 8))
-                .desired_width(WIDTH),
-        )
-        .labelled_by(label.id);
-    ui.add_space(8.0);
-    response
+                .frame(Frame::NONE)
+                .desired_width((ui.available_width() - trailing).max(0.0));
+            drawn = Some(ui.add(edit).labelled_by(label.id));
+            if let Some(shown) = reveal {
+                let (icon, action) = if *shown {
+                    (icons::EYE_OFF, "Hide password")
+                } else {
+                    (icons::EYE, "Show password")
+                };
+                if icons::button(ui, icon, action, EYE_SIDE).clicked() {
+                    *shown = !*shown;
+                }
+            }
+        });
+        drawn
+    })
+    .inner
+    .expect("the bar draws its contents")
 }

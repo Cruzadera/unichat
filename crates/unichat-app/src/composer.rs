@@ -4,10 +4,10 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use eframe::egui::{
-    Align, Button, CornerRadius, Event, Id, Key, KeyboardShortcut, Label, Layout, Margin,
-    Modifiers, Popup, PopupCloseBehavior, Rect, Response, RichText, Role, ScrollArea, Sense,
-    TextEdit, Ui, Vec2, WidgetInfo,
-    text::{CCursor, CCursorRange},
+    Align, CornerRadius, Event, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers,
+    Popup, PopupCloseBehavior, Rect, Response, RichText, Role, ScrollArea, Sense, TextEdit, Ui,
+    Vec2, WidgetInfo,
+    text::{CCursor, CCursorRange, LayoutJob, TextWrapping},
     text_edit::TextEditState,
     vec2,
 };
@@ -18,16 +18,15 @@ use unichat_core::{
 
 use crate::{
     attach::Attach,
-    emoji,
+    emoji, icons,
     mention_list::{Draft, MentionList},
     theme,
 };
 
 /// How tall the field and the list of failed texts grow before they scroll.
 const MAX_HEIGHT: f32 = 120.0;
-const ROW_HEIGHT: f32 = 32.0;
-const EMOJI_BUTTON: f32 = 36.0;
-const SEND_BUTTON: f32 = 64.0;
+/// One line of the field, and each button beside it.
+const ROW_HEIGHT: f32 = 36.0;
 /// The side of an emoji in the picker.
 const CELL: f32 = 30.0;
 
@@ -204,50 +203,64 @@ impl Composer {
         // The row is as tall as the field was, which is known after drawing it.
         let field_height = id.with("height");
         let height = ui.data(|data| data.get_temp(field_height).unwrap_or(ROW_HEIGHT));
-        let row = vec2(ui.available_width(), height);
-        ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Max), |ui| {
-            let spacing = ui.spacing().item_spacing.x;
-            let width = ui.available_width() - 2.0 * EMOJI_BUTTON - SEND_BUTTON - 3.0 * spacing;
-            let width = width.max(0.0);
-            let attach = ui.add_sized(vec2(EMOJI_BUTTON, ROW_HEIGHT), Button::new("+"));
-            name(ui, &attach, Role::Button, "Attach files");
-            if attach.clicked() {
-                self.files.pick(ui.ctx(), conversation);
-            }
-            ui.allocate_ui(vec2(width, height), |ui| {
-                ScrollArea::vertical()
-                    .max_height(MAX_HEIGHT)
-                    .min_scrolled_height(ROW_HEIGHT)
-                    .show(ui, |ui| {
-                        let field = TextEdit::multiline(&mut draft.text)
-                            .id(id)
-                            .desired_rows(1)
-                            .min_size(vec2(0.0, ROW_HEIGHT))
-                            .desired_width(width)
-                            .margin(Margin::symmetric(10, 7))
-                            .font(theme::regular(14.5))
-                            .hint_text("Write a message")
-                            .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
-                        let response = ui.add(field);
-                        let now = response.rect.height().min(MAX_HEIGHT);
-                        if now != height {
-                            ui.data_mut(|data| data.insert_temp(field_height, now));
-                            ui.request_repaint();
-                        }
-                        self.wrote |= response.changed();
-                        name(ui, &response, Role::MultilineTextInput, "Message");
-                        if response.has_focus()
-                            && let Some(range) = TextEditState::load(ui.ctx(), id)
-                                .and_then(|state| state.cursor.char_range())
-                        {
-                            self.selection = Some((id, range));
-                        }
-                    });
+        let bar = Frame::new()
+            .fill(theme::FIELD)
+            .corner_radius(theme::BAR_RADIUS)
+            .inner_margin(Margin::symmetric(6, 5));
+        bar.show(ui, |ui| {
+            let row = vec2(ui.available_width(), height);
+            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Max), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let attach = icons::button(ui, icons::ATTACH, "Attach files", ROW_HEIGHT);
+                if attach.clicked() {
+                    self.files.pick(ui.ctx(), conversation);
+                }
+                picked = picker(ui, &mut self.search);
+                let spacing = ui.spacing().item_spacing.x;
+                let width = (ui.available_width() - ROW_HEIGHT - spacing).max(0.0);
+                ui.allocate_ui(vec2(width, height), |ui| {
+                    ScrollArea::vertical()
+                        .max_height(MAX_HEIGHT)
+                        .min_scrolled_height(ROW_HEIGHT)
+                        .show(ui, |ui| {
+                            let margin = Margin::symmetric(6, 9);
+                            // Cut rather than wrapped in a narrow window.
+                            let mut hint = LayoutJob::simple_singleline(
+                                "Write a message".into(),
+                                theme::regular(14.5),
+                                theme::MUTED_TEXT,
+                            );
+                            let room = width - f32::from(margin.left + margin.right);
+                            hint.wrap = TextWrapping::truncate_at_width(room.max(0.0));
+                            let hint = ui.painter().layout_job(hint);
+                            let field = TextEdit::multiline(&mut draft.text)
+                                .id(id)
+                                .desired_rows(1)
+                                .min_size(vec2(0.0, ROW_HEIGHT))
+                                .desired_width(width)
+                                // The bar is its frame.
+                                .frame(Frame::new().inner_margin(margin))
+                                .font(theme::regular(14.5))
+                                .hint_text(hint)
+                                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
+                            let response = ui.add(field);
+                            let now = response.rect.height().min(MAX_HEIGHT);
+                            if now != height {
+                                ui.data_mut(|data| data.insert_temp(field_height, now));
+                                ui.request_repaint();
+                            }
+                            self.wrote |= response.changed();
+                            name(ui, &response, Role::MultilineTextInput, "Message");
+                            if response.has_focus()
+                                && let Some(range) = TextEditState::load(ui.ctx(), id)
+                                    .and_then(|state| state.cursor.char_range())
+                            {
+                                self.selection = Some((id, range));
+                            }
+                        });
+                });
+                clicked = icons::primary_button(ui, icons::SEND, "Send", ROW_HEIGHT).clicked();
             });
-            picked = picker(ui, &mut self.search);
-            let send = Button::new(RichText::new("Send").color(theme::ON_ACCENT));
-            let size = vec2(SEND_BUTTON, ROW_HEIGHT);
-            clicked = ui.add_sized(size, send.fill(theme::ACCENT)).clicked();
         });
         if let Some(emoji) = picked {
             let selection = self.selection.take_if(|(of, _)| *of == id);
@@ -397,8 +410,7 @@ fn take_enter(input: &mut eframe::egui::InputState) -> bool {
 
 /// The button that opens the picker, and the emoji chosen in it.
 fn picker(ui: &mut Ui, search: &mut String) -> Option<&'static str> {
-    let button = ui.add_sized(vec2(EMOJI_BUTTON, ROW_HEIGHT), Button::new("🙂"));
-    name(ui, &button, Role::Button, "Emoji");
+    let button = icons::button(ui, icons::EMOJI, "Emoji", ROW_HEIGHT);
     let mut picked = None;
     Popup::from_toggle_button_response(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
@@ -450,7 +462,7 @@ pub(crate) fn cell(ui: &mut Ui, emoji: &str) -> Response {
 pub(crate) fn name(ui: &Ui, response: &Response, role: Role, name: &str) {
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_label(name));
-    response.widget_info(|| WidgetInfo::labeled(role, true, name));
+    response.widget_info(|| WidgetInfo::labeled(role, ui.is_enabled(), name));
 }
 
 /// Puts `text` in place of the selection of the field `id`, or at its end, and
