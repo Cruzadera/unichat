@@ -137,7 +137,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - Connect to a separate messaging backend through a Matrix-compatible client adapter. Keep backend-specific extensions outside the core and do not read bridge databases directly.
 - Verify every step with synthetic data before connecting a real account.
 
-[ZapFast](https://github.com/crmne/zapfast) is a UI reference. [TuiMessenger](https://github.com/whyyor/tuimessenger) is the backend being evaluated. UniChat is a separate project.
+[ZapFast](https://github.com/crmne/zapfast) is a UI reference. [TuiMessenger](https://github.com/whyyor/tuimessenger) is the backend; [unichat-backend](https://github.com/Cruzadera/unichat-backend) is UniChat's fork of it, under the AGPL-3.0, which adds what pinned messages need. UniChat is a separate project.
 
 ## Roadmap
 

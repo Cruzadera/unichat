@@ -13,7 +13,7 @@ Version 0.2.0 installs from a single package and connects Telegram and WhatsApp 
 
 | Decision | Choice | Reason |
 | --- | --- | --- |
-| Where the backend lives | Its own public repository, separate from UniChat | Separates AGPL-3.0 from MIT and eases taking upstream changes |
+| Where the backend lives | Its own public repository, separate from UniChat: [Cruzadera/unichat-backend](https://github.com/Cruzadera/unichat-backend) | Separates AGPL-3.0 from MIT and eases taking upstream changes |
 | Networks | Only WhatsApp and Telegram | They are the ones UniChat shows |
 | Telegram keys | UniChat's own, with the option to use yours, which take priority | Installing only requires scanning the QR |
 | Folder and port | Specific to UniChat | Can coexist with TuiMessenger without sharing data |
