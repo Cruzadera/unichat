@@ -57,6 +57,8 @@ pub(super) struct Connected {
     own_backend: bool,
     /// A restart to be carried out, and where its outcome goes.
     restart: Option<Sender<Result<(), String>>>,
+    /// The card was shown since Settings was last left.
+    shown: bool,
 }
 
 impl Connected {
@@ -81,9 +83,9 @@ impl Connected {
         };
         self.keys.saving = match outcome {
             Ok(()) => Saving::InUse,
-            Err(reason) => {
-                Saving::Failed(format!("Your keys are saved, but not in use yet. {reason}"))
-            }
+            Err(reason) => Saving::Failed(format!(
+                "Your keys are saved, but not in use yet. Open UniChat again to retry. {reason}"
+            )),
         };
         reload(backend);
     }
@@ -115,10 +117,15 @@ impl Connected {
         }
     }
 
-    /// Drops the question about disconnecting without an answer, and what was
-    /// typed of the keys. A save on its way is still followed.
+    /// On leaving Settings, drops the question about disconnecting without an
+    /// answer, what was typed of the keys and the messages that were read.
+    /// What is on its way is still followed, and told the next time.
     pub(super) fn close(&mut self, ctx: &Context) {
+        if !std::mem::take(&mut self.shown) {
+            return;
+        }
         self.asking = None;
+        self.refused = None;
         let keys = &mut self.keys;
         if std::mem::take(&mut keys.open) {
             keys.id.clear();
@@ -140,6 +147,7 @@ impl Connected {
         backend: &dyn MessagingBackend,
         networks: &[ChatNetwork],
     ) -> bool {
+        self.shown = true;
         let mut open = false;
         settings::card(ui, "Connected accounts", |ui| {
             for network in networks {
@@ -158,6 +166,13 @@ impl Connected {
         if let Some((network, reason)) = &self.refused {
             let name = title(network);
             warning(ui, &format!("Could not disconnect {name}: {reason}"));
+            ui.add_space(8.0);
+        }
+        // Also while the advanced options, which say it otherwise, are folded.
+        if let Saving::Failed(reason) = &self.keys.saving
+            && !self.keys.open
+        {
+            warning(ui, reason);
             ui.add_space(8.0);
         }
         self.confirm(ui.ctx(), backend);

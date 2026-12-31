@@ -564,6 +564,7 @@ fn a_backend_that_does_not_come_back_is_told() {
     type_keys(&mut window, "12345", API_HASH);
     press_button(&mut window, SAVE_KEYS);
     wait_for(&mut window, "Your keys are saved, but");
+    wait_for(&mut window, "Open UniChat again to retry.");
 }
 
 #[test]
@@ -582,4 +583,38 @@ fn a_typed_hash_is_dropped_when_settings_is_left() {
             .unwrap_or_default(),
         ""
     );
+}
+
+#[test]
+fn a_refusal_does_not_outlive_leaving_settings() {
+    let (server, mut window) = settings_with_telegram();
+    wait_for(&mut window, "Connected as +1 555 0100");
+    server.add_account("telegram", "2000", "+1 555 0200");
+    press_button(&mut window, "Disconnect Telegram");
+    click(&mut window, "Disconnect");
+    wait_for(&mut window, "Could not disconnect Telegram");
+    reopen_settings(&mut window);
+    wait_for(&mut window, "Connected as +1 555 0200");
+    settle(&mut window);
+    assert!(
+        window
+            .query_by_label_contains("Could not disconnect")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_restart_that_fails_out_of_sight_is_told_on_return() {
+    let (packaged, mut window) = advanced_on_own_backend();
+    packaged.service.set(|state| state.broken = true);
+    type_keys(&mut window, "12345", API_HASH);
+    press_button(&mut window, SAVE_KEYS);
+    click(&mut window, "Close settings");
+    // Longer than the backend is waited for.
+    let left = Instant::now();
+    wait_until(&mut window, "waited", |_| {
+        left.elapsed() > Duration::from_secs(1)
+    });
+    click(&mut window, "Settings");
+    wait_for(&mut window, "Your keys are saved, but");
 }

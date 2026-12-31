@@ -225,6 +225,8 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
     }
 
     fn log_out(&self) -> Result<(), String> {
+        // A restarting backend would not hear that the session ended.
+        let _service = self.service();
         let session = self.set_session(None);
         // Replacing the session forgets it as well as deleting it does.
         let marked = self.own().is_some() && self.store.save(&Secret::new(LOGGED_OUT)).is_ok();
