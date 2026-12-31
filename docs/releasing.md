@@ -22,6 +22,6 @@ Both carry the licenses of the crates and fonts built in (`scripts/third-party-n
 
 Only the RPM includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), built from the commit that `%global backend_commit` names in `packaging/unichat.spec`. To move to another, put its full commit id there.
 
-The release also publishes `unichat-backend-<commit>.tar.gz`, the source of that backend with the Go modules built into it, as the [license decision](license-decision.md#bundling-the-agpl-30-backend) requires. It has to stay available as long as the package is offered.
+The release also publishes, and its notes link, `unichat-backend-<commit>.tar.gz`, the source of that backend with the Go modules built into it, as the [license decision](license-decision.md#bundling-the-agpl-30-backend) requires. It has to stay available as long as the package is offered.
 
 No Telegram app keys are built in: the workflow sets no `TELEGRAM_API_ID` or `TELEGRAM_API_HASH`. Adding them waits for the open conflicts with Telegram's terms in [decision 0104](decisions/0104-own-backend.md#telegram-api-terms).
