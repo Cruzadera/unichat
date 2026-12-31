@@ -6,7 +6,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Added
 
-- The Fedora package includes UniChat's own backend for WhatsApp and Telegram, with a systemd user service that you enable yourself. UniChat does not start it or suggest its address yet.
+- The Fedora package includes UniChat's own backend for WhatsApp and Telegram, and opening UniChat is enough to use it: it starts the backend's service and logs in with a password it makes up and keeps in the keyring. It restarts the backend after an update, and warns when it does not start or is not compatible.
 - Every attachment has a Download button, also the ones UniChat does not open. The save dialog starts in the last folder used, and saved files are never executable.
 - Clicking a picture or sticker shows it larger, from the original file, with a button to download it.
 - Ctrl+V in the message field attaches the screenshot or the copied image files in the clipboard, with a preview before they are sent.
@@ -26,6 +26,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Changed
 
+- The login form suggests the address of UniChat's own backend, and the offline screen no longer asks you to start TuiMessenger.
 - Chats with something unread stand out with a bold name and a highlighted time, and muted and pinned chats show an icon.
 - Settings opens from a gear button, and the connection is mentioned only when something is wrong.
 - The search field and the profile chips are rounded, and the chosen profile is outlined in yellow.

@@ -17,6 +17,7 @@ use unichat_core::{Secret, SecretStore, SecretStoreError};
 use super::*;
 use crate::{
     accounts::{MatrixAccounts, SyntheticAccounts},
+    own_backend::{OwnBackend, Service},
     theme,
 };
 
@@ -431,4 +432,450 @@ fn unread_chats_reach_the_tray_and_quitting_there_closes_the_window() {
     let root = &window.output().viewport_output[&eframe::egui::ViewportId::ROOT];
     let closes = eframe::egui::ViewportCommand::Close;
     assert!(root.commands.contains(&closes), "{:?}", root.commands);
+}
+
+/// A packaged backend served by the fake homeserver.
+#[derive(Clone)]
+struct FakeService {
+    server: Arc<Homeserver>,
+    state: Arc<Mutex<ServiceState>>,
+}
+
+struct ServiceState {
+    installed: bool,
+    running: bool,
+    /// What the installed program is, and what the running one was.
+    installed_version: &'static str,
+    running_version: &'static str,
+    /// Starting it does not make it answer.
+    broken: bool,
+    /// Its `/versions`, when not the usual one.
+    answers: Option<serde_json::Value>,
+    calls: Vec<&'static str>,
+}
+
+impl FakeService {
+    fn new(server: &Arc<Homeserver>) -> Self {
+        server.set_versions(None);
+        Self {
+            server: server.clone(),
+            state: Arc::new(Mutex::new(ServiceState {
+                installed: true,
+                running: false,
+                installed_version: "new",
+                running_version: "new",
+                broken: false,
+                answers: None,
+                calls: Vec::new(),
+            })),
+        }
+    }
+
+    fn set(&self, change: impl FnOnce(&mut ServiceState)) {
+        change(&mut self.state.lock().unwrap());
+    }
+
+    /// It runs already, as `version`.
+    fn running(self, version: &'static str) -> Self {
+        self.set(|state| {
+            state.running = true;
+            state.running_version = version;
+        });
+        self.announce();
+        self
+    }
+
+    fn announce(&self) {
+        let state = self.state.lock().unwrap();
+        let answers = (state.running && !state.broken).then(|| {
+            let usual = || fake_homeserver::backend_versions(state.running_version);
+            state.answers.clone().unwrap_or_else(usual)
+        });
+        self.server.set_versions(answers);
+    }
+
+    fn calls(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.state.lock().unwrap().calls)
+    }
+}
+
+impl Service for FakeService {
+    fn is_installed(&self) -> bool {
+        self.state.lock().unwrap().installed
+    }
+
+    fn start(&self) -> Result<(), String> {
+        self.set(|state| {
+            state.calls.push("start");
+            if !state.running {
+                state.running = true;
+                state.running_version = state.installed_version;
+            }
+        });
+        self.announce();
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        self.set(|state| {
+            state.calls.push("stop");
+            state.running = false;
+        });
+        self.announce();
+        Ok(())
+    }
+
+    fn installed_version(&self) -> Option<String> {
+        Some(self.state.lock().unwrap().installed_version.into())
+    }
+
+    fn set_password(&self, password: &Secret) -> Result<(), String> {
+        let running = self.state.lock().unwrap().running;
+        if running {
+            return Err("it is running".into());
+        }
+        self.set(|state| state.calls.push("set password"));
+        self.server.set_password(password.expose());
+        Ok(())
+    }
+}
+
+/// UniChat on a computer with the package: what is kept between openings.
+struct Packaged {
+    server: Arc<Homeserver>,
+    service: FakeService,
+    sessions: MemoryStore,
+    passwords: MemoryStore,
+}
+
+impl Packaged {
+    fn new() -> Self {
+        let server = Arc::new(server());
+        Self {
+            service: FakeService::new(&server),
+            server,
+            sessions: MemoryStore::default(),
+            passwords: MemoryStore::default(),
+        }
+    }
+
+    fn open(&self) -> Window {
+        let own = OwnBackend {
+            service: Box::new(self.service.clone()),
+            passwords: Box::new(self.passwords.clone()),
+            address: self.server.url.clone(),
+            patience: Duration::from_millis(300),
+        };
+        window_of(Arc::new(
+            MatrixAccounts::new(self.sessions.clone()).managing(own),
+        ))
+    }
+
+    fn password(&self) -> Option<Secret> {
+        self.passwords.secret.lock().unwrap().clone()
+    }
+}
+
+const CONNECT: &str = "Connect to UniChat's backend";
+
+#[test]
+fn opening_it_the_first_time_reaches_the_conversations_with_nothing_to_type() {
+    let packaged = Packaged::new();
+    let mut window = packaged.open();
+    wait_for(&mut window, "María Sample");
+    assert_eq!(packaged.service.calls(), ["stop", "set password", "start"]);
+    let password = packaged.password().expect("the password is kept");
+    assert!(password.expose().len() >= 32);
+    let logins = packaged.server.logins();
+    assert_eq!(logins.len(), 1);
+    assert_eq!(logins[0]["identifier"]["user"], "me");
+    assert_eq!(logins[0]["password"], password.expose());
+    assert!(!packaged.sessions.is_empty());
+}
+
+#[test]
+fn opening_it_again_only_makes_sure_the_backend_runs() {
+    let packaged = Packaged::new();
+    let mut first = packaged.open();
+    wait_for(&mut first, "María Sample");
+    drop(first);
+    packaged.service.calls();
+    // As after restarting the computer.
+    packaged.service.set(|state| state.running = false);
+    packaged.service.announce();
+
+    let mut second = packaged.open();
+    wait_for(&mut second, "María Sample");
+    assert_eq!(packaged.service.calls(), ["start"]);
+    assert_eq!(packaged.server.logins().len(), 1);
+}
+
+#[test]
+fn a_backend_older_than_the_installed_one_is_restarted() {
+    let packaged = Packaged::new();
+    let mut first = packaged.open();
+    wait_for(&mut first, "María Sample");
+    drop(first);
+    packaged.service.calls();
+    packaged
+        .service
+        .set(|state| state.installed_version = "newer");
+
+    let mut second = packaged.open();
+    wait_for(&mut second, "María Sample");
+    assert_eq!(packaged.service.calls(), ["start", "stop", "start"]);
+    assert_eq!(
+        packaged.service.state.lock().unwrap().running_version,
+        "newer"
+    );
+}
+
+#[test]
+fn one_started_by_hand_before_is_given_the_password_while_stopped() {
+    let mut packaged = Packaged::new();
+    packaged.service = packaged.service.clone().running("old");
+    let mut window = packaged.open();
+    wait_for(&mut window, "María Sample");
+    assert_eq!(packaged.service.calls(), ["stop", "set password", "start"]);
+    assert_eq!(
+        packaged.service.state.lock().unwrap().running_version,
+        "new"
+    );
+}
+
+#[test]
+fn a_backend_that_does_not_start_is_told_on_the_login() {
+    let packaged = Packaged::new();
+    packaged.service.set(|state| state.broken = true);
+    let mut window = packaged.open();
+    wait_for(&mut window, "UniChat's backend did not start");
+    window.get_by_label_contains("journalctl --user -u unichat-backend");
+    window.get_by_role_and_label(Role::Button, CONNECT);
+    assert!(packaged.sessions.is_empty());
+}
+
+#[test]
+fn a_backend_that_stops_starting_is_told_over_the_conversations() {
+    let packaged = Packaged::new();
+    let mut first = packaged.open();
+    wait_for(&mut first, "María Sample");
+    drop(first);
+    packaged.service.set(|state| {
+        state.broken = true;
+        state.running = false;
+    });
+    packaged.service.announce();
+
+    let mut second = packaged.open();
+    wait_for(&mut second, "UniChat's backend did not start");
+    // The warning goes once it answers.
+    packaged.service.set(|state| state.broken = false);
+    packaged.service.announce();
+    wait_for(&mut second, "María Sample");
+    for _ in 0..5 {
+        second.step();
+    }
+    assert!(second.query_by_label_contains("did not start").is_none());
+}
+
+#[test]
+fn an_incompatible_backend_is_warned_of_and_not_given_the_password() {
+    let packaged = Packaged::new();
+    let old = json!({"versions": ["v1.11"]});
+    packaged
+        .service
+        .set(|state| state.answers = Some(old.clone()));
+    let mut window = packaged.open();
+    wait_for(&mut window, "is not compatible with this UniChat");
+    assert!(packaged.server.logins().is_empty());
+    drop(window);
+
+    // With a session from when it was compatible.
+    packaged.service.set(|state| state.answers = None);
+    packaged.service.announce();
+    let mut window = packaged.open();
+    wait_for(&mut window, "María Sample");
+    drop(window);
+    packaged.service.set(|state| state.answers = Some(old));
+    packaged.service.announce();
+    let mut window = packaged.open();
+    wait_for(&mut window, "is not compatible with this UniChat");
+    wait_for(&mut window, "María Sample");
+}
+
+#[test]
+fn a_password_the_backend_refuses_is_replaced() {
+    let packaged = Packaged::new();
+    packaged
+        .passwords
+        .save(&Secret::new("forgotten by the backend"))
+        .unwrap();
+    let mut window = packaged.open();
+    wait_for(&mut window, "María Sample");
+    assert_ne!(
+        packaged.password().unwrap().expose(),
+        "forgotten by the backend"
+    );
+    assert!(packaged.service.calls().contains(&"set password"));
+}
+
+#[test]
+fn logging_out_lasts_until_the_owner_connects_again() {
+    let packaged = Packaged::new();
+    let mut first = packaged.open();
+    wait_for(&mut first, "María Sample");
+    let password = packaged.password().unwrap();
+    log_out(&mut first);
+    wait_for(&mut first, "Address");
+    drop(first);
+    packaged.service.calls();
+
+    let mut second = packaged.open();
+    wait_for(&mut second, "Address");
+    assert_eq!(packaged.server.logins().len(), 1);
+    second.get_by_role_and_label(Role::Button, CONNECT).click();
+    wait_for(&mut second, "María Sample");
+    // The same password, set once.
+    assert_eq!(packaged.password(), Some(password));
+    assert!(!packaged.service.calls().contains(&"set password"));
+}
+
+#[test]
+fn a_typed_password_does_not_outlive_connecting_to_the_own_backend() {
+    let packaged = Packaged::new();
+    packaged.service.set(|state| state.broken = true);
+    let mut window = packaged.open();
+    wait_for(&mut window, "UniChat's backend did not start");
+    type_password(&mut window, "typed-for-another-backend");
+    packaged.service.set(|state| state.broken = false);
+    packaged.service.announce();
+    window.get_by_role_and_label(Role::Button, CONNECT).click();
+    wait_for(&mut window, "María Sample");
+    log_out(&mut window);
+    wait_for(&mut window, "Address");
+    assert_eq!(window.state().as_ref().unwrap().form.password, "");
+    assert_password_is_gone(&mut window);
+}
+
+#[test]
+fn an_unusable_password_store_touches_neither_service_nor_backend() {
+    let mut packaged = Packaged::new();
+    packaged.passwords.broken = true;
+    let mut window = packaged.open();
+    wait_for(&mut window, "Could not reach the keyring");
+    assert!(packaged.service.calls().is_empty());
+    assert!(packaged.server.logins().is_empty());
+}
+
+#[test]
+fn a_backend_that_is_down_keeps_the_kept_password() {
+    let packaged = Packaged::new();
+    packaged
+        .passwords
+        .save(&Secret::new("kept-password"))
+        .unwrap();
+    packaged.service.set(|state| state.broken = true);
+    let mut window = packaged.open();
+    wait_for(&mut window, "UniChat's backend did not start");
+    assert_eq!(packaged.password(), Some(Secret::new("kept-password")));
+    assert_eq!(packaged.service.calls(), ["start"]);
+    assert!(packaged.server.logins().is_empty());
+}
+
+#[test]
+fn the_packaged_session_ending_is_still_replaced_at_the_next_opening() {
+    let packaged = Packaged::new();
+    let mut first = packaged.open();
+    wait_for(&mut first, "María Sample");
+    let password = packaged.password();
+    packaged
+        .server
+        .queue_sync_status(401, json!({"errcode": "M_UNKNOWN_TOKEN", "error": "Gone"}));
+    wait_for(&mut first, "Your session ended");
+    assert!(packaged.sessions.is_empty());
+    drop(first);
+    packaged.service.calls();
+    let mut second = packaged.open();
+    wait_for(&mut second, "María Sample");
+    assert_eq!(packaged.server.logins().len(), 2);
+    assert_eq!(packaged.password(), password);
+    assert!(!packaged.service.calls().contains(&"set password"));
+}
+
+#[test]
+fn another_backend_ending_its_session_is_not_replaced_by_the_packaged_one() {
+    let packaged = Packaged::new();
+    let other = server();
+    let mut first = window(&packaged.sessions);
+    log_in(&mut first, &other, PASSWORD);
+    wait_for(&mut first, "María Sample");
+    drop(first);
+
+    let mut second = packaged.open();
+    wait_for(&mut second, "María Sample");
+    other.queue_sync_status(401, json!({"errcode": "M_UNKNOWN_TOKEN", "error": "Gone"}));
+    wait_for(&mut second, "Your session ended");
+    drop(second);
+
+    let mut third = packaged.open();
+    wait_for(&mut third, "Address");
+    assert!(packaged.service.calls().is_empty());
+    assert!(packaged.server.logins().is_empty());
+}
+
+#[test]
+fn a_session_of_another_backend_leaves_the_packaged_one_alone() {
+    let packaged = Packaged::new();
+    let other = server();
+    let mut first = window(&packaged.sessions);
+    log_in(&mut first, &other, PASSWORD);
+    wait_for(&mut first, "María Sample");
+    drop(first);
+
+    let mut second = packaged.open();
+    wait_for(&mut second, "María Sample");
+    assert!(packaged.service.calls().is_empty());
+    assert_eq!(packaged.password(), None);
+}
+
+#[test]
+fn without_the_package_the_login_is_as_before() {
+    let packaged = Packaged::new();
+    packaged.service.set(|state| state.installed = false);
+    let mut window = packaged.open();
+    wait_for(&mut window, "Address");
+    assert!(window.query_by_label(CONNECT).is_none());
+    assert!(packaged.service.calls().is_empty());
+    let address = window.get_by_role_and_label(Role::TextInput, "Address");
+    assert_eq!(address.value().as_deref(), Some("http://127.0.0.1:28008"));
+}
+
+#[test]
+fn the_offline_view_says_how_to_start_the_backend_unichat_runs() {
+    // Nothing is loaded, and the sync fails.
+    let server = Arc::new(Homeserver::start());
+    for _ in 0..10 {
+        server.queue_sync_status(500, json!({"errcode": "M_UNKNOWN", "error": "Down"}));
+    }
+    let packaged = Packaged {
+        service: FakeService::new(&server),
+        server,
+        sessions: MemoryStore::default(),
+        passwords: MemoryStore::default(),
+    };
+    let mut window = packaged.open();
+    wait_for(&mut window, "The backend is not running");
+    window.get_by_label_contains("systemctl --user start unichat-backend");
+}
+
+#[test]
+fn the_offline_view_of_another_backend_names_no_command() {
+    let server = Homeserver::start();
+    for _ in 0..10 {
+        server.queue_sync_status(500, json!({"errcode": "M_UNKNOWN", "error": "Down"}));
+    }
+    let mut window = window(&MemoryStore::default());
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "The backend is not running");
+    assert!(window.query_by_label_contains("systemctl").is_none());
 }

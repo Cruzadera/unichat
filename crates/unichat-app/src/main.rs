@@ -18,6 +18,7 @@ mod login;
 mod logout;
 mod mention_list;
 mod notify;
+mod own_backend;
 mod pins;
 mod preview;
 mod profiles;
@@ -51,7 +52,13 @@ fn main() -> ExitCode {
     let at_login = matches!(arguments.as_slice(), [only] if only == startup::ARGUMENT);
     let real = arguments.is_empty() || at_login;
     let (title, accounts): (_, Arc<dyn Accounts>) = match arguments.as_slice() {
-        _ if real => ("UniChat", Arc::new(MatrixAccounts::new(SystemSecretStore))),
+        _ if real => {
+            let accounts = MatrixAccounts::new(SystemSecretStore);
+            (
+                "UniChat",
+                Arc::new(accounts.managing(own_backend::OwnBackend::system())),
+            )
+        }
         [only] if only == "--synthetic" => {
             ("UniChat (synthetic data)", Arc::new(SyntheticAccounts))
         }

@@ -7,16 +7,21 @@ use eframe::egui::{
 };
 use unichat_core::Secret;
 
-use crate::{accounts::Credentials, empty, icons, images, search, theme};
+use crate::{accounts::Credentials, empty, icons, images, own_backend, search, theme};
 
-/// Where TuiMessenger listens unless told otherwise.
-const DEFAULT_ADDRESS: &str = "http://127.0.0.1:8008";
 /// The width of the card, its margins included.
 const WIDTH: f32 = 380.0;
 const MARGIN: i8 = 28;
 const FIELD_HEIGHT: f32 = 36.0;
 const EYE_SIDE: f32 = 28.0;
 const ICON_SIDE: f32 = 56.0;
+
+/// What the owner asks for from the form.
+pub(crate) enum Asked {
+    LogIn(Credentials),
+    /// Connecting to the backend that UniChat runs.
+    OwnBackend,
+}
 
 pub(crate) struct LoginForm {
     pub(crate) address: String,
@@ -26,6 +31,8 @@ pub(crate) struct LoginForm {
     pub(crate) notice: Option<String>,
     /// A login is under way.
     pub(crate) busy: bool,
+    /// UniChat has a backend of its own here.
+    pub(crate) own_backend: bool,
     /// The form just appeared: its first empty field takes the focus.
     focus_first: bool,
     /// The password is shown as written.
@@ -37,11 +44,12 @@ pub(crate) struct LoginForm {
 impl Default for LoginForm {
     fn default() -> Self {
         Self {
-            address: DEFAULT_ADDRESS.into(),
+            address: own_backend::ADDRESS.into(),
             user: String::new(),
             password: String::new(),
             notice: None,
             busy: false,
+            own_backend: false,
             focus_first: false,
             reveal: false,
             icon: None,
@@ -55,10 +63,11 @@ impl LoginForm {
         self.focus_first = true;
     }
 
-    /// Draws the form and returns the credentials when they are submitted.
-    /// The password leaves the form with them, including its undo history.
-    pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<Credentials> {
+    /// Draws the form and returns what is asked for when it is. The password
+    /// leaves the form with the credentials, including its undo history.
+    pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<Asked> {
         let mut submitted = false;
+        let mut own = false;
         let mut password_field = None;
         // Scrolls in a window too low for the card.
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -88,23 +97,31 @@ impl LoginForm {
                             show_notice(ui, notice);
                         }
                         submitted |= self.show_button(ui);
+                        own = self.own_backend && self.show_own_backend(ui);
                     });
                 });
             });
         });
-        (submitted && self.is_complete()).then(|| {
-            self.busy = true;
-            self.reveal = false;
-            // Otherwise Ctrl+Z would bring the password back.
-            if let Some(id) = password_field {
-                TextEditState::default().store(ui.ctx(), id);
-            }
-            self.notice = None;
-            Credentials {
+        if !(own || submitted && self.is_complete()) {
+            return None;
+        }
+        self.busy = true;
+        self.reveal = false;
+        self.notice = None;
+        // Otherwise Ctrl+Z would bring the password back.
+        if let Some(id) = password_field {
+            TextEditState::default().store(ui.ctx(), id);
+        }
+        // What was typed goes with the form, whichever way it is left.
+        let password = Secret::new(std::mem::take(&mut self.password));
+        Some(if own {
+            Asked::OwnBackend
+        } else {
+            Asked::LogIn(Credentials {
                 address: self.address.trim().into(),
                 user: self.user.trim().into(),
-                password: Secret::new(std::mem::take(&mut self.password)),
-            }
+                password,
+            })
         })
     }
 
@@ -167,6 +184,18 @@ impl LoginForm {
             .min_size(vec2(ui.available_width(), 40.0));
         // Centres the text in the button.
         ui.vertical_centered(|ui| ui.add_enabled(self.is_complete(), button).clicked())
+            .inner
+    }
+
+    /// The button that needs no field filled in.
+    fn show_own_backend(&self, ui: &mut Ui) -> bool {
+        let text = RichText::new("Connect to UniChat's backend")
+            .font(theme::semibold(14.0))
+            .color(theme::TEXT);
+        let button = Button::new(text)
+            .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
+            .min_size(vec2(ui.available_width(), 40.0));
+        ui.vertical_centered(|ui| ui.add_enabled(!self.busy, button).clicked())
             .inner
     }
 

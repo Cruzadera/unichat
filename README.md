@@ -48,16 +48,22 @@ Limits:
 
 ## The backend
 
-UniChat shows what a backend on this computer serves; it does not start or manage one yet.
+With the Fedora package, opening UniChat is enough. The package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram and runs next to TuiMessenger without sharing data, port or service. The first time, UniChat makes up a password for it, keeps it in your keyring, starts its systemd user service and logs in. Each time it opens after that, it starts the service if needed and restarts one older than the installed program. It warns when the backend does not start or is not compatible.
 
-The Fedora package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram and runs next to TuiMessenger without sharing data, port or service. Connect an account from a terminal, stop it with Ctrl+C, and then leave it running:
+Connecting WhatsApp and Telegram from UniChat is not there yet. Until then, do it from a terminal with the service stopped, and end with Ctrl+C:
 
 ```sh
+systemctl --user stop unichat-backend
 unichat-backend -login whatsapp    # or telegram
-systemctl --user enable --now unichat-backend
+systemctl --user start unichat-backend
 ```
 
-In UniChat's login screen, use `http://127.0.0.1:28008`, the user `me` and the password in `~/.local/share/unichat-backend/client-password`. The package carries no Telegram app keys yet: create yours at [my.telegram.org](https://my.telegram.org) and put them in `config.yaml`, as the backend's README explains.
+The package carries no Telegram app keys yet: create yours at [my.telegram.org](https://my.telegram.org) and put them in `config.yaml`, as the backend's README explains.
+
+- The service is started, not enabled: it keeps running after UniChat closes, until your desktop session ends. `systemctl --user enable unichat-backend` also starts it with the session.
+- The password is UniChat's: one chosen with `-set-password` is replaced the next time UniChat has to log in.
+- After logging out from Settings, or when a session of another backend ends, UniChat stays on the login screen until you choose **Connect to UniChat's backend** or log in to another one.
+- The AppImage and a build from a checkout include no backend: log in with the address, user and password of yours.
 
 With TuiMessenger as the backend instead: by default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:
 
@@ -69,7 +75,7 @@ tuimessenger service uninstall  # back to running inside the terminal interface
 
 Opening TuiMessenger then attaches to the running service instead of starting a second backend.
 
-While UniChat is not connected, a warning above the list says whether it is connecting, cannot reach the backend and is retrying, or is signed out. If it cannot reach the backend and has no conversations to show, it also says how to start it, with a button that copies the command.
+While UniChat is not connected, a warning above the list says whether it is connecting, cannot reach the backend and is retrying, or is signed out. If the backend is the one from the package, UniChat cannot reach it and there are no conversations to show, it also says how to start it, with a button that copies the command.
 
 ## Desktop entry
 
@@ -100,7 +106,7 @@ Each [release](https://github.com/Cruzadera/unichat/releases) holds an RPM for F
 
 Neither installs or publishes anything.
 
-Both need from the system: a Wayland or X11 session with OpenGL, a secret service (KWallet or GNOME Keyring) to keep the session, the desktop portals to open files, a status tray for the unread count, and a backend on the same computer, which only the RPM includes.
+Both need from the system: a Wayland or X11 session with OpenGL, a secret service (KWallet or GNOME Keyring) to keep the session and the backend's password, the desktop portals to open files, a status tray for the unread count, and a backend on the same computer, which only the RPM includes.
 
 The AppImage adds its launcher entry and icon only when asked: `./UniChat-*.AppImage --install-desktop-entry` (and `--remove-desktop-entry`).
 
@@ -116,7 +122,7 @@ To see the window with invented conversations and nothing else:
 cargo run -p unichat-app -- --synthetic
 ```
 
-To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out from Settings.
+To try the login, start the fake server and, in another terminal, UniChat. Enter the address, user, and password that the server prints. The session is saved in your keyring until you log out from Settings. With the Fedora package installed and no session kept, UniChat connects to the package's backend by itself: log out to reach the form.
 
 ```sh
 cargo run -p fake-homeserver
