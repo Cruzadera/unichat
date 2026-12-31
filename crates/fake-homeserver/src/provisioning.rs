@@ -69,6 +69,8 @@ struct Network {
     setup: Option<String>,
     /// Account id and name.
     account: Option<(String, String)>,
+    /// The account's state and message, when it is not just connected.
+    trouble: Option<(String, String)>,
 }
 
 pub(crate) struct State {
@@ -85,6 +87,7 @@ impl Default for State {
         let network = |setup: Option<&str>| Network {
             setup: setup.map(str::to_owned),
             account: None,
+            trouble: None,
         };
         Self {
             networks: Mutex::new(BTreeMap::from([
@@ -110,8 +113,16 @@ impl Homeserver {
     /// Connects `network` to an account, as an earlier login would have.
     pub fn add_account(&self, network: &str, id: &str, name: &str) {
         let mut networks = self.shared.provisioning.networks.lock().unwrap();
-        let account = Some((id.into(), name.into()));
-        networks.get_mut(network).expect("a known network").account = account;
+        let found = networks.get_mut(network).expect("a known network");
+        found.account = Some((id.into(), name.into()));
+        found.trouble = None;
+    }
+
+    /// Puts the account of `network` in `state`, which `message` explains.
+    pub fn set_account_state(&self, network: &str, state: &str, message: &str) {
+        let mut networks = self.shared.provisioning.networks.lock().unwrap();
+        let found = networks.get_mut(network).expect("a known network");
+        found.trouble = Some((state.into(), message.into()));
     }
 
     /// The QR code being waited on, or the next one, changes.
@@ -389,6 +400,7 @@ fn connected(state: &State, id: &str) -> Response {
     let account = Some((SCANNED.0.into(), SCANNED.1.into()));
     if let Some(network) = state.networks.lock().unwrap().get_mut(&login.network) {
         network.account = account;
+        network.trouble = None;
     }
     let step = json!({"type": "complete", "step_id": "complete", "instructions": "Logged in",
                       "complete": {"user_login_id": SCANNED.0}});
@@ -440,8 +452,12 @@ fn view(name: &str, network: &Network) -> Value {
         {"id": "phone", "name": "Phone number", "description": "Log in with your phone number"},
     ]);
     if let Some((id, name)) = &network.account {
-        view["state"] = json!("CONNECTED");
-        view["logins"] = json!([{"id": id, "name": name, "state": "CONNECTED", "message": ""}]);
+        let (state, message) = match &network.trouble {
+            Some((state, message)) => (state.as_str(), message.as_str()),
+            None => ("CONNECTED", ""),
+        };
+        view["state"] = json!(state);
+        view["logins"] = json!([{"id": id, "name": name, "state": state, "message": message}]);
     }
     view
 }

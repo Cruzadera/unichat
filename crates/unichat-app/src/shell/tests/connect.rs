@@ -342,3 +342,88 @@ fn settings_asks_again_for_networks_that_could_not_be_loaded() {
     click(&mut window, "Connect…");
     wait_for(&mut window, "Connect Telegram");
 }
+
+/// A window showing Settings, on a backend with a Telegram account.
+fn settings_with_telegram() -> (Homeserver, Window) {
+    let server = empty_server();
+    server.add_account("telegram", "1000", "+1 555 0100");
+    let mut window = window(&MemoryStore::default());
+    log_in(&mut window, &server, PASSWORD);
+    wait_for(&mut window, "No conversations yet");
+    click(&mut window, "Settings");
+    wait_for(&mut window, "Connected accounts");
+    (server, window)
+}
+
+fn reopen_settings(window: &mut Window) {
+    click(window, "Close settings");
+    click(window, "Settings");
+}
+
+/// Runs frames until `count` networks read "Not connected".
+fn wait_for_unconnected(window: &mut Window, count: usize) {
+    wait_until(window, &format!("showed {count} unconnected"), |window| {
+        window.query_all_by_label("Not connected").count() == count
+    });
+}
+
+#[test]
+fn settings_shows_the_status_of_each_network() {
+    let (server, mut window) = settings_with_telegram();
+    wait_for(&mut window, "Connected as +1 555 0100");
+    wait_for_unconnected(&mut window, 1);
+    window.get_by_role_and_label(Role::Button, "Disconnect Telegram");
+    assert!(window.query_by_label("Disconnect WhatsApp").is_none());
+
+    server.set_account_state("telegram", "TRANSIENT_DISCONNECT", "");
+    reopen_settings(&mut window);
+    wait_for(&mut window, "Reconnecting…");
+
+    server.set_account_state("telegram", "BAD_CREDENTIALS", "Log in again.");
+    reopen_settings(&mut window);
+    wait_for(&mut window, "Session ended: Log in again.");
+    window.get_by_role_and_label(Role::Button, "Disconnect Telegram");
+
+    server.set_account_state("telegram", "CONNECTING", "");
+    reopen_settings(&mut window);
+    wait_for(&mut window, "Connecting…");
+}
+
+#[test]
+fn an_account_is_disconnected_from_settings_only_once_confirmed() {
+    let (_server, mut window) = settings_with_telegram();
+    press_button(&mut window, "Disconnect Telegram");
+    wait_for(&mut window, "Disconnect Telegram?");
+    click(&mut window, "Cancel");
+    settle(&mut window);
+    assert!(window.query_by_label("Disconnect Telegram?").is_none());
+    window.get_by_label("Connected as +1 555 0100");
+
+    press_button(&mut window, "Disconnect Telegram");
+    click(&mut window, "Disconnect");
+    wait_for_unconnected(&mut window, 2);
+    assert!(window.query_by_label("Disconnect Telegram").is_none());
+}
+
+#[test]
+fn a_refused_disconnection_says_why() {
+    let (server, mut window) = settings_with_telegram();
+    wait_for(&mut window, "Connected as +1 555 0100");
+    // Another account took its place meanwhile.
+    server.add_account("telegram", "2000", "+1 555 0200");
+    press_button(&mut window, "Disconnect Telegram");
+    click(&mut window, "Disconnect");
+    wait_for(&mut window, "Not logged in with that account");
+    wait_for(&mut window, "Connected as +1 555 0200");
+}
+
+#[test]
+fn leaving_settings_drops_the_question_about_disconnecting() {
+    let (_server, mut window) = settings_with_telegram();
+    press_button(&mut window, "Disconnect Telegram");
+    wait_for(&mut window, "Disconnect Telegram?");
+    window.key_press(Key::Escape);
+    settle(&mut window);
+    assert!(window.query_by_label("Disconnect Telegram?").is_none());
+    window.get_by_label("Connected accounts");
+}

@@ -50,7 +50,9 @@ Limits:
 
 With the Fedora package, opening UniChat is enough. The package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram and runs next to TuiMessenger without sharing data, port or service. The first time, UniChat makes up a password for it, keeps it in your keyring, starts its systemd user service and logs in. Each time it opens after that, it starts the service if needed and restarts one older than the installed program. It warns when the backend does not start or is not compatible.
 
-The first time, with no account connected and no conversations, UniChat offers to connect one; later, **Settings → Chat networks → Connect…** does. Choose Telegram or WhatsApp and scan the QR code with your phone (in Telegram, **Settings → Devices**; in WhatsApp, **Linked devices**), or use your phone number and a code instead. UniChat turns the network on, asks for the Telegram two-step verification password if the account has one, and shows a new code when one expires. Connecting has been tried against a fake server only, not with a real account.
+The first time, with no account connected and no conversations, UniChat offers to connect one; later, **Settings → Connected accounts → Connect…** does. Choose Telegram or WhatsApp and scan the QR code with your phone (in Telegram, **Settings → Devices**; in WhatsApp, **Linked devices**), or use your phone number and a code instead. UniChat turns the network on, asks for the Telegram two-step verification password if the account has one, and shows a new code when one expires. Connecting has been tried against a fake server only, not with a real account.
+
+**Settings → Connected accounts** shows how each network is and disconnects its account, after asking: UniChat logs out on the network too, and the conversations already received stay.
 
 The package carries no Telegram app keys yet, so Telegram cannot be connected from it until you add your own: create them at [my.telegram.org](https://my.telegram.org), put them in `config.yaml`, as the backend's README explains, and restart the service.
 

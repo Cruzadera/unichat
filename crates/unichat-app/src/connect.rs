@@ -3,8 +3,8 @@
 
 use eframe::egui::{
     Align, Button, Color32, ColorImage, ComboBox, Context, Frame, Id, Image, Key, Label, Layout,
-    Margin, Modifiers, Popup, RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions,
-    Ui, Vec2, text_edit::TextEditState, vec2,
+    Margin, Modifiers, Popup, RichText, ScrollArea, Stroke, TextureHandle, TextureOptions, Ui,
+    Vec2, text_edit::TextEditState, vec2,
 };
 use qrcode::{Color, QrCode};
 use unichat_core::{
@@ -12,7 +12,9 @@ use unichat_core::{
     LoginFieldKind, LoginStep, MessagingBackend, NetworkAccount, NetworkSetup, Secret,
 };
 
-use crate::{empty, login, settings, theme};
+use crate::{empty, login, theme};
+
+mod connected;
 
 /// The networks offered, as the backend names them, in the order shown.
 const OFFERED: [(&str, &str); 2] = [("telegram", "Telegram"), ("whatsapp", "WhatsApp")];
@@ -43,6 +45,8 @@ pub(crate) struct Connect {
     listed: bool,
     /// Whether to welcome was already decided.
     decided: bool,
+    /// The accounts as Settings shows them.
+    connected: connected::Connected,
 }
 
 enum Page {
@@ -170,6 +174,7 @@ impl Connect {
         backend: &dyn MessagingBackend,
         event: &DomainEvent,
     ) {
+        self.connected.apply(backend, event);
         match event {
             DomainEvent::ConnectionChanged(ConnectionState::Connected) => reload(backend),
             DomainEvent::ConversationsReplaced(_) => self.listed = true,
@@ -398,19 +403,17 @@ impl Connect {
         }
     }
 
-    /// The group of Settings that opens the screen; true when it was asked to.
-    pub(crate) fn show_settings(&self, ui: &mut Ui) -> bool {
+    /// The accounts of Settings; true when the screen was asked for.
+    pub(crate) fn show_settings(&mut self, ui: &mut Ui, backend: &dyn MessagingBackend) -> bool {
         if self.networks.is_empty() {
             return false;
         }
-        let mut open = false;
-        settings::card(ui, "Chat networks", |ui| {
-            let title = ("Telegram and WhatsApp", settings::Titled::ByItself);
-            settings::row(ui, title, &[], 100.0, Sense::hover(), |ui| {
-                open = ui.button("Connect…").clicked();
-            });
-        });
-        open
+        self.connected.show(ui, backend, &self.networks)
+    }
+
+    /// Drops what Settings was asking, once it is left.
+    pub(crate) fn leave_settings(&mut self) {
+        self.connected.close();
     }
 
     /// Draws the screen over the whole window; `can_migrate` when TuiMessenger

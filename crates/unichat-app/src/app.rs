@@ -548,6 +548,7 @@ impl UniChatApp {
         }
         if !self.in_settings {
             self.logout.close();
+            self.connect.leave_settings();
             if let Some(import) = &mut self.import {
                 import.close();
             }
@@ -754,7 +755,7 @@ impl UniChatApp {
     }
 
     fn show_settings_groups(&mut self, ui: &mut Ui) {
-        if self.connect.show_settings(ui) {
+        if self.connect.show_settings(ui, &*self.backend) {
             self.in_settings = false;
             self.connect.open(&*self.backend);
             ui.ctx().request_repaint();
