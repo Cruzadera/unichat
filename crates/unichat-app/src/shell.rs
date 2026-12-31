@@ -43,6 +43,8 @@ pub(crate) struct Shell {
     /// UniChat's cache: thumbnails and the files opened.
     cache: Option<PathBuf>,
     form: LoginForm,
+    /// TuiMessenger is being moved, which is not to be cut short.
+    moving: bool,
     /// Results of the account calls, which block and so run on other threads.
     outcomes: Receiver<Outcome>,
     outcome_sender: Sender<Outcome>,
@@ -63,6 +65,21 @@ enum Outcome {
         /// UniChat has a backend of its own to offer.
         own_backend: bool,
     },
+}
+
+/// Back to the account of before, to tell why TuiMessenger was not moved.
+fn reopened(accounts: &dyn Accounts, reason: String) -> Outcome {
+    match accounts.restore() {
+        Ok(Some(mut account)) => {
+            account.notice = Some(match account.notice {
+                Some(notice) => format!("{reason} {notice}"),
+                None => reason,
+            });
+            Outcome::Opened(account)
+        }
+        Ok(None) => logged_out(accounts, Some(reason)),
+        Err(error) => logged_out(accounts, Some(format!("{reason} {error}"))),
+    }
 }
 
 /// Blocks, so it is made away from the interface.
@@ -93,6 +110,7 @@ impl Shell {
             import: None,
             cache: None,
             form: LoginForm::default(),
+            moving: false,
             outcomes,
             outcome_sender,
         };
@@ -153,7 +171,11 @@ impl Shell {
     }
 
     fn receive(&mut self) {
+        if self.moving && self.ctx.input(|input| input.viewport().close_requested()) {
+            self.ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
         while let Ok(outcome) = self.outcomes.try_recv() {
+            self.moving = false;
             self.form.busy = false;
             self.form.notice = None;
             self.screen = match outcome {
@@ -274,6 +296,15 @@ impl Shell {
                     self.call(|accounts| {
                         let failed = accounts.log_out().err();
                         logged_out(accounts, failed)
+                    });
+                } else if app.wants_to_migrate() {
+                    app.drop_kept_data();
+                    self.moving = true;
+                    self.screen =
+                        Screen::Waiting("Moving from TuiMessenger. Keep UniChat open until done…");
+                    self.call(|accounts| match accounts.migrate() {
+                        Ok(account) => Outcome::Opened(account),
+                        Err(reason) => reopened(accounts, reason),
                     });
                 }
             }

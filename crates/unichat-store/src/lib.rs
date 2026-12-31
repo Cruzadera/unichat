@@ -2,6 +2,7 @@
 //! password, in the desktop's Secret Service (KWallet or GNOME Keyring).
 
 mod downloads;
+mod folder;
 mod pins;
 mod profiles;
 mod thumbnails;
@@ -16,6 +17,7 @@ use secret_service::{
 use unichat_core::{Secret, SecretStore, SecretStoreError};
 
 pub use downloads::{Downloads, safe_name};
+pub use folder::{copy_folder, lock_file};
 pub use pins::{load_pins, save_pins};
 pub use profiles::{load_profiles, save_profiles};
 pub use thumbnails::{Thumbnail, Thumbnails};

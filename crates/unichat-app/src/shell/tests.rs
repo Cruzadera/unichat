@@ -1,7 +1,13 @@
 //! The whole window over the Matrix adapter, against the fake homeserver.
 
 use std::{
-    sync::{Arc, Mutex},
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -17,6 +23,7 @@ use unichat_core::{Secret, SecretStore, SecretStoreError};
 use super::*;
 use crate::{
     accounts::{MatrixAccounts, SyntheticAccounts},
+    migrate::{Migration, OldService, Was},
     own_backend::{OwnBackend, Service},
     theme,
 };
@@ -66,6 +73,11 @@ fn window(store: &MemoryStore) -> Window {
 }
 
 fn window_of(accounts: Arc<dyn Accounts>) -> Window {
+    window_importing(accounts, None)
+}
+
+/// A window that offers importing from the settings file of TuiMessenger.
+fn window_importing(accounts: Arc<dyn Accounts>, source: Option<PathBuf>) -> Window {
     crate::app::tests::plain_emoji();
     let mut themed = false;
     Harness::builder()
@@ -81,8 +93,9 @@ fn window_of(accounts: Arc<dyn Accounts>) -> Window {
                     ui.ctx().request_repaint();
                     return;
                 }
-                let shell =
-                    shell.get_or_insert_with(|| Shell::new(ui.ctx(), accounts.clone(), None));
+                let shell = shell.get_or_insert_with(|| {
+                    Shell::new(ui.ctx(), accounts.clone(), None).importing_from(source.clone())
+                });
                 shell.receive();
                 shell.show(ui);
             },
@@ -451,6 +464,14 @@ struct ServiceState {
     broken: bool,
     /// Its `/versions`, when not the usual one.
     answers: Option<serde_json::Value>,
+    /// Setting the password fails.
+    refuses_passwords: bool,
+    /// TuiMessenger is opened while the password is refused.
+    opened_meanwhile: bool,
+    /// Once a password is set, it cannot be stopped.
+    stuck: bool,
+    /// TuiMessenger's folder: a start with it in place is recorded as such.
+    watched: Option<PathBuf>,
     calls: Vec<&'static str>,
 }
 
@@ -466,6 +487,10 @@ impl FakeService {
                 running_version: "new",
                 broken: false,
                 answers: None,
+                refuses_passwords: false,
+                opened_meanwhile: false,
+                stuck: false,
+                watched: None,
                 calls: Vec::new(),
             })),
         }
@@ -506,7 +531,12 @@ impl Service for FakeService {
 
     fn start(&self) -> Result<(), String> {
         self.set(|state| {
-            state.calls.push("start");
+            let beside = state.watched.as_ref().is_some_and(|old| old.exists());
+            state.calls.push(if beside {
+                "start beside TuiMessenger"
+            } else {
+                "start"
+            });
             if !state.running {
                 state.running = true;
                 state.running_version = state.installed_version;
@@ -517,6 +547,12 @@ impl Service for FakeService {
     }
 
     fn stop(&self) -> Result<(), String> {
+        {
+            let state = self.state.lock().unwrap();
+            if state.stuck && state.calls.contains(&"set password") {
+                return Err("it did not stop".into());
+            }
+        }
         self.set(|state| {
             state.calls.push("stop");
             state.running = false;
@@ -535,6 +571,18 @@ impl Service for FakeService {
             return Err("it is running".into());
         }
         self.set(|state| state.calls.push("set password"));
+        if self.state.lock().unwrap().refuses_passwords {
+            // As TuiMessenger does when it is opened and finds no folder.
+            let state = self.state.lock().unwrap();
+            if let Some(old) = state.watched.as_ref().filter(|_| state.opened_meanwhile)
+                && !old.exists()
+            {
+                fs::create_dir(old).unwrap();
+                fs::write(old.join("store.db"), "new and empty").unwrap();
+            }
+            drop(state);
+            return Err("no room".into());
+        }
         self.server.set_password(password.expose());
         Ok(())
     }
@@ -560,15 +608,17 @@ impl Packaged {
     }
 
     fn open(&self) -> Window {
+        window_of(Arc::new(self.accounts()))
+    }
+
+    fn accounts(&self) -> MatrixAccounts<MemoryStore> {
         let own = OwnBackend {
             service: Box::new(self.service.clone()),
             passwords: Box::new(self.passwords.clone()),
             address: self.server.url.clone(),
             patience: Duration::from_millis(300),
         };
-        window_of(Arc::new(
-            MatrixAccounts::new(self.sessions.clone()).managing(own),
-        ))
+        MatrixAccounts::new(self.sessions.clone()).managing(own)
     }
 
     fn password(&self) -> Option<Secret> {
@@ -878,4 +928,463 @@ fn the_offline_view_of_another_backend_names_no_command() {
     log_in(&mut window, &server, PASSWORD);
     wait_for(&mut window, "The backend is not running");
     assert!(window.query_by_label_contains("systemctl").is_none());
+}
+
+/// TuiMessenger's service, which records its calls among the packaged one's.
+#[derive(Clone)]
+struct FakeOld {
+    service: FakeService,
+    state: Arc<Mutex<Was>>,
+    /// Once turned off, it cannot be stopped again.
+    stuck: Arc<AtomicBool>,
+    /// Stopping it waits for this.
+    gate: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+}
+
+impl FakeOld {
+    fn record(&self, call: &'static str) {
+        self.service.set(|state| state.calls.push(call));
+    }
+}
+
+impl OldService for FakeOld {
+    fn data_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn state(&self) -> Result<Was, String> {
+        Ok(*self.state.lock().unwrap())
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        let turned_off = self
+            .service
+            .state
+            .lock()
+            .unwrap()
+            .calls
+            .contains(&"old disable");
+        if turned_off && self.stuck.load(Ordering::Relaxed) {
+            return Err("it did not stop".into());
+        }
+        self.record("old stop");
+        if let Some(gate) = self.gate.lock().unwrap().take() {
+            let _ = gate.recv();
+        }
+        self.state.lock().unwrap().running = false;
+        Ok(())
+    }
+
+    fn disable(&self) -> Result<(), String> {
+        self.record("old disable");
+        self.state.lock().unwrap().at_login = false;
+        Ok(())
+    }
+
+    fn restore(&self, was: Was) -> Result<(), String> {
+        self.record("old restore");
+        *self.state.lock().unwrap() = was;
+        Ok(())
+    }
+}
+
+const IN_USE: Was = Was {
+    running: true,
+    at_login: true,
+};
+
+/// A computer with TuiMessenger's data beside the package, all invented.
+struct Beside {
+    packaged: Packaged,
+    old: FakeOld,
+    root: PathBuf,
+}
+
+impl Beside {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("unichat-move-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for (file, text) in [
+            ("tuimessenger/store.db", "chats of TuiMessenger"),
+            ("tuimessenger/whatsapp/bridge.db", "keys"),
+            ("tuimessenger/config.yaml", "networks: [whatsapp]"),
+            ("tuimessenger/tui/client.db", "of its terminal"),
+        ] {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        let packaged = Packaged::new();
+        packaged
+            .service
+            .set(|state| state.watched = Some(root.join("tuimessenger")));
+        let old = FakeOld {
+            service: packaged.service.clone(),
+            state: Arc::new(Mutex::new(IN_USE)),
+            stuck: Arc::default(),
+            gate: Arc::default(),
+        };
+        Self {
+            packaged,
+            old,
+            root,
+        }
+    }
+
+    fn open(&self) -> Window {
+        let migration = Migration {
+            old: Box::new(self.old.clone()),
+            from: self.root.join("tuimessenger"),
+            to: self.root.join("unichat-backend"),
+        };
+        window_importing(
+            Arc::new(self.packaged.accounts().moving_from(migration)),
+            Some(self.root.join("none.yaml")),
+        )
+    }
+
+    /// Opened, with UniChat's backend already holding data of its own.
+    fn opened(&self) -> Window {
+        let mut window = self.open();
+        wait_for(&mut window, "María Sample");
+        let own = self.root.join("unichat-backend");
+        fs::create_dir_all(&own).unwrap();
+        fs::write(own.join("store.db"), "of its own").unwrap();
+        self.packaged.service.calls();
+        window
+    }
+
+    fn folders(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn read(&self, file: &str) -> String {
+        fs::read_to_string(self.root.join(file)).unwrap()
+    }
+
+    /// The folder whose name starts with `prefix`.
+    fn folder(&self, prefix: &str) -> String {
+        let found = self
+            .folders()
+            .into_iter()
+            .find(|name| name.starts_with(prefix));
+        found.unwrap_or_else(|| panic!("no {prefix} among {:?}", self.folders()))
+    }
+
+    /// All is back; a copy that was put in place may be kept beside it.
+    fn assert_as_it_was(&self) {
+        let mut folders = self.folders();
+        folders.retain(|name| !name.starts_with("unichat-backend.failed-"));
+        assert_eq!(folders, ["tuimessenger", "unichat-backend"]);
+        assert_eq!(self.read("tuimessenger/store.db"), "chats of TuiMessenger");
+        assert_eq!(self.read("tuimessenger/whatsapp/bridge.db"), "keys");
+        assert_eq!(self.read("tuimessenger/tui/client.db"), "of its terminal");
+        assert_eq!(self.read("unichat-backend/store.db"), "of its own");
+        assert_eq!(*self.old.state.lock().unwrap(), IN_USE);
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+const MOVE: &str = "Move accounts…";
+
+/// Clicks each button in turn, once it is there.
+fn press(window: &mut Window, labels: &[&str]) {
+    for label in labels {
+        let started = Instant::now();
+        while window
+            .query_by_role_and_label(Role::Button, label)
+            .is_none()
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{label:?} never appeared"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            window.step();
+        }
+        window.get_by_role_and_label(Role::Button, label).click();
+        window.step();
+    }
+}
+
+#[test]
+fn nothing_is_moved_until_it_is_asked_for_and_confirmed() {
+    let beside = Beside::new("asked");
+    let mut window = beside.opened();
+    press(&mut window, &["Settings", MOVE]);
+    wait_for(&mut window, "Move from TuiMessenger?");
+    press(&mut window, &["Cancel"]);
+    for _ in 0..5 {
+        window.step();
+    }
+    assert!(window.query_by_label("Move from TuiMessenger?").is_none());
+    assert!(beside.packaged.service.calls().is_empty());
+    beside.assert_as_it_was();
+}
+
+#[test]
+fn a_move_sets_the_old_data_aside_and_only_then_starts_on_a_copy_of_it() {
+    let beside = Beside::new("done");
+    let mut window = beside.opened();
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "Moved from TuiMessenger");
+    wait_for(&mut window, "María Sample");
+    // The old service is stopped and its folder gone before anything starts.
+    assert_eq!(
+        beside.packaged.service.calls(),
+        [
+            "old stop",
+            "stop",
+            "old disable",
+            "stop",
+            "set password",
+            "start"
+        ]
+    );
+    let backup = beside.folder("tuimessenger.before-unichat-");
+    let replaced = beside.folder("unichat-backend.replaced-");
+    assert_eq!(
+        beside.folders(),
+        [backup.clone(), "unichat-backend".into(), replaced.clone()]
+    );
+    for (file, text) in [
+        ("store.db", "chats of TuiMessenger"),
+        ("whatsapp/bridge.db", "keys"),
+        ("config.yaml", "networks: [whatsapp]"),
+    ] {
+        assert_eq!(beside.read(&format!("{backup}/{file}")), text);
+        assert_eq!(beside.read(&format!("unichat-backend/{file}")), text);
+    }
+    assert_eq!(
+        beside.read(&format!("{backup}/tui/client.db")),
+        "of its terminal"
+    );
+    assert!(!beside.root.join("unichat-backend/tui").exists());
+    assert_eq!(beside.read(&format!("{replaced}/store.db")), "of its own");
+    window.get_by_label_contains(&backup);
+    assert_eq!(*beside.old.state.lock().unwrap(), Was::default());
+    let logins = beside.packaged.server.logins();
+    let password = beside.packaged.password().unwrap();
+    assert_eq!(logins.last().unwrap()["password"], password.expose());
+    // There is nothing left to move, not even once TuiMessenger is opened
+    // again and starts over in an empty folder.
+    drop(window);
+    fs::create_dir(beside.root.join("tuimessenger")).unwrap();
+    fs::write(beside.root.join("tuimessenger/store.db"), "new and empty").unwrap();
+    let mut window = beside.open();
+    wait_for(&mut window, "María Sample");
+    press(&mut window, &["Settings"]);
+    wait_for(&mut window, "Import from TuiMessenger");
+    assert!(window.query_by_label(MOVE).is_none());
+}
+
+#[test]
+fn a_move_whose_backend_does_not_start_leaves_tuimessenger_as_it_was() {
+    let beside = Beside::new("failed");
+    // UniChat is logged in to TuiMessenger.
+    let tuimessenger = server();
+    let session = unichat_matrix::login(&tuimessenger.url, USER_NAME, &Secret::new(PASSWORD));
+    let session = session.unwrap().to_secret();
+    beside.packaged.sessions.save(&session).unwrap();
+    let mut window = beside.open();
+    wait_for(&mut window, "María Sample");
+    let own = beside.root.join("unichat-backend");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("store.db"), "of its own").unwrap();
+    beside.packaged.service.set(|state| state.broken = true);
+
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "Nothing was moved from TuiMessenger");
+    window.get_by_label_contains("did not start");
+    wait_for(&mut window, "María Sample");
+    beside.assert_as_it_was();
+    assert_eq!(
+        beside.packaged.service.calls(),
+        [
+            "old stop",
+            "stop",
+            "old disable",
+            "stop",
+            "set password",
+            "start",
+            "stop",
+            "old restore"
+        ]
+    );
+    let kept = beside.packaged.sessions.load().unwrap().unwrap();
+    assert_eq!(kept.expose(), session.expose());
+    // What the backend may have received in the copy is not thrown away.
+    let used = beside.folder("unichat-backend.failed-");
+    assert_eq!(
+        beside.read(&format!("{used}/store.db")),
+        "chats of TuiMessenger"
+    );
+    window.get_by_label_contains(&used);
+}
+
+#[test]
+fn a_password_that_cannot_be_set_starts_no_backend() {
+    let beside = Beside::new("password");
+    let mut window = beside.opened();
+    beside
+        .packaged
+        .service
+        .set(|state| state.refuses_passwords = true);
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "Nothing was moved from TuiMessenger");
+    window.get_by_label_contains("no room");
+    beside.assert_as_it_was();
+    let calls = beside.packaged.service.calls();
+    let failed = calls
+        .iter()
+        .position(|call| *call == "set password")
+        .unwrap();
+    // Only the account of before is opened again, on the data it had.
+    assert_eq!(
+        calls[failed + 1..],
+        ["stop", "old restore", "start beside TuiMessenger"]
+    );
+}
+
+#[test]
+fn tuimessenger_open_by_hand_is_not_moved() {
+    // Each on its own computer: the notice of one must not stand for the next.
+    for (name, lock) in [("open", "backend.lock"), ("open-terminal", "tui/lock")] {
+        let beside = Beside::new(name);
+        let mut window = beside.opened();
+        let path = beside.root.join("tuimessenger").join(lock);
+        let _held = unichat_store::lock_file(&path).unwrap().unwrap();
+        press(&mut window, &["Settings", MOVE, "Move"]);
+        wait_for(&mut window, "TuiMessenger is still running");
+        beside.assert_as_it_was();
+        // UniChat's own account is opened again, on the data it had.
+        assert_eq!(
+            beside.packaged.service.calls(),
+            ["old stop", "old restore", "start beside TuiMessenger"],
+            "{lock}"
+        );
+    }
+}
+
+#[test]
+fn a_backend_that_cannot_be_stopped_keeps_tuimessenger_off() {
+    let beside = Beside::new("stuck");
+    let mut window = beside.opened();
+    beside.packaged.service.set(|state| {
+        state.broken = true;
+        state.stuck = true;
+    });
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "TuiMessenger is left turned off");
+    let backup = beside.folder("tuimessenger.before-unichat-");
+    window.get_by_label_contains(&backup);
+    assert!(!beside.root.join("tuimessenger").exists());
+    assert_eq!(
+        beside.read(&format!("{backup}/store.db")),
+        "chats of TuiMessenger"
+    );
+    assert!(!beside.packaged.service.calls().contains(&"old restore"));
+}
+
+#[test]
+fn closing_the_window_waits_for_the_move() {
+    let beside = Beside::new("closing");
+    let mut window = beside.opened();
+    let (release, gate) = mpsc::channel();
+    *beside.old.gate.lock().unwrap() = Some(gate);
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "Keep UniChat open");
+    let root = eframe::egui::ViewportId::ROOT;
+    let close = eframe::egui::ViewportEvent::Close;
+    window
+        .input_mut()
+        .viewports
+        .get_mut(&root)
+        .unwrap()
+        .events
+        .push(close);
+    window.step();
+    let commands = &window.output().viewport_output[&root].commands;
+    let cancel = eframe::egui::ViewportCommand::CancelClose;
+    assert!(commands.contains(&cancel), "{commands:?}");
+    release.send(()).unwrap();
+    wait_for(&mut window, "Moved from TuiMessenger");
+}
+
+#[test]
+fn the_move_is_offered_only_with_the_package_and_data_to_move() {
+    for (name, installed, data) in [("no-package", false, true), ("no-data", true, false)] {
+        let beside = Beside::new(name);
+        if !data {
+            fs::remove_dir_all(beside.root.join("tuimessenger")).unwrap();
+        }
+        beside
+            .packaged
+            .service
+            .set(|state| state.installed = installed);
+        let tuimessenger = server();
+        if !installed {
+            let session =
+                unichat_matrix::login(&tuimessenger.url, USER_NAME, &Secret::new(PASSWORD));
+            let session = session.unwrap().to_secret();
+            beside.packaged.sessions.save(&session).unwrap();
+        }
+        let mut window = beside.open();
+        wait_for(&mut window, "María Sample");
+        // The card of the profiles is there either way.
+        press(&mut window, &["Settings"]);
+        wait_for(&mut window, "Import from TuiMessenger");
+        assert!(window.query_by_label(MOVE).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn tuimessenger_opened_during_a_failed_move_does_not_keep_the_old_data_away() {
+    let beside = Beside::new("intruder");
+    let mut window = beside.opened();
+    beside.packaged.service.set(|state| {
+        state.refuses_passwords = true;
+        state.opened_meanwhile = true;
+    });
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "Nothing was moved from TuiMessenger");
+    assert_eq!(
+        beside.read("tuimessenger/store.db"),
+        "chats of TuiMessenger"
+    );
+    let made = beside.folder("tuimessenger.made-during-move-");
+    assert_eq!(beside.read(&format!("{made}/store.db")), "new and empty");
+    assert_eq!(beside.read("unichat-backend/store.db"), "of its own");
+}
+
+#[test]
+fn what_uni_chats_backend_had_comes_back_even_when_tuimessengers_data_cannot() {
+    let beside = Beside::new("half");
+    let mut window = beside.opened();
+    beside.old.stuck.store(true, Ordering::Relaxed);
+    beside.packaged.service.set(|state| {
+        state.refuses_passwords = true;
+        state.opened_meanwhile = true;
+    });
+    press(&mut window, &["Settings", MOVE, "Move"]);
+    wait_for(&mut window, "The move from TuiMessenger failed");
+    let backup = beside.folder("tuimessenger.before-unichat-");
+    window.get_by_label_contains(&backup);
+    window.get_by_label_contains(&beside.folder("unichat-backend.failed-"));
+    assert_eq!(beside.read("unichat-backend/store.db"), "of its own");
+    assert_eq!(
+        beside.read(&format!("{backup}/store.db")),
+        "chats of TuiMessenger"
+    );
+    assert!(!beside.packaged.service.calls().contains(&"old restore"));
 }

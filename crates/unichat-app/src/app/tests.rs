@@ -148,6 +148,7 @@ fn account(backend: Box<dyn MessagingBackend>) -> Account {
         has_session: false,
         notice: None,
         own_backend: false,
+        can_migrate: false,
         down: None,
     }
 }

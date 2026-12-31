@@ -1,8 +1,9 @@
-//! Copying TuiMessenger's profiles, when the owner asks.
+//! Copying TuiMessenger's profiles, or moving its accounts, when the owner
+//! asks.
 
 use std::{env, path::PathBuf};
 
-use eframe::egui::{Frame, Label, Margin, RichText, Sense, Ui};
+use eframe::egui::{Button, Context, Frame, Id, Label, Margin, Modal, RichText, Sense, Ui};
 use unichat_store::Imported;
 
 use crate::{settings, theme};
@@ -19,18 +20,60 @@ pub(crate) fn source() -> Option<PathBuf> {
     Some(config.join("tuimessenger").join("tuimessenger.yaml"))
 }
 
-/// The card in Settings and what came of pressing its button.
+/// The card in Settings and what came of pressing its buttons.
 pub(crate) struct Import {
     source: PathBuf,
     report: Vec<String>,
+    /// Its accounts can be moved to UniChat's backend.
+    movable: bool,
+    /// The question about moving them is open.
+    asking: bool,
 }
 
 impl Import {
-    pub(crate) fn new(source: PathBuf) -> Self {
+    pub(crate) fn new(source: PathBuf, movable: bool) -> Self {
         Self {
             source,
             report: Vec::new(),
+            movable,
+            asking: false,
         }
+    }
+
+    /// Drops the question without an answer.
+    pub(crate) fn close(&mut self) {
+        self.asking = false;
+    }
+
+    /// The question; true once the owner answers that the accounts are to move.
+    pub(crate) fn confirm(&mut self, ctx: &Context) -> bool {
+        if !self.asking {
+            return false;
+        }
+        let (mut confirmed, mut cancel) = (false, false);
+        let modal = Modal::new(Id::unique("move from TuiMessenger")).show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.heading("Move from TuiMessenger?");
+            ui.label(
+                "Its WhatsApp and Telegram accounts move to UniChat's backend; Slack, \
+                 Instagram and other accounts do not. TuiMessenger's service is stopped and \
+                 turned off, and its data is set aside as a backup.",
+            );
+            ui.add_space(4.0);
+            ui.label(
+                "Accounts already in UniChat's backend are replaced. Close TuiMessenger first.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                cancel = ui.button("Cancel").clicked();
+                let text = RichText::new("Move").color(theme::ON_ACCENT);
+                confirmed = ui.add(Button::new(text).fill(theme::WARNING)).clicked();
+            });
+        });
+        if confirmed || cancel || modal.should_close() {
+            self.asking = false;
+        }
+        confirmed
     }
 
     /// Draws it; `add` keeps the profiles and says how many were new.
@@ -60,6 +103,14 @@ impl Import {
                     }
                     Err(error) => vec![format!("Nothing was imported: {error}.")],
                 };
+            }
+            if self.movable {
+                settings::divider(ui);
+                let title = ("Move its accounts", settings::Titled::ByItself);
+                let help = ["To UniChat's backend, keeping a backup of its data."];
+                settings::row(ui, title, &help, 200.0, Sense::hover(), |ui| {
+                    self.asking |= ui.button("Move accounts…").clicked();
+                });
             }
             if !self.report.is_empty() {
                 settings::divider(ui);

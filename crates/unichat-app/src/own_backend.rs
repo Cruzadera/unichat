@@ -14,7 +14,8 @@ use std::{
 use unichat_core::{Secret, SecretStore};
 use unichat_matrix::{LoginError, ServerInfo, Session, login, server_info};
 use unichat_store::SystemPasswordStore;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+
+use crate::systemd;
 
 /// Where `unichat-backend` listens unless told otherwise.
 pub(crate) const ADDRESS: &str = "http://127.0.0.1:28008";
@@ -92,13 +93,17 @@ impl OwnBackend {
     /// Starts the backend, or restarts one older than what is installed, and
     /// waits until it answers as one that UniChat can use.
     pub(crate) fn ensure_running(&self) -> Result<(), Trouble> {
+        self.ensure_running_within(self.patience)
+    }
+
+    fn ensure_running_within(&self, patience: Duration) -> Result<(), Trouble> {
         self.start()?;
-        let mut info = self.answer()?;
+        let mut info = self.answer(patience)?;
         let installed = self.service.installed_version();
         if is_ours(&info) && installed.is_some() && info.version != installed {
             self.stop()?;
             self.start()?;
-            info = self.answer()?;
+            info = self.answer(patience)?;
         }
         if is_ours(&info) && info.pinned_messages {
             return Ok(());
@@ -131,24 +136,49 @@ impl OwnBackend {
 
     /// Keeps a new password, gives it to the backend and leaves it running.
     fn set_new_password(&self) -> Result<Secret, Trouble> {
+        let password = self.keep_new_password()?;
+        let set = self.service.set_password(&password);
+        let running = self.ensure_running();
+        set.map_err(|error| unusable("Could not set the backend's password", error))?;
+        running.map(|()| password)
+    }
+
+    /// Gives a new password to a backend whose data it did not create, and logs
+    /// in. Nothing is started unless the backend took the password.
+    pub(crate) fn adopt(&self) -> Result<Session, Trouble> {
+        let password = self.keep_new_password()?;
+        self.service
+            .set_password(&password)
+            .map_err(|error| unusable("Could not set the backend's password", error))?;
+        // Data that another version wrote may take longer to open.
+        self.ensure_running_within(self.patience * 4)?;
+        login(&self.address, USER, &password)
+            .map_err(|error| unusable("Could not log in to the backend", error))
+    }
+
+    /// Keeps a new password and leaves the backend stopped, ready to take it.
+    fn keep_new_password(&self) -> Result<Secret, Trouble> {
         let password =
             new_password().map_err(|error| unusable("Could not make up a password", error))?;
         // Kept first: one that the backend never got is refused, and replaced.
         self.passwords
             .save(&password)
             .map_err(|error| unusable("Could not keep the password in the keyring", error))?;
-        self.stop()?;
         // Its databases are not to be touched under a running backend.
+        self.stop_for_good()?;
+        Ok(password)
+    }
+
+    /// Stops it, and makes sure that nothing else answers in its place.
+    pub(crate) fn stop_for_good(&self) -> Result<(), Trouble> {
+        self.stop()?;
         if server_info(&self.address).is_ok() {
             return Err(Trouble::Unusable(format!(
                 "Something runs at {} outside the backend's service. Stop it and try again.",
                 self.address
             )));
         }
-        let set = self.service.set_password(&password);
-        let running = self.ensure_running();
-        set.map_err(|error| unusable("Could not set the backend's password", error))?;
-        running.map(|()| password)
+        Ok(())
     }
 
     fn start(&self) -> Result<(), Trouble> {
@@ -168,12 +198,12 @@ impl OwnBackend {
     }
 
     /// What it says of itself, once it answers.
-    fn answer(&self) -> Result<ServerInfo, Trouble> {
+    fn answer(&self, patience: Duration) -> Result<ServerInfo, Trouble> {
         let started = Instant::now();
         loop {
             match server_info(&self.address) {
                 Ok(info) => return Ok(info),
-                Err(_) if started.elapsed() < self.patience => thread::sleep(PAUSE),
+                Err(_) if started.elapsed() < patience => thread::sleep(PAUSE),
                 Err(_) => {
                     return Err(Trouble::Down(format!(
                         "UniChat's backend did not start. {LOG_HINT}"
@@ -195,67 +225,17 @@ fn unusable(what: &str, error: impl std::fmt::Display) -> Trouble {
 /// The service as systemd's user manager runs it.
 struct Systemd;
 
-impl Systemd {
-    fn call<B>(method: &str, body: &B) -> zbus::Result<zbus::Message>
-    where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
-    {
-        zbus::blocking::Connection::session()?.call_method(
-            Some("org.freedesktop.systemd1"),
-            "/org/freedesktop/systemd1",
-            Some("org.freedesktop.systemd1.Manager"),
-            method,
-            body,
-        )
-    }
-
-    /// `active`, `inactive`, `failed` and so on.
-    fn state() -> zbus::Result<String> {
-        let unit: OwnedObjectPath = Self::call("LoadUnit", &(UNIT,))?.body().deserialize()?;
-        let reply = zbus::blocking::Connection::session()?.call_method(
-            Some("org.freedesktop.systemd1"),
-            unit.as_str(),
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &("org.freedesktop.systemd1.Unit", "ActiveState"),
-        )?;
-        let value: OwnedValue = reply.body().deserialize()?;
-        Ok(String::try_from(value)?)
-    }
-}
-
 impl Service for Systemd {
     fn is_installed(&self) -> bool {
-        Path::new(PROGRAM).exists() && Self::call("GetUnitFileState", &(UNIT,)).is_ok()
+        Path::new(PROGRAM).exists() && systemd::file_state(UNIT).is_some()
     }
 
     fn start(&self) -> Result<(), String> {
-        // One that failed too often is refused until forgiven.
-        let _ = Self::call("ResetFailedUnit", &(UNIT,));
-        Self::call("StartUnit", &(UNIT, "replace"))
-            .map(drop)
-            .map_err(|error| error.to_string())
+        systemd::start(UNIT)
     }
 
     fn stop(&self) -> Result<(), String> {
-        let stopped = || -> zbus::Result<bool> {
-            Ok(matches!(Self::state()?.as_str(), "inactive" | "failed"))
-        };
-        let run = || -> zbus::Result<()> {
-            if stopped()? {
-                return Ok(());
-            }
-            Self::call("StopUnit", &(UNIT, "replace")).map(drop)
-        };
-        run().map_err(|error| error.to_string())?;
-        let started = Instant::now();
-        while !stopped().map_err(|error| error.to_string())? {
-            if started.elapsed() > PATIENCE {
-                return Err("it did not stop".into());
-            }
-            thread::sleep(PAUSE);
-        }
-        Ok(())
+        systemd::stop(UNIT)
     }
 
     fn installed_version(&self) -> Option<String> {
