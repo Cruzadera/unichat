@@ -121,12 +121,16 @@ fn account(id: &str, name: &str) -> NetworkAccount {
     }
 }
 
-fn qr_flow() -> LoginFlow {
-    LoginFlow {
-        id: "qr".into(),
-        name: "QR code".into(),
-        description: "Scan a QR code".into(),
-    }
+fn flows() -> Vec<LoginFlow> {
+    let flow = |id: &str, name: &str, description: &str| LoginFlow {
+        id: id.into(),
+        name: name.into(),
+        description: description.into(),
+    };
+    vec![
+        flow("qr", "QR code", "Scan a QR code"),
+        flow("phone", "Phone number", "Log in with your phone number"),
+    ]
 }
 
 #[test]
@@ -141,7 +145,7 @@ fn the_networks_come_with_their_accounts_and_ways_to_connect() {
                 id: "telegram".into(),
                 setup: NetworkSetup::Running,
                 accounts: vec![account("1000", "+1 555 0100")],
-                flows: vec![qr_flow()],
+                flows: flows(),
             },
             ChatNetwork {
                 id: "whatsapp".into(),
@@ -298,15 +302,7 @@ fn an_expired_qr_code_ends_the_login() {
     let client = Client::start(&server);
     let attempt = client.showing_a_code();
     server.expire_qr();
-    assert_eq!(
-        client.next(),
-        DomainEvent::LoginFailed {
-            attempt,
-            error: BackendError::Rejected(
-                "Entering code or scanning QR timed out. Please try again.".into()
-            ),
-        }
-    );
+    assert_eq!(client.next(), DomainEvent::LoginExpired { attempt });
     let late = client.backend.submit_login(attempt, &[]);
     assert!(matches!(late, Err(BackendError::Rejected(_))), "{late:?}");
     assert_eq!(client.backend.cancel_login(attempt), Ok(()));

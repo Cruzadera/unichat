@@ -112,8 +112,9 @@ pub trait MessagingBackend: Send + Sync {
     }
 
     /// Starts connecting an account by one of the network's flows. Its steps
-    /// come as [`DomainEvent::LoginStepped`] until [`LoginStep::Connected`] or
-    /// [`DomainEvent::LoginFailed`], which may take many minutes.
+    /// come as [`DomainEvent::LoginStepped`] until [`LoginStep::Connected`],
+    /// [`DomainEvent::LoginExpired`] or [`DomainEvent::LoginFailed`], which may
+    /// take many minutes.
     fn connect(&self, _network: &str, _flow: &str) -> Result<LoginAttempt, BackendError> {
         Err(unmanaged())
     }
@@ -251,8 +252,12 @@ pub enum DomainEvent {
         attempt: LoginAttempt,
         reason: String,
     },
-    /// The login is over without an account, for instance because its QR code
-    /// expired.
+    /// The login is over without an account because nobody finished it in time,
+    /// for instance by not scanning its QR code. A new one can be started.
+    LoginExpired {
+        attempt: LoginAttempt,
+    },
+    /// The login is over without an account.
     LoginFailed {
         attempt: LoginAttempt,
         error: BackendError,
