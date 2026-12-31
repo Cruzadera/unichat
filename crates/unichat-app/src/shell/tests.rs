@@ -103,6 +103,15 @@ fn window_importing(accounts: Arc<dyn Accounts>, source: Option<PathBuf>) -> Win
         )
 }
 
+/// Clicks a button as a screen reader does: Settings is taller than the
+/// window, and a pointer would miss what is below it.
+fn press_button(window: &mut Window, label: &str) {
+    window
+        .get_by_role_and_label(Role::Button, label)
+        .click_accesskit();
+    window.step();
+}
+
 /// Asks to log out in Settings and confirms it.
 fn log_out(window: &mut Window) {
     for label in ["Settings", "Log out…", "Log out"] {
@@ -114,8 +123,7 @@ fn log_out(window: &mut Window) {
             );
             window.step();
         }
-        window.get_by_role_and_label(Role::Button, label).click();
-        window.step();
+        press_button(window, label);
     }
 }
 
@@ -1112,8 +1120,7 @@ fn press(window: &mut Window, labels: &[&str]) {
             std::thread::sleep(Duration::from_millis(5));
             window.step();
         }
-        window.get_by_role_and_label(Role::Button, label).click();
-        window.step();
+        press_button(window, label);
     }
 }
 
@@ -1388,3 +1395,5 @@ fn what_uni_chats_backend_had_comes_back_even_when_tuimessengers_data_cannot() {
     );
     assert!(!beside.packaged.service.calls().contains(&"old restore"));
 }
+
+mod connect;
