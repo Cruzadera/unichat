@@ -14,12 +14,28 @@ All of them show invented conversations.
 
 <img src="docs/screenshots/narrow.png" alt="A conversation alone in a narrow window, with a button back to the list" width="360">
 
+## Install
+
+On Fedora 44 or 45 (x86_64), download the `.rpm` file of the [latest release](https://github.com/Cruzadera/unichat/releases/latest) and run this in the folder where it was saved:
+
+```sh
+sudo dnf install ./unichat-*.x86_64.rpm
+```
+
+Then open **UniChat** from the application launcher. The first time, it sets up its [backend](#the-backend) and offers to connect your chats: choose a network and scan the QR code with your phone.
+
+- **Telegram** needs app keys of your own first, free at [my.telegram.org](https://my.telegram.org). Choose **Not now**, save them in **Settings → Connected accounts → Advanced options**, and then choose **Connect…** there.
+- **Coming from TuiMessenger?** Choose **Not now** and [move your accounts](#moving-from-tuimessenger) instead of connecting them again.
+
+On other distributions there is an AppImage, which includes no backend: it needs a separate one running on the same computer.
+
 ## Status
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, and mentioning group members with `@`.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
 - **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
+- **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
 - **Not tried yet:** sending to Telegram, and connecting an account from UniChat.
@@ -176,7 +192,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - Connect to a separate messaging backend through a Matrix-compatible client adapter. Keep backend-specific extensions outside the core and do not read bridge databases directly.
 - Verify every step with synthetic data before connecting a real account.
 
-[ZapFast](https://github.com/crmne/zapfast) is a UI reference. [TuiMessenger](https://github.com/whyyor/tuimessenger) is the backend; [unichat-backend](https://github.com/Cruzadera/unichat-backend) is UniChat's fork of it, under the AGPL-3.0, which adds what pinned messages need. UniChat is a separate project.
+[ZapFast](https://github.com/crmne/zapfast) is a UI reference. The backend is [unichat-backend](https://github.com/Cruzadera/unichat-backend), UniChat's fork of [TuiMessenger](https://github.com/whyyor/tuimessenger), under the AGPL-3.0. UniChat is a separate project.
 
 ## Roadmap
 
