@@ -259,6 +259,31 @@ fn an_account_is_disconnected() {
 }
 
 #[test]
+fn the_owners_telegram_keys_are_saved() {
+    let server = Homeserver::start();
+    let client = Client::start(&server);
+    let hash = "0123456789abcdef0123456789abcdef";
+    client
+        .backend
+        .set_telegram_keys(12345, &Secret::new(hash))
+        .unwrap();
+    assert_eq!(client.next(), DomainEvent::TelegramKeysSaved);
+    assert_eq!(server.telegram_keys(), Some((12345, hash.into())));
+
+    client
+        .backend
+        .set_telegram_keys(1, &Secret::new("short"))
+        .unwrap();
+    assert_eq!(
+        client.next(),
+        DomainEvent::TelegramKeysFailed(BackendError::Rejected(
+            "api_id is a number and api_hash is 32 characters, both from my.telegram.org".into()
+        ))
+    );
+    assert_eq!(server.telegram_keys(), Some((12345, hash.into())));
+}
+
+#[test]
 fn nothing_is_asked_of_a_backend_that_is_not_started() {
     let server = Homeserver::start();
     let session = login(&server.url, "owner", &Secret::new(PASSWORD)).unwrap();
@@ -267,6 +292,7 @@ fn nothing_is_asked_of_a_backend_that_is_not_started() {
         backend.load_networks(),
         backend.enable_network("whatsapp"),
         backend.disconnect_account("telegram", "1000"),
+        backend.set_telegram_keys(1, &Secret::new("0123456789abcdef0123456789abcdef")),
         backend.connect("telegram", "qr").map(drop),
         backend.submit_login(LoginAttempt(0), &[]),
         backend.cancel_login(LoginAttempt(0)),

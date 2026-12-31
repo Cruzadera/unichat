@@ -170,6 +170,18 @@ impl Shell {
         });
     }
 
+    /// Restarts the backend under the open conversations, and tells `done`.
+    fn restart_backend(&self, done: Sender<Result<(), String>>) {
+        let accounts = self.accounts.clone();
+        let ctx = self.ctx.clone();
+        thread::spawn(move || {
+            // Fails only once nobody waits for it.
+            if done.send(accounts.restart_backend()).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+    }
+
     fn receive(&mut self) {
         if self.moving && self.ctx.input(|input| input.viewport().close_requested()) {
             self.ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -290,6 +302,7 @@ impl Shell {
             }
             Screen::Conversations(app) => {
                 app.show(ui);
+                let restart = app.take_restart_request();
                 if app.wants_to_log_out() {
                     app.drop_kept_data();
                     self.screen = Screen::Waiting("Logging out…");
@@ -306,6 +319,8 @@ impl Shell {
                         Ok(account) => Outcome::Opened(account),
                         Err(reason) => reopened(accounts, reason),
                     });
+                } else if let Some(done) = restart {
+                    self.restart_backend(done);
                 }
             }
         }

@@ -111,6 +111,14 @@ pub trait MessagingBackend: Send + Sync {
         Err(unmanaged())
     }
 
+    /// Saves the owner's own Telegram app keys, which win over the backend's.
+    /// It reads them only when it starts, so they are used after a restart.
+    /// It comes back as [`DomainEvent::TelegramKeysSaved`] or
+    /// [`DomainEvent::TelegramKeysFailed`].
+    fn set_telegram_keys(&self, _api_id: u32, _api_hash: &Secret) -> Result<(), BackendError> {
+        Err(unmanaged())
+    }
+
     /// Starts connecting an account by one of the network's flows. Its steps
     /// come as [`DomainEvent::LoginStepped`] until [`LoginStep::Connected`],
     /// [`DomainEvent::LoginExpired`] or [`DomainEvent::LoginFailed`], which may
@@ -243,6 +251,8 @@ pub enum DomainEvent {
         network: String,
         error: BackendError,
     },
+    TelegramKeysSaved,
+    TelegramKeysFailed(BackendError),
     LoginStepped {
         attempt: LoginAttempt,
         step: LoginStep,

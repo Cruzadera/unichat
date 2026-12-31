@@ -18,7 +18,7 @@ use axum::{
     extract::{Path, State as Shared},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -69,6 +69,8 @@ struct Network {
     setup: Option<String>,
     /// Account id and name.
     account: Option<(String, String)>,
+    /// The account's state and message, when it is not just connected.
+    trouble: Option<(String, String)>,
 }
 
 pub(crate) struct State {
@@ -77,6 +79,7 @@ pub(crate) struct State {
     phone: Mutex<VecDeque<Phone>>,
     held_starts: Mutex<bool>,
     networks_fail: Mutex<bool>,
+    telegram_keys: Mutex<Option<(u32, String)>>,
     changed: Notify,
 }
 
@@ -85,6 +88,7 @@ impl Default for State {
         let network = |setup: Option<&str>| Network {
             setup: setup.map(str::to_owned),
             account: None,
+            trouble: None,
         };
         Self {
             networks: Mutex::new(BTreeMap::from([
@@ -95,6 +99,7 @@ impl Default for State {
             phone: Mutex::default(),
             held_starts: Mutex::default(),
             networks_fail: Mutex::default(),
+            telegram_keys: Mutex::default(),
             changed: Notify::new(),
         }
     }
@@ -110,8 +115,16 @@ impl Homeserver {
     /// Connects `network` to an account, as an earlier login would have.
     pub fn add_account(&self, network: &str, id: &str, name: &str) {
         let mut networks = self.shared.provisioning.networks.lock().unwrap();
-        let account = Some((id.into(), name.into()));
-        networks.get_mut(network).expect("a known network").account = account;
+        let found = networks.get_mut(network).expect("a known network");
+        found.account = Some((id.into(), name.into()));
+        found.trouble = None;
+    }
+
+    /// Puts the account of `network` in `state`, which `message` explains.
+    pub fn set_account_state(&self, network: &str, state: &str, message: &str) {
+        let mut networks = self.shared.provisioning.networks.lock().unwrap();
+        let found = networks.get_mut(network).expect("a known network");
+        found.trouble = Some((state.into(), message.into()));
     }
 
     /// The QR code being waited on, or the next one, changes.
@@ -135,7 +148,30 @@ impl Homeserver {
         self.phone(Phone::Expire);
     }
 
-    /// Whether asking for the networks fails.
+    /// The Telegram app keys that were saved, if any.
+    pub fn telegram_keys(&self) -> Option<(u32, String)> {
+        self.shared
+            .provisioning
+            .telegram_keys
+            .lock()
+            .unwrap()
+            .clone()
+    }
+
+    /// Does what a restart of the backend does to its networks: saved
+    /// Telegram keys are read.
+    pub fn restart_networks(&self) {
+        if self.telegram_keys().is_none() {
+            return;
+        }
+        let mut networks = self.shared.provisioning.networks.lock().unwrap();
+        let telegram = networks.get_mut("telegram").expect("a known network");
+        if telegram.setup.as_deref() == Some("telegram_api_keys") {
+            telegram.setup = None;
+        }
+    }
+
+    /// Whether asking for the networks, or saving keys, fails.
     pub fn fail_networks(&self, fail: bool) {
         *self.shared.provisioning.networks_fail.lock().unwrap() = fail;
     }
@@ -170,6 +206,7 @@ impl Homeserver {
 pub(crate) fn routes() -> Router<Arc<crate::Shared>> {
     Router::new()
         .route(&format!("{BASE}/networks"), get(networks))
+        .route(&format!("{BASE}/networks/telegram/keys"), put(save_keys))
         .route(&format!("{BASE}/networks/{{network}}/enable"), post(enable))
         .route(
             &format!("{BASE}/networks/{{network}}/logout/{{account}}"),
@@ -389,6 +426,7 @@ fn connected(state: &State, id: &str) -> Response {
     let account = Some((SCANNED.0.into(), SCANNED.1.into()));
     if let Some(network) = state.networks.lock().unwrap().get_mut(&login.network) {
         network.account = account;
+        network.trouble = None;
     }
     let step = json!({"type": "complete", "step_id": "complete", "instructions": "Logged in",
                       "complete": {"user_login_id": SCANNED.0}});
@@ -440,8 +478,12 @@ fn view(name: &str, network: &Network) -> Value {
         {"id": "phone", "name": "Phone number", "description": "Log in with your phone number"},
     ]);
     if let Some((id, name)) = &network.account {
-        view["state"] = json!("CONNECTED");
-        view["logins"] = json!([{"id": id, "name": name, "state": "CONNECTED", "message": ""}]);
+        let (state, message) = match &network.trouble {
+            Some((state, message)) => (state.as_str(), message.as_str()),
+            None => ("CONNECTED", ""),
+        };
+        view["state"] = json!(state);
+        view["logins"] = json!([{"id": id, "name": name, "state": state, "message": message}]);
     }
     view
 }
@@ -460,6 +502,33 @@ async fn networks(Shared(shared): Shared<Arc<crate::Shared>>, headers: HeaderMap
     let networks = shared.provisioning.networks.lock().unwrap();
     let networks: Vec<_> = networks.iter().map(|(name, it)| view(name, it)).collect();
     Json(json!({"networks": networks})).into_response()
+}
+
+async fn save_keys(
+    Shared(shared): Shared<Arc<crate::Shared>>,
+    headers: HeaderMap,
+    Json(keys): Json<Value>,
+) -> Response {
+    if let Some(answer) = unserved(&shared, &headers) {
+        return answer;
+    }
+    if *shared.provisioning.networks_fail.lock().unwrap() {
+        return refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "M_UNKNOWN",
+            "Internal error",
+        );
+    }
+    let id = keys["api_id"]
+        .as_u64()
+        .and_then(|id| u32::try_from(id).ok());
+    let hash = keys["api_hash"].as_str().filter(|hash| hash.len() == 32);
+    let (Some(id @ 1..), Some(hash)) = (id, hash) else {
+        let message = "api_id is a number and api_hash is 32 characters, both from my.telegram.org";
+        return refused(StatusCode::BAD_REQUEST, "M_INVALID_PARAM", message);
+    };
+    *shared.provisioning.telegram_keys.lock().unwrap() = Some((id, hash.into()));
+    Json(json!({})).into_response()
 }
 
 async fn enable(

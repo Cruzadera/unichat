@@ -19,6 +19,7 @@ pub(crate) enum Request {
     Load,
     Enable(String),
     Disconnect { network: String, account: String },
+    TelegramKeys { api_id: u32, api_hash: Secret },
     Connect(Login),
 }
 
@@ -86,6 +87,12 @@ async fn serve(client: &Client, request: Request) -> DomainEvent {
                     network,
                     error: failure(error),
                 },
+            }
+        }
+        Request::TelegramKeys { api_id, api_hash } => {
+            match client.set_telegram_keys(api_id, &api_hash).await {
+                Ok(()) => DomainEvent::TelegramKeysSaved,
+                Err(error) => DomainEvent::TelegramKeysFailed(failure(error)),
             }
         }
         Request::Connect(_) => unreachable!("a login has more than one outcome"),

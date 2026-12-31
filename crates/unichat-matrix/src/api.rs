@@ -416,6 +416,18 @@ impl Client {
             .map(drop)
     }
 
+    /// Saves the owner's Telegram app keys, read when the backend starts.
+    pub(crate) async fn set_telegram_keys(
+        &self,
+        api_id: u32,
+        api_hash: &Secret,
+    ) -> Result<(), ApiError> {
+        let url = self.homeserver.extension(&["networks", "telegram", "keys"]);
+        let keys = json!({"api_id": api_id, "api_hash": api_hash.expose()});
+        let request = self.authorized(self.http.put(url)).json(&keys);
+        call::<Value>(request).await.map(drop)
+    }
+
     /// Starts logging in to `network` by its flow `flow`.
     pub(crate) async fn start_login(
         &self,

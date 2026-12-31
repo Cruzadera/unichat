@@ -396,6 +396,13 @@ impl MessagingBackend for MatrixBackend {
         })
     }
 
+    fn set_telegram_keys(&self, api_id: u32, api_hash: &Secret) -> Result<(), BackendError> {
+        self.ask(Request::TelegramKeys {
+            api_id,
+            api_hash: api_hash.clone(),
+        })
+    }
+
     fn connect(&self, network: &str, flow: &str) -> Result<LoginAttempt, BackendError> {
         let mut worker = lock(&self.worker);
         let Some(worker) = &mut *worker else {

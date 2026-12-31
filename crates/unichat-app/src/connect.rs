@@ -1,10 +1,12 @@
 //! The welcome screen and connecting an account of a chat network: by QR code,
 //! or by phone number and code.
 
+use std::sync::mpsc::Sender;
+
 use eframe::egui::{
     Align, Button, Color32, ColorImage, ComboBox, Context, Frame, Id, Image, Key, Label, Layout,
-    Margin, Modifiers, Popup, RichText, ScrollArea, Sense, Stroke, TextureHandle, TextureOptions,
-    Ui, Vec2, text_edit::TextEditState, vec2,
+    Margin, Modifiers, Popup, RichText, ScrollArea, Stroke, TextureHandle, TextureOptions, Ui,
+    Vec2, text_edit::TextEditState, vec2,
 };
 use qrcode::{Color, QrCode};
 use unichat_core::{
@@ -12,7 +14,9 @@ use unichat_core::{
     LoginFieldKind, LoginStep, MessagingBackend, NetworkAccount, NetworkSetup, Secret,
 };
 
-use crate::{empty, login, settings, theme};
+use crate::{empty, login, theme};
+
+mod connected;
 
 /// The networks offered, as the backend names them, in the order shown.
 const OFFERED: [(&str, &str); 2] = [("telegram", "Telegram"), ("whatsapp", "WhatsApp")];
@@ -43,6 +47,8 @@ pub(crate) struct Connect {
     listed: bool,
     /// Whether to welcome was already decided.
     decided: bool,
+    /// The accounts as Settings shows them.
+    connected: connected::Connected,
 }
 
 enum Page {
@@ -115,6 +121,23 @@ enum Asked {
 }
 
 impl Connect {
+    /// `own_backend` when the backend is the one UniChat runs, and restarts.
+    pub(crate) fn new(own_backend: bool) -> Self {
+        Self {
+            connected: connected::Connected::new(own_backend),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the outcome of a restart of the backend, once it is in.
+    pub(crate) fn poll(&mut self, backend: &dyn MessagingBackend) {
+        self.connected.poll(backend);
+    }
+
+    pub(crate) fn take_restart_request(&mut self) -> Option<Sender<Result<(), String>>> {
+        self.connected.take_restart_request()
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.page.is_some()
     }
@@ -170,6 +193,7 @@ impl Connect {
         backend: &dyn MessagingBackend,
         event: &DomainEvent,
     ) {
+        self.connected.apply(backend, event);
         match event {
             DomainEvent::ConnectionChanged(ConnectionState::Connected) => reload(backend),
             DomainEvent::ConversationsReplaced(_) => self.listed = true,
@@ -285,8 +309,8 @@ impl Connect {
                 }
             }
             Some((NetworkSetup::NeedsTelegramKeys, _)) => "This build of UniChat has no Telegram \
-                 keys, so Telegram cannot be connected here. The backend's README explains how to \
-                 add your own."
+                 keys, so Telegram cannot be connected yet. Add your own in Settings → Connected \
+                 accounts → Advanced options."
                 .into(),
             Some((NetworkSetup::Unavailable, _)) | None => {
                 format!("{name} cannot run on this backend")
@@ -398,19 +422,17 @@ impl Connect {
         }
     }
 
-    /// The group of Settings that opens the screen; true when it was asked to.
-    pub(crate) fn show_settings(&self, ui: &mut Ui) -> bool {
+    /// The accounts of Settings; true when the screen was asked for.
+    pub(crate) fn show_settings(&mut self, ui: &mut Ui, backend: &dyn MessagingBackend) -> bool {
         if self.networks.is_empty() {
             return false;
         }
-        let mut open = false;
-        settings::card(ui, "Chat networks", |ui| {
-            let title = ("Telegram and WhatsApp", settings::Titled::ByItself);
-            settings::row(ui, title, &[], 100.0, Sense::hover(), |ui| {
-                open = ui.button("Connect…").clicked();
-            });
-        });
-        open
+        self.connected.show(ui, backend, &self.networks)
+    }
+
+    /// Drops what Settings was asking or had typed, once it is left.
+    pub(crate) fn leave_settings(&mut self, ctx: &Context) {
+        self.connected.close(ctx);
     }
 
     /// Draws the screen over the whole window; `can_migrate` when TuiMessenger

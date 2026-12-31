@@ -6,6 +6,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Added
 
+- Settings has a "Connected accounts" section with the status of WhatsApp and Telegram, and disconnects either account after asking. Under its advanced options you can save your own Telegram app keys, which are used instead of UniChat's; UniChat restarts its backend to use them.
 - Telegram and WhatsApp are connected from UniChat, by scanning a QR code or with a phone number and a code, including Telegram's two-step verification password. A welcome screen offers it on a new installation, and Settings at any time. The Fedora package carries no Telegram app keys yet, so Telegram still needs your own.
 - The Fedora package includes UniChat's own backend for WhatsApp and Telegram, and opening UniChat is enough to use it: it starts the backend's service and logs in with a password it makes up and keeps in the keyring. It restarts the backend after an update, and warns when it does not start or is not compatible.
 - With the Fedora package, Settings can move TuiMessenger's WhatsApp and Telegram accounts to UniChat's backend. It asks first, keeps the old data as a backup, turns TuiMessenger's service off, and leaves it as it was if the move fails.
