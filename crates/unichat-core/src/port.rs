@@ -118,9 +118,11 @@ pub trait MessagingBackend: Send + Sync {
         Err(unmanaged())
     }
 
-    /// Answers a [`LoginStep::Ask`] with a value for each field id. Values the
-    /// network does not accept come back as
-    /// [`DomainEvent::LoginInputRefused`], and the step can be answered again.
+    /// Answers a [`LoginStep::Ask`] with a value for each field id. Values
+    /// that are not accepted come back as [`DomainEvent::LoginInputRefused`],
+    /// and the step can be answered again. A network that ended the login on
+    /// refusing them answers the next try with
+    /// [`DomainEvent::LoginFailed`].
     fn submit_login(
         &self,
         _attempt: LoginAttempt,

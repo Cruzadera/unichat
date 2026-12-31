@@ -290,3 +290,34 @@ fn network(wire: WireNetwork) -> ChatNetwork {
             .collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::LoginReply;
+
+    /// A step as the backend writes it for its networks, extra keys included.
+    #[test]
+    fn the_fields_of_a_real_step_are_read() {
+        let body = r#"{"login_id":"a","step":{"type":"user_input","step_id":"s","txn_id":"t",
+            "instructions":"","user_input":{"attachments":null,"fields":[
+            {"type":"phone_number","id":"a","name":"A","description":"","autofill_domain":"x"},
+            {"type":"2fa_code","id":"b","name":"B","description":""},
+            {"type":"token","id":"c","name":"C","description":"","pattern":"x"},
+            {"type":"select","id":"d","name":"D","description":"","options":["x","y"]},
+            {"type":"username","id":"e","name":"E","description":""}]}}}"#;
+        let reply: LoginReply = serde_json::from_str(body).unwrap();
+        let fields = reply.step.user_input.fields.into_iter();
+        let kinds: Vec<_> = fields.map(|wire| field(wire).kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                LoginFieldKind::PhoneNumber,
+                LoginFieldKind::Code,
+                LoginFieldKind::Password,
+                LoginFieldKind::Choice(vec!["x".into(), "y".into()]),
+                LoginFieldKind::Text,
+            ]
+        );
+    }
+}

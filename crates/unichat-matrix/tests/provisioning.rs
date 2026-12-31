@@ -203,7 +203,22 @@ fn an_unknown_network_is_not_turned_on() {
         client.next(),
         DomainEvent::NetworkFailed {
             network: "nope".into(),
-            error: BackendError::Rejected("unknown network".into()),
+            error: BackendError::Rejected("unknown network: nope".into()),
+        }
+    );
+}
+
+#[test]
+fn telegram_is_not_turned_on_without_its_keys() {
+    let server = Homeserver::start();
+    server.set_network_setup("telegram", "telegram_api_keys");
+    let client = Client::start(&server);
+    client.backend.enable_network("telegram").unwrap();
+    assert_eq!(
+        client.next(),
+        DomainEvent::NetworkFailed {
+            network: "telegram".into(),
+            error: BackendError::Rejected("Internal error".into()),
         }
     );
 }

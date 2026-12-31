@@ -291,8 +291,8 @@ async fn wait(shared: Arc<crate::Shared>, id: String) -> Response {
         Some(Phone::Expire) => {
             state.logins.lock().unwrap().open.remove(&id);
             let message = "Entering code or scanning QR timed out. Please try again.";
-            let code = "FI.MAU.WHATSAPP.LOGIN_TIMEOUT";
-            refused(StatusCode::BAD_REQUEST, code, message)
+            let code = "FI.MAU.BRIDGE.LOGIN_TIMED_OUT";
+            refused(StatusCode::GONE, code, message)
         }
     }
 }
@@ -400,19 +400,17 @@ async fn enable(
     if let Some(answer) = unserved(&shared, &headers) {
         return answer;
     }
-    match shared
-        .provisioning
-        .networks
-        .lock()
-        .unwrap()
-        .get_mut(&network)
-    {
-        Some(found) => {
-            found.setup = None;
-            Json(json!({})).into_response()
-        }
-        None => refused(StatusCode::NOT_FOUND, "M_NOT_FOUND", "unknown network"),
+    let mut networks = shared.provisioning.networks.lock().unwrap();
+    let Some(found) = networks.get_mut(&network) else {
+        let message = format!("unknown network: {network}");
+        return refused(StatusCode::NOT_FOUND, "M_NOT_FOUND", &message);
+    };
+    // The backend does not say why it could not start one.
+    if found.setup.as_deref() == Some("telegram_api_keys") {
+        return refused(StatusCode::BAD_REQUEST, "M_UNKNOWN", "Internal error");
     }
+    found.setup = None;
+    Json(json!({})).into_response()
 }
 
 async fn logout(
