@@ -1258,11 +1258,12 @@ fn a_password_that_cannot_be_set_starts_no_backend() {
 
 #[test]
 fn tuimessenger_open_by_hand_is_not_moved() {
-    let beside = Beside::new("open");
-    let mut window = beside.opened();
-    for lock in ["backend.lock", "tui/lock"] {
+    // Each on its own computer: the notice of one must not stand for the next.
+    for (name, lock) in [("open", "backend.lock"), ("open-terminal", "tui/lock")] {
+        let beside = Beside::new(name);
+        let mut window = beside.opened();
         let path = beside.root.join("tuimessenger").join(lock);
-        let held = unichat_store::lock_file(&path).unwrap().unwrap();
+        let _held = unichat_store::lock_file(&path).unwrap().unwrap();
         press(&mut window, &["Settings", MOVE, "Move"]);
         wait_for(&mut window, "TuiMessenger is still running");
         beside.assert_as_it_was();
@@ -1272,7 +1273,6 @@ fn tuimessenger_open_by_hand_is_not_moved() {
             ["old stop", "old restore", "start beside TuiMessenger"],
             "{lock}"
         );
-        drop(held);
     }
 }
 
