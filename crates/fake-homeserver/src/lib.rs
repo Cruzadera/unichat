@@ -6,6 +6,10 @@ use std::{
     sync::{Arc, Mutex, mpsc},
 };
 
+mod provisioning;
+
+pub use provisioning::TWO_STEP_PASSWORD;
+
 use axum::{
     Json, Router,
     body::Bytes,
@@ -53,6 +57,7 @@ struct Shared {
     held_messages: Mutex<HashSet<String>>,
     messages_released: Notify,
     abandoned_messages: Mutex<Option<mpsc::Sender<()>>>,
+    provisioning: provisioning::State,
 }
 
 pub struct Homeserver {
@@ -101,6 +106,7 @@ impl Homeserver {
                 "/_matrix/media/v3/upload",
                 post(upload).layer(DefaultBodyLimit::disable()),
             )
+            .merge(provisioning::routes())
             .with_state(shared.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)

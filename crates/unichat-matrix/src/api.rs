@@ -15,6 +15,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const VERSIONS_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longer, because the backend may fetch history from its network first.
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longer, because the backend starts a network, or logs out on it, before it
+/// answers.
+const NETWORK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// Longer than the 30 minutes the backend gives a whole login. A step is
+/// answered when the network moves on, and an answer nobody waits for is lost.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(31 * 60);
 const PAGE_SIZE: &str = "50";
 /// Only the members who sent something in the page.
 const PAGE_FILTER: &str = r#"{"lazy_load_members":true}"#;
@@ -110,6 +116,92 @@ pub(crate) struct MessagesResponse {
     #[serde(default, deserialize_with = "or_default")]
     pub(crate) state: Vec<Value>,
     pub(crate) end: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NetworksResponse {
+    #[serde(default, deserialize_with = "or_default")]
+    networks: Vec<WireNetwork>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireNetwork {
+    pub(crate) name: String,
+    pub(crate) running: bool,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) setup: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) logins: Vec<WireAccount>,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) flows: Vec<WireFlow>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireAccount {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) state: String,
+    pub(crate) message: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireFlow {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+}
+
+/// A login in progress and what it needs next.
+#[derive(Deserialize)]
+pub(crate) struct LoginReply {
+    pub(crate) login_id: String,
+    pub(crate) step: WireStep,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireStep {
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    pub(crate) step_id: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) instructions: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) display_and_wait: WireDisplay,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) user_input: WireInput,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireDisplay {
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) data: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireInput {
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) fields: Vec<WireField>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct WireField {
+    #[serde(rename = "type")]
+    pub(crate) kind: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) description: String,
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) options: Vec<String>,
 }
 
 /// Events stay raw here, so that a malformed one can be skipped on its own.
@@ -291,6 +383,74 @@ impl Client {
             json!({"typing": false})
         };
         let request = self.authorized(self.http.put(url)).json(&content);
+        call::<Value>(request).await.map(drop)
+    }
+
+    /// The chat networks, running or not.
+    pub(crate) async fn networks(&self) -> Result<Vec<WireNetwork>, ApiError> {
+        let url = self.homeserver.extension(&["networks"]);
+        let response: NetworksResponse = call(self.authorized(self.http.get(url))).await?;
+        Ok(response.networks)
+    }
+
+    /// Turns `network` on. It answers once the network runs.
+    pub(crate) async fn enable_network(&self, network: &str) -> Result<(), ApiError> {
+        let url = self.homeserver.extension(&["networks", network, "enable"]);
+        let request = self.authorized(self.http.post(url)).json(&json!({}));
+        call::<Value>(request.timeout(NETWORK_TIMEOUT))
+            .await
+            .map(drop)
+    }
+
+    /// Logs `account` out of `network`, on the network too.
+    pub(crate) async fn logout_network(
+        &self,
+        network: &str,
+        account: &str,
+    ) -> Result<(), ApiError> {
+        let path = ["networks", network, "logout", account];
+        let url = self.homeserver.extension(&path);
+        let request = self.authorized(self.http.post(url)).json(&json!({}));
+        call::<Value>(request.timeout(NETWORK_TIMEOUT))
+            .await
+            .map(drop)
+    }
+
+    /// Starts logging in to `network` by its flow `flow`.
+    pub(crate) async fn start_login(
+        &self,
+        network: &str,
+        flow: &str,
+    ) -> Result<LoginReply, ApiError> {
+        let path = ["networks", network, "login", flow];
+        let url = self.homeserver.extension(&path);
+        let request = self.authorized(self.http.post(url)).json(&json!({}));
+        call(request.timeout(LOGIN_TIMEOUT)).await
+    }
+
+    /// Answers a step of a login and returns the next one. Without `values` it
+    /// waits until the network moves on.
+    pub(crate) async fn login_step(
+        &self,
+        login: &str,
+        step: &str,
+        kind: &str,
+        values: &[(String, Secret)],
+    ) -> Result<LoginReply, ApiError> {
+        let url = self
+            .homeserver
+            .extension(&["login", login, "step", step, kind]);
+        let values: BTreeMap<&str, &str> = values
+            .iter()
+            .map(|(field, value)| (field.as_str(), value.expose()))
+            .collect();
+        let request = self.authorized(self.http.post(url)).json(&values);
+        call(request.timeout(LOGIN_TIMEOUT)).await
+    }
+
+    pub(crate) async fn cancel_login(&self, login: &str) -> Result<(), ApiError> {
+        let url = self.homeserver.extension(&["login", login, "cancel"]);
+        let request = self.authorized(self.http.post(url)).json(&json!({}));
         call::<Value>(request).await.map(drop)
     }
 

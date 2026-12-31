@@ -3,7 +3,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -15,13 +15,14 @@ use tokio::{
     task::JoinSet,
 };
 use unichat_core::{
-    AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink, Mention,
-    MessageId, MessagingBackend, PageToken, Timestamp, Upload,
+    AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink,
+    LoginAttempt, Mention, MessageId, MessagingBackend, PageToken, Secret, Timestamp, Upload,
 };
 
 use crate::{
     api::{ApiError, Client, SyncResponse},
     history, mention,
+    provisioning::{self, Answer, Login, Request},
     room::Room,
     session::Session,
     upload,
@@ -50,6 +51,8 @@ pub struct MatrixBackend {
     session: Session,
     retry: RetryDelay,
     worker: Mutex<Option<Worker>>,
+    /// Numbers the logins, also across restarts.
+    attempts: AtomicU64,
 }
 
 /// The conversations a text can go to; `None` until the first sync.
@@ -67,6 +70,9 @@ struct Worker {
     pages: mpsc::UnboundedSender<PageRequest>,
     media: mpsc::UnboundedSender<AttachmentId>,
     uploads: mpsc::UnboundedSender<(ConversationId, Upload)>,
+    networks: mpsc::UnboundedSender<Request>,
+    /// Where to answer the logins that may still be going on.
+    logins: HashMap<LoginAttempt, mpsc::UnboundedSender<Answer>>,
     known: Known,
 }
 
@@ -83,6 +89,16 @@ impl Events {
             self.sink.emit(event);
         }
     }
+}
+
+/// What the owner asked for and the worker has yet to do.
+struct Queues {
+    texts: mpsc::UnboundedReceiver<Sent>,
+    marks: mpsc::UnboundedReceiver<Mark>,
+    pages: mpsc::UnboundedReceiver<PageRequest>,
+    media: mpsc::UnboundedReceiver<AttachmentId>,
+    uploads: mpsc::UnboundedReceiver<(ConversationId, Upload)>,
+    networks: mpsc::UnboundedReceiver<Request>,
 }
 
 #[derive(Debug)]
@@ -153,6 +169,7 @@ impl MatrixBackend {
             session,
             retry: RetryDelay::default(),
             worker: Mutex::default(),
+            attempts: AtomicU64::new(0),
         }
     }
 
@@ -175,6 +192,15 @@ impl MatrixBackend {
         };
         worker.texts.send(sent).map_err(|_| session_ended())
     }
+
+    /// Managing networks does not wait for the first sync.
+    fn ask(&self, request: Request) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        worker.networks.send(request).map_err(|_| session_ended())
+    }
 }
 
 impl MessagingBackend for MatrixBackend {
@@ -195,6 +221,7 @@ impl MessagingBackend for MatrixBackend {
         let (pages, requested) = mpsc::unbounded_channel();
         let (media, files) = mpsc::unbounded_channel();
         let (uploads, outgoing) = mpsc::unbounded_channel();
+        let (networks, managed) = mpsc::unbounded_channel();
         let known = Known::default();
         let is_stopped = Arc::new(AtomicBool::new(false));
         let sync = Sync {
@@ -208,13 +235,17 @@ impl MessagingBackend for MatrixBackend {
             known: known.clone(),
             rooms: None,
         };
+        let queues = Queues {
+            texts: queued,
+            marks: asked,
+            pages: requested,
+            media: files,
+            uploads: outgoing,
+            networks: managed,
+        };
         let thread = thread::Builder::new()
             .name("matrix".into())
-            .spawn(move || {
-                runtime.block_on(run(
-                    sync, queued, asked, requested, files, outgoing, stopped,
-                ))
-            })
+            .spawn(move || runtime.block_on(run(sync, queues, stopped)))
             .map_err(unavailable)?;
         *worker = Some(Worker {
             thread,
@@ -226,6 +257,8 @@ impl MessagingBackend for MatrixBackend {
             pages,
             media,
             uploads,
+            networks,
+            logins: HashMap::new(),
             known,
         });
         Ok(())
@@ -348,6 +381,72 @@ impl MessagingBackend for MatrixBackend {
             .map_err(|_| session_ended())
     }
 
+    fn load_networks(&self) -> Result<(), BackendError> {
+        self.ask(Request::Load)
+    }
+
+    fn enable_network(&self, network: &str) -> Result<(), BackendError> {
+        self.ask(Request::Enable(network.into()))
+    }
+
+    fn disconnect_account(&self, network: &str, account: &str) -> Result<(), BackendError> {
+        self.ask(Request::Disconnect {
+            network: network.into(),
+            account: account.into(),
+        })
+    }
+
+    fn connect(&self, network: &str, flow: &str) -> Result<LoginAttempt, BackendError> {
+        let mut worker = lock(&self.worker);
+        let Some(worker) = &mut *worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        let attempt = LoginAttempt(self.attempts.fetch_add(1, Ordering::Relaxed));
+        let (answers, received) = mpsc::unbounded_channel();
+        let login = Login {
+            attempt,
+            network: network.into(),
+            flow: flow.into(),
+            answers: received,
+        };
+        worker
+            .networks
+            .send(Request::Connect(login))
+            .map_err(|_| session_ended())?;
+        worker.logins.retain(|_, login| !login.is_closed());
+        worker.logins.insert(attempt, answers);
+        Ok(attempt)
+    }
+
+    fn submit_login(
+        &self,
+        attempt: LoginAttempt,
+        values: &[(String, Secret)],
+    ) -> Result<(), BackendError> {
+        let worker = lock(&self.worker);
+        let Some(worker) = &*worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        let answer = Answer::Values(values.to_vec());
+        worker
+            .logins
+            .get(&attempt)
+            .and_then(|login| login.send(answer).ok())
+            .ok_or_else(|| BackendError::Rejected("this login is over".into()))
+    }
+
+    fn cancel_login(&self, attempt: LoginAttempt) -> Result<(), BackendError> {
+        let mut worker = lock(&self.worker);
+        let Some(worker) = &mut *worker else {
+            return Err(BackendError::Unavailable("not started".into()));
+        };
+        if let Some(login) = worker.logins.remove(&attempt) {
+            // Fails only when the login is over already.
+            let _ = login.send(Answer::Cancel);
+        }
+        Ok(())
+    }
+
     fn stop(&self) {
         let Some(worker) = lock(&self.worker).take() else {
             return;
@@ -371,36 +470,34 @@ impl Drop for MatrixBackend {
 
 /// Runs until stopped or signed out. Stopping drops the requests in flight,
 /// which cancels them.
-async fn run(
-    mut sync: Sync,
-    queued: mpsc::UnboundedReceiver<Sent>,
-    asked: mpsc::UnboundedReceiver<Mark>,
-    requested: mpsc::UnboundedReceiver<PageRequest>,
-    files: mpsc::UnboundedReceiver<AttachmentId>,
-    outgoing: mpsc::UnboundedReceiver<(ConversationId, Upload)>,
-    stopped: oneshot::Receiver<()>,
-) {
+async fn run(mut sync: Sync, queues: Queues, stopped: oneshot::Receiver<()>) {
     let (sign_out, signed_out) = watch::channel(false);
     let sending = send_texts(
         sync.client.clone(),
         sync.events.clone(),
-        queued,
+        queues.texts,
         signed_out.clone(),
     );
     let uploading = upload::send_files(
         sync.client.clone(),
         sync.events.clone(),
-        outgoing,
+        queues.uploads,
         signed_out.clone(),
     );
-    let marking = send_marks(sync.client.clone(), sync.owner.clone(), asked, signed_out);
+    let marking = send_marks(
+        sync.client.clone(),
+        sync.owner.clone(),
+        queues.marks,
+        signed_out,
+    );
     let loading = load_pages(
         sync.client.clone(),
         sync.events.clone(),
         sync.owner.clone(),
-        requested,
+        queues.pages,
     );
-    let downloading = load_files(sync.client.clone(), sync.events.clone(), files);
+    let downloading = load_files(sync.client.clone(), sync.events.clone(), queues.media);
+    let managing = provisioning::run(sync.client.clone(), sync.events.clone(), queues.networks);
     let syncing = async {
         sync.run().await;
         let _ = sign_out.send(true);
@@ -409,7 +506,7 @@ async fn run(
         biased;
         _ = stopped => {}
         _ = async { tokio::join!(syncing, sending, uploading, marking) } => {}
-        _ = async { tokio::join!(loading, downloading) } => {}
+        _ = async { tokio::join!(loading, downloading, managing) } => {}
     }
 }
 
