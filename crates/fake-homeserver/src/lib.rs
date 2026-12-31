@@ -8,7 +8,7 @@ use std::{
 
 mod provisioning;
 
-pub use provisioning::TWO_STEP_PASSWORD;
+pub use provisioning::{PAIRING_CODE, PHONE_CODE, TWO_STEP_PASSWORD};
 
 use axum::{
     Json, Router,

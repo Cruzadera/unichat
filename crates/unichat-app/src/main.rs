@@ -6,6 +6,7 @@ mod app;
 mod attach;
 mod bubble;
 mod composer;
+mod connect;
 mod emoji;
 mod empty;
 mod files;

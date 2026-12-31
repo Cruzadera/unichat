@@ -22,7 +22,7 @@ UniChat is not ready for daily use: reading and writing have been tried with a r
 - **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
-- **Not tried yet:** sending to Telegram.
+- **Not tried yet:** sending to Telegram, and connecting an account from UniChat.
 
 ## Notifications
 
@@ -50,15 +50,9 @@ Limits:
 
 With the Fedora package, opening UniChat is enough. The package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram and runs next to TuiMessenger without sharing data, port or service. The first time, UniChat makes up a password for it, keeps it in your keyring, starts its systemd user service and logs in. Each time it opens after that, it starts the service if needed and restarts one older than the installed program. It warns when the backend does not start or is not compatible.
 
-Connecting WhatsApp and Telegram from UniChat is not there yet. Until then, do it from a terminal with the service stopped, and end with Ctrl+C:
+The first time, with no account connected and no conversations, UniChat offers to connect one; later, **Settings → Chat networks → Connect…** does. Choose Telegram or WhatsApp and scan the QR code with your phone (in Telegram, **Settings → Devices**; in WhatsApp, **Linked devices**), or use your phone number and a code instead. UniChat turns the network on, asks for the Telegram two-step verification password if the account has one, and shows a new code when one expires. Connecting has been tried against a fake server only, not with a real account.
 
-```sh
-systemctl --user stop unichat-backend
-unichat-backend -login whatsapp    # or telegram
-systemctl --user start unichat-backend
-```
-
-The package carries no Telegram app keys yet: create yours at [my.telegram.org](https://my.telegram.org) and put them in `config.yaml`, as the backend's README explains.
+The package carries no Telegram app keys yet, so Telegram cannot be connected from it until you add your own: create them at [my.telegram.org](https://my.telegram.org), put them in `config.yaml`, as the backend's README explains, and restart the service.
 
 - The service is started, not enabled: it keeps running after UniChat closes, until your desktop session ends. `systemctl --user enable unichat-backend` also starts it with the session.
 - The password is UniChat's: one chosen with `-set-password` is replaced the next time UniChat has to log in.

@@ -96,7 +96,8 @@ impl LoginForm {
                         if let Some(notice) = &self.notice {
                             show_notice(ui, notice);
                         }
-                        submitted |= self.show_button(ui);
+                        let label = if self.busy { "Logging in…" } else { "Log in" };
+                        submitted |= primary_button(ui, label, self.is_complete());
                         own = self.own_backend && self.show_own_backend(ui);
                     });
                 });
@@ -153,9 +154,11 @@ impl LoginForm {
 
     /// The three fields, and the focus for the first empty one.
     fn show_fields(&mut self, ui: &mut Ui) -> (Response, Response, Response) {
-        let address = field(ui, "Address", &mut self.address, None);
-        let user = field(ui, "User", &mut self.user, None);
-        let password = field(ui, "Password", &mut self.password, Some(&mut self.reveal));
+        let id = |name| Id::unique(("login", name));
+        let address = field(ui, id("Address"), "Address", &mut self.address, None);
+        let user = field(ui, id("User"), "User", &mut self.user, None);
+        let reveal = Some(&mut self.reveal);
+        let password = field(ui, id("Password"), "Password", &mut self.password, reveal);
         if ui.is_enabled() && std::mem::take(&mut self.focus_first) {
             let values = [
                 (&self.address, &address),
@@ -167,24 +170,6 @@ impl LoginForm {
             }
         }
         (address, user, password)
-    }
-
-    /// The button that submits, lit once the form is complete.
-    fn show_button(&self, ui: &mut Ui) -> bool {
-        let label = if self.busy { "Logging in…" } else { "Log in" };
-        let (fill, color) = if self.is_complete() {
-            (theme::ACCENT, theme::ON_ACCENT)
-        } else {
-            (theme::CONTROL_HOVERED, theme::TEXT)
-        };
-        let text = RichText::new(label).font(theme::semibold(14.0));
-        let button = Button::new(text.color(color))
-            .fill(fill)
-            .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
-            .min_size(vec2(ui.available_width(), 40.0));
-        // Centres the text in the button.
-        ui.vertical_centered(|ui| ui.add_enabled(self.is_complete(), button).clicked())
-            .inner
     }
 
     /// The button that needs no field filled in.
@@ -207,6 +192,23 @@ impl LoginForm {
     }
 }
 
+/// The button that submits, lit once it can be pressed.
+pub(crate) fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
+    let (fill, color) = if enabled {
+        (theme::ACCENT, theme::ON_ACCENT)
+    } else {
+        (theme::CONTROL_HOVERED, theme::TEXT)
+    };
+    let text = RichText::new(label).font(theme::semibold(14.0));
+    let button = Button::new(text.color(color))
+        .fill(fill)
+        .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
+        .min_size(vec2(ui.available_width(), 40.0));
+    // Centres the text in the button.
+    ui.vertical_centered(|ui| ui.add_enabled(enabled, button).clicked())
+        .inner
+}
+
 /// Why the form is shown, or why the last attempt failed.
 fn show_notice(ui: &mut Ui, notice: &str) {
     ui.horizontal(|ui| {
@@ -219,7 +221,13 @@ fn show_notice(ui: &mut Ui, notice: &str) {
 
 /// A labelled text field; a password comes with `reveal`, and a button that
 /// turns it.
-fn field(ui: &mut Ui, name: &str, value: &mut String, reveal: Option<&mut bool>) -> Response {
+pub(crate) fn field(
+    ui: &mut Ui,
+    id: Id,
+    name: &str,
+    value: &mut String,
+    reveal: Option<&mut bool>,
+) -> Response {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let label = ui.label(
@@ -227,7 +235,6 @@ fn field(ui: &mut Ui, name: &str, value: &mut String, reveal: Option<&mut bool>)
                 .font(theme::regular(13.0))
                 .color(theme::MUTED_TEXT),
         );
-        let id = Id::unique(("login", name));
         let mut drawn = None;
         search::bar(ui, id, theme::CONTROL_RADIUS, FIELD_HEIGHT, |ui| {
             let spacing = ui.spacing().item_spacing.x;

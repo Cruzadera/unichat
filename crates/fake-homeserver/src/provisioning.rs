@@ -2,9 +2,11 @@
 //! accounts, and logging in to them by QR code. Telegram runs and WhatsApp is
 //! off, both without an account.
 //!
-//! A login shows a QR code and waits for the phone, which the test plays: it
-//! can let the code change, scan it, or let it expire. The `browser` flow,
-//! which is not listed, asks for cookies.
+//! The `qr` flow shows a QR code and waits for the phone, which the test
+//! plays: it can let the code change, scan it, or let it expire. The `phone`
+//! flow asks for the number; then Telegram asks for the code it sent, and
+//! WhatsApp shows one to type on the phone, which the test confirms as a scan.
+//! The `browser` flow, which is not listed, asks for cookies.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -27,6 +29,12 @@ const BASE: &str = "/_matrix/client/unstable/com.tuimessenger";
 
 /// The password of an account with two-step verification.
 pub const TWO_STEP_PASSWORD: &str = "synthetic-two-step";
+
+/// The code Telegram sends to log in by phone number.
+pub const PHONE_CODE: &str = "24680";
+
+/// The code WhatsApp shows to be typed on the phone.
+pub const PAIRING_CODE: &str = "SYNT-C0DE";
 
 /// What the account that a login connects is called.
 const SCANNED: (&str, &str) = ("2000", "+1 555 0200");
@@ -68,6 +76,7 @@ pub(crate) struct State {
     logins: Mutex<Logins>,
     phone: Mutex<VecDeque<Phone>>,
     held_starts: Mutex<bool>,
+    networks_fail: Mutex<bool>,
     changed: Notify,
 }
 
@@ -85,6 +94,7 @@ impl Default for State {
             logins: Mutex::default(),
             phone: Mutex::default(),
             held_starts: Mutex::default(),
+            networks_fail: Mutex::default(),
             changed: Notify::new(),
         }
     }
@@ -123,6 +133,11 @@ impl Homeserver {
     /// Nobody scans the code in time.
     pub fn expire_qr(&self) {
         self.phone(Phone::Expire);
+    }
+
+    /// Whether asking for the networks fails.
+    pub fn fail_networks(&self, fail: bool) {
+        *self.shared.provisioning.networks_fail.lock().unwrap() = fail;
     }
 
     /// Leaves every start of a login without an answer until released.
@@ -182,6 +197,16 @@ fn password_step(id: &str, instructions: &str) -> Value {
                {"type": "password", "id": "password", "name": "Password", "description": ""}]}})
 }
 
+fn input_step(id: &str, instructions: &str, kind: &str, field: &str, name: &str) -> Value {
+    json!({"type": "user_input", "step_id": id, "instructions": instructions,
+           "user_input": {"fields": [
+               {"type": kind, "id": field, "name": name, "description": ""}]}})
+}
+
+fn code_step(id: &str, instructions: &str) -> Value {
+    input_step(id, instructions, "2fa_code", "code", "Code")
+}
+
 fn gone() -> Response {
     let message = "This login has ended; start it again";
     refused(StatusCode::NOT_FOUND, "M_NOT_FOUND", message)
@@ -226,6 +251,7 @@ async fn start_login(
     }
     let step = match flow.as_str() {
         "qr" => qr_step(1),
+        "phone" => input_step("phone", "", "phone_number", "phone_number", "Phone number"),
         "browser" => json!({"type": "cookies", "step_id": "cookies", "instructions": "Log in",
                             "cookies": {"url": "https://example.test", "fields": []}}),
         _ => return refused(StatusCode::BAD_REQUEST, "M_UNKNOWN", "unknown login flow"),
@@ -265,6 +291,8 @@ async fn submit(
         "display_and_wait" => tokio::spawn(wait(shared, id))
             .await
             .expect("waiting does not panic"),
+        _ if step == "phone" => phone_number(&shared, &id, &values),
+        _ if step.starts_with("code") => sent_code(&shared, &id, &values),
         _ => password(&shared, &id, &values),
     }
 }
@@ -310,6 +338,38 @@ fn password(shared: &crate::Shared, id: &str, values: &BTreeMap<String, String>)
             password_step("password.incorrect", "Wrong password, try again")
         }),
     }
+}
+
+fn phone_number(shared: &crate::Shared, id: &str, values: &BTreeMap<String, String>) -> Response {
+    let international = values
+        .get("phone_number")
+        .is_some_and(|number| number.starts_with('+'));
+    if !international {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "M_INVALID_PARAM",
+            "Phone number must be in international format",
+        );
+    }
+    answer(&shared.provisioning, id, |login| {
+        if login.network == "whatsapp" {
+            json!({"type": "display_and_wait", "step_id": "pairing",
+                   "instructions": "Type the code on your phone",
+                   "display_and_wait": {"type": "code", "data": PAIRING_CODE}})
+        } else {
+            code_step("code", "Enter the code sent to your phone")
+        }
+    })
+}
+
+fn sent_code(shared: &crate::Shared, id: &str, values: &BTreeMap<String, String>) -> Response {
+    let state = &shared.provisioning;
+    if values.get("code").map(String::as_str) == Some(PHONE_CODE) {
+        return connected(state, id);
+    }
+    answer(state, id, |_| {
+        code_step("code.incorrect", "Wrong code, try again")
+    })
 }
 
 /// Moves the login `id` to the step that `next` makes.
@@ -375,7 +435,10 @@ fn view(name: &str, network: &Network) -> Value {
         return view;
     }
     view["running"] = json!(true);
-    view["flows"] = json!([{"id": "qr", "name": "QR code", "description": "Scan a QR code"}]);
+    view["flows"] = json!([
+        {"id": "qr", "name": "QR code", "description": "Scan a QR code"},
+        {"id": "phone", "name": "Phone number", "description": "Log in with your phone number"},
+    ]);
     if let Some((id, name)) = &network.account {
         view["state"] = json!("CONNECTED");
         view["logins"] = json!([{"id": id, "name": name, "state": "CONNECTED", "message": ""}]);
@@ -386,6 +449,13 @@ fn view(name: &str, network: &Network) -> Value {
 async fn networks(Shared(shared): Shared<Arc<crate::Shared>>, headers: HeaderMap) -> Response {
     if let Some(answer) = unserved(&shared, &headers) {
         return answer;
+    }
+    if *shared.provisioning.networks_fail.lock().unwrap() {
+        return refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "M_UNKNOWN",
+            "Internal error",
+        );
     }
     let networks = shared.provisioning.networks.lock().unwrap();
     let networks: Vec<_> = networks.iter().map(|(name, it)| view(name, it)).collect();

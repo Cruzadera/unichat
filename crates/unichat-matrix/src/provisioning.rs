@@ -92,9 +92,13 @@ async fn serve(client: &Client, request: Request) -> DomainEvent {
     }
 }
 
+/// How the backend and its networks say that a login ran out of time.
+const TIMED_OUT: &str = "FI.MAU.BRIDGE.LOGIN_TIMED_OUT";
+
 /// Why a login stopped short of an account.
 enum End {
     Cancelled,
+    Expired,
     Failed(BackendError),
 }
 
@@ -142,9 +146,14 @@ async fn connect(client: &Client, events: &Events, login: Login) {
             Err(end) => break end,
         }
     };
-    if let End::Failed(error) = end {
+    let told = match end {
+        End::Cancelled => None,
+        End::Expired => Some(DomainEvent::LoginExpired { attempt }),
+        End::Failed(error) => Some(DomainEvent::LoginFailed { attempt, error }),
+    };
+    if let Some(told) = told {
         answers.close();
-        events.emit(DomainEvent::LoginFailed { attempt, error });
+        events.emit(told);
     }
     // The backend ends a login on most errors; this reaches the ones it keeps.
     // One that is already gone refuses, which changes nothing.
@@ -173,7 +182,10 @@ async fn advance(
         let reason = "this way of connecting is not supported".into();
         End::Failed(BackendError::Rejected(reason))
     };
-    let failed = |error| End::Failed(failure(error));
+    let failed = |error| match error {
+        ApiError::Refused { ref code, .. } if code == TIMED_OUT => End::Expired,
+        error => End::Failed(failure(error)),
+    };
     match kind.as_str() {
         "complete" => {
             answers.close();

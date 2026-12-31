@@ -29,6 +29,7 @@ use unichat_store::Thumbnails;
 use crate::{
     accounts::Account,
     composer::{Composer, Outgoing},
+    connect::Connect,
     empty,
     files::Files,
     header, icons,
@@ -102,6 +103,7 @@ pub(crate) struct UniChatApp {
     /// Who else is writing, by conversation.
     typing: HashMap<ConversationId, Vec<String>>,
     writing: Writing,
+    pub(crate) connect: Connect,
 }
 
 impl UniChatApp {
@@ -164,6 +166,7 @@ impl UniChatApp {
             in_settings: false,
             typing: HashMap::new(),
             writing: Writing::default(),
+            connect: Connect::default(),
         })
     }
 
@@ -269,6 +272,7 @@ impl UniChatApp {
                 amend(&mut arrived, conversation_id, change);
             }
             self.forget_deleted(&event);
+            self.connect.apply(&self.ctx, &*self.backend, &event);
             match &event {
                 DomainEvent::ConnectionChanged(state) => {
                     self.connection = *state;
@@ -374,6 +378,8 @@ impl UniChatApp {
                 view.timeline.apply(&event);
             }
         }
+        self.connect
+            .welcome(self.conversations.conversations().is_empty());
         for message in &arrived {
             self.announce(message);
         }
@@ -425,7 +431,8 @@ impl UniChatApp {
         let focused = self
             .ctx
             .input(|input| input.viewport().focused.unwrap_or(true));
-        let watched = focused && !self.in_settings && self.selected.as_ref() == Some(id);
+        let covered = self.in_settings || self.connect.is_open();
+        let watched = focused && !covered && self.selected.as_ref() == Some(id);
         let announced = self
             .conversation(id)
             // Nothing waiting: it was read elsewhere while this was away.
@@ -490,6 +497,10 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
+        if self.connect.is_open() {
+            self.show_connect(ui);
+            return;
+        }
         let to_search = search::keys(ui.ctx(), search_id(), &mut self.query);
         self.leave_settings_on_escape(ui.ctx());
         let narrow = ui.available_width() < NARROW;
@@ -597,6 +608,19 @@ impl UniChatApp {
         self.read_what_is_seen(ui.ctx());
         self.withdraw_read();
         self.request_history(ui.ctx());
+    }
+
+    /// The screen to connect chat networks, which takes the whole window.
+    fn show_connect(&mut self, ui: &mut Ui) {
+        let frame = Frame::new()
+            .fill(theme::CONTENT)
+            .inner_margin(Margin::same(16));
+        CentralPanel::default().frame(frame).show(ui, |ui| {
+            if let Some(warning) = connection_warning(self.connection) {
+                show_banner(ui, warning);
+            }
+            self.connect.show(ui, &*self.backend, self.can_migrate);
+        });
     }
 
     /// Closes the open conversation when the profile hides it, so that it is
@@ -730,6 +754,11 @@ impl UniChatApp {
     }
 
     fn show_settings_groups(&mut self, ui: &mut Ui) {
+        if self.connect.show_settings(ui) {
+            self.in_settings = false;
+            self.connect.open(&*self.backend);
+            ui.ctx().request_repaint();
+        }
         if let Some(sound) = self.settings.show(ui, self.profiles.names()) {
             self.notifier.preview(sound);
         }
@@ -752,6 +781,11 @@ impl UniChatApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icons::button(ui, icons::GEAR, "Settings", 34.0).clicked() {
                     self.in_settings = !self.in_settings;
+                    // They may have changed, or not have loaded before. A
+                    // backend that manages none refuses.
+                    if self.in_settings {
+                        let _ = self.backend.load_networks();
+                    }
                     ui.ctx().request_repaint();
                 }
             });
@@ -860,6 +894,7 @@ impl UniChatApp {
 
     fn open_conversation(&mut self, ctx: &Context, id: ConversationId) {
         self.in_settings = false;
+        self.connect.close(ctx, &*self.backend);
         // Choosing it reads it, a mark included.
         if self.conversation(&id).is_some_and(|c| c.unread_count > 0) {
             self.mark_read(ctx, &id);
