@@ -10,10 +10,18 @@ Pushing a tag publishes: the release workflow builds the RPM and the AppImage an
 
 1. On a branch, set the version in both files and run `cargo update --workspace`.
 2. In `CHANGELOG.md`, rename `Unreleased` to `[X.Y.Z] - YYYY-MM-DD` and start a new empty `Unreleased` above it.
-3. Commit, then run `scripts/release-check.sh X.Y.Z`. It checks the version and changelog, runs format, clippy and the tests, and builds the RPM and the AppImage. It publishes nothing; apart from Cargo's own cache it writes only under `target`.
+3. Commit, then run `scripts/release-check.sh X.Y.Z`. It checks the version and changelog, runs format, clippy and the tests, and builds the RPM and the AppImage. It publishes nothing; apart from the Cargo and Go caches it writes only under `target`.
 4. Merge through a pull request with CI green; CI also tests the secret store, which the script does not.
 5. Run the script again on the merge commit. With authorization: tag it `vX.Y.Z` and push the tag. The workflow refuses a tag that does not match the version or has no dated changelog section.
 
 ## Packages
 
-Both carry the licenses of the crates and fonts built in (`scripts/third-party-notices.py`). The workflow also builds them, without publishing, for pull requests that touch the packaging, and when started by hand.
+Both carry the licenses of the crates and fonts built in (`scripts/third-party-notices.py`). The workflow also builds them, without publishing, for pull requests that touch the packaging, and when started by hand. It installs, upgrades and removes the RPM in a Fedora container (`scripts/test-rpm.sh`), also from the last published release.
+
+## Backend
+
+Only the RPM includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), built from the commit that `%global backend_commit` names in `packaging/unichat.spec`. To move to another, put its full commit id there.
+
+The release also publishes `unichat-backend-<commit>.tar.gz`, the source of that backend with the Go modules built into it, as the [license decision](license-decision.md#bundling-the-agpl-30-backend) requires. It has to stay available as long as the package is offered.
+
+No Telegram app keys are built in: the workflow sets no `TELEGRAM_API_ID` or `TELEGRAM_API_HASH`. Adding them waits for the open conflicts with Telegram's terms in [decision 0104](decisions/0104-own-backend.md#telegram-api-terms).

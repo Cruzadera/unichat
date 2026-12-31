@@ -1,0 +1,12 @@
+[Unit]
+Description=UniChat backend (WhatsApp and Telegram)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/unichat-backend
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

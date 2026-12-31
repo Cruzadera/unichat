@@ -9,6 +9,7 @@ on:
       - ".github/workflows/release.yml"
       - "packaging/**"
       - "scripts/build-*.sh"
+      - "scripts/test-rpm.sh"
       - "scripts/third-party-notices.py"
   workflow_dispatch:
 
@@ -21,7 +22,7 @@ jobs:
     container: fedora:44
     timeout-minutes: 45
     steps:
-      - run: dnf install -y git-core rpm-build cargo rust gcc python3
+      - run: dnf install -y git-core rpm-build cargo rust gcc python3 golang make systemd-rpm-macros
       - uses: actions/checkout@v4
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: scripts/build-rpm.sh
@@ -30,6 +31,12 @@ jobs:
           name: rpm
           # One folder deep, so that the artifact holds the file itself.
           path: target/rpm/x86_64/*.rpm
+          if-no-files-found: error
+      # The AGPL source of the backend that is in the package.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backend-source
+          path: target/rpm/unichat-backend-*.tar.gz
           if-no-files-found: error
 
   appimage:
@@ -53,8 +60,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-      - run: docker run --rm -v "$PWD/rpm:/pkg:ro" fedora:44 sh -ec 'dnf install -y /pkg/*.rpm && unichat --help'
+      # On a tag, the release before the one being made.
+      - name: Get the last published package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.rpm' --dir previous
+      - name: Install, upgrade and remove the RPM
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo fedora:44 scripts/test-rpm.sh rpm/*.rpm previous/*.rpm
       - run: chmod +x appimage/*.AppImage
       - run: appimage/*.AppImage --appimage-extract-and-run --help
 
@@ -83,7 +97,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mv packages/*/*.rpm packages/*/*.AppImage .
-          sha256sum -- *.rpm *.AppImage >SHA256SUMS
+          mv packages/*/*.rpm packages/*/*.AppImage packages/*/*.tar.gz .
+          printf '\n%s\n' "## Source of unichat-backend" >>notes.md
+          printf '\n%s\n' "The RPM includes unichat-backend, under the AGPL-3.0. $(echo unichat-backend-*.tar.gz) below is its source with the Go modules built into it; [packaging/unichat.spec](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/packaging/unichat.spec) and [scripts/build-rpm.sh](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/scripts/build-rpm.sh) build it." >>notes.md
+          sha256sum -- *.rpm *.AppImage *.tar.gz >SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "UniChat ${GITHUB_REF_NAME#v}" \
-            --notes-file notes.md -- *.rpm *.AppImage SHA256SUMS
+            --notes-file notes.md -- *.rpm *.AppImage *.tar.gz SHA256SUMS
