@@ -15,4 +15,4 @@ mod unread;
 mod upload;
 
 pub use backend::{MatrixBackend, RetryDelay};
-pub use session::{LoginError, Session, login, logout};
+pub use session::{LoginError, ServerInfo, Session, login, logout, server_info};

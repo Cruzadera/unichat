@@ -6,8 +6,8 @@ use eframe::egui::{
 
 use crate::{icons, theme};
 
-/// What starts the backend.
-const START: &str = "systemctl --user start tuimessenger";
+/// What starts the backend that UniChat runs.
+const START: &str = "systemctl --user start unichat-backend";
 /// The widest a hint is, to stay easy to read.
 const HINT_WIDTH: f32 = 380.0;
 const CIRCLE: f32 = 72.0;
@@ -57,19 +57,18 @@ pub(crate) fn state(
 }
 
 /// Said where the conversations would be while there are none to show and the
-/// backend does not answer.
-pub(crate) fn backend_down(ui: &mut Ui) {
-    state(
-        ui,
-        icons::PLUG,
-        "The backend is not running",
-        "UniChat reconnects by itself as soon as it answers. To start it:",
-        |ui| {
+/// backend does not answer; `own` when UniChat runs it, and can tell how.
+pub(crate) fn backend_down(ui: &mut Ui, own: bool) {
+    let hint = if own {
+        "UniChat reconnects by itself as soon as it answers. To start it:"
+    } else {
+        "UniChat reconnects by itself as soon as it answers."
+    };
+    state(ui, icons::PLUG, "The backend is not running", hint, |ui| {
+        if own {
             command(ui, START);
-            let text = RichText::new("or open TuiMessenger").font(theme::regular(13.0));
-            ui.label(text.color(theme::MUTED_TEXT));
-        },
-    );
+        }
+    });
 }
 
 /// A command in a box, with a button that copies it.

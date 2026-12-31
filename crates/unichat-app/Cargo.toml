@@ -18,6 +18,7 @@ zbus = "5"
 # File managers copy files as a list, which eframe does not read.
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 tempfile = "3"
+serde = "1"
 unichat-core.workspace = true
 unichat-matrix.workspace = true
 unichat-store.workspace = true

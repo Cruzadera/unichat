@@ -35,7 +35,7 @@ impl Logout {
     }
 
     /// The question; true once the owner answers that the session is to end.
-    pub(crate) fn confirm(&mut self, ctx: &Context) -> bool {
+    pub(crate) fn confirm(&mut self, ctx: &Context, own_backend: bool) -> bool {
         if !self.asking {
             return false;
         }
@@ -43,7 +43,12 @@ impl Logout {
         let modal = Modal::new(Id::unique("log out")).show(ctx, |ui| {
             ui.set_width(300.0);
             ui.heading("Log out?");
-            ui.label("You will need your password to log in again.");
+            // UniChat keeps the password of its own backend.
+            ui.label(if own_backend {
+                "You can connect again from the login screen."
+            } else {
+                "You will need your password to log in again."
+            });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 cancel = ui.button("Cancel").clicked();

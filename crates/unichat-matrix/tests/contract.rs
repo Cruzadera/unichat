@@ -13,7 +13,9 @@ use unichat_core::{
     ContactId, Conversation, ConversationId, DELETED_TEXT, DomainEvent, Mention, Message,
     MessageId, MessagingBackend, Network, PageToken, Secret, UPLOAD_LIMIT, Upload,
 };
-use unichat_matrix::{LoginError, MatrixBackend, RetryDelay, Session, login, logout};
+use unichat_matrix::{
+    LoginError, MatrixBackend, RetryDelay, ServerInfo, Session, login, logout, server_info,
+};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -1564,4 +1566,41 @@ fn a_file_is_uploaded_and_sent_or_reported() {
     server.refuse_sends();
     assert!(send(file("c.txt", 1), "").is_err());
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_server_says_who_it_is_and_whether_it_lists_pins() {
+    let server = Homeserver::start();
+    server.set_versions(Some(fake_homeserver::backend_versions("a0b659a")));
+    let expected = ServerInfo {
+        name: Some("unichat-backend".into()),
+        version: Some("a0b659a".into()),
+        pinned_messages: true,
+    };
+    assert_eq!(server_info(&server.url).unwrap(), expected);
+
+    // One that says neither, such as TuiMessenger.
+    server.set_versions(Some(json!({"versions": ["v1.11"]})));
+    let unnamed = ServerInfo {
+        name: None,
+        version: None,
+        pinned_messages: false,
+    };
+    assert_eq!(server_info(&server.url).unwrap(), unnamed);
+
+    server.set_versions(None);
+    let down = server_info(&server.url).unwrap_err();
+    assert!(matches!(down, LoginError::Unavailable(_)), "{down:?}");
+    let away = server_info("http://192.0.2.1:28008").unwrap_err();
+    assert_eq!(away, LoginError::UnsupportedAddress);
+}
+
+#[test]
+fn a_session_knows_the_backend_it_belongs_to() {
+    let server = Homeserver::start();
+    let session = session(&server);
+    let port = server.url.rsplit(':').next().unwrap();
+    assert!(session.is_at(&server.url));
+    assert!(session.is_at(&format!("http://localhost:{port}")));
+    assert!(!session.is_at("http://127.0.0.1:1"));
 }

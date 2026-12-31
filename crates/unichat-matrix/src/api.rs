@@ -12,6 +12,7 @@ use crate::session::{Homeserver, Session};
 /// How long the server may hold a sync open when nothing happens.
 const POLL: Duration = Duration::from_secs(30);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const VERSIONS_TIMEOUT: Duration = Duration::from_secs(5);
 /// Longer, because the backend may fetch history from its network first.
 const HISTORY_TIMEOUT: Duration = Duration::from_secs(60);
 const PAGE_SIZE: &str = "50";
@@ -155,6 +156,14 @@ impl Client {
             homeserver: session.homeserver.clone(),
             access_token: session.access_token.clone(),
         })
+    }
+
+    pub(crate) async fn versions(homeserver: &Homeserver) -> Result<Value, ApiError> {
+        // It answers at once, or not at all.
+        let request = http_client()?
+            .get(homeserver.versions())
+            .timeout(VERSIONS_TIMEOUT);
+        call(request).await
     }
 
     pub(crate) async fn login(

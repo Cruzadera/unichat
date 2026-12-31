@@ -147,6 +147,8 @@ fn account(backend: Box<dyn MessagingBackend>) -> Account {
         backend,
         has_session: false,
         notice: None,
+        own_backend: false,
+        down: None,
     }
 }
 
@@ -3721,19 +3723,19 @@ fn the_profile_editor_fits_the_smallest_window() {
 
 // Empty and error states
 
-const START: &str = "systemctl --user start tuimessenger";
+const START: &str = "systemctl --user start unichat-backend";
 
 #[test]
 fn an_unreachable_backend_says_how_to_start_it() {
     let (mut window, _) = window(Vec::new());
     assert!(window.query_by_label(START).is_none());
+    window.state_mut().own_backend = true;
     window.state_mut().connection = ConnectionState::Disconnected;
     window.run();
     window.get_by_label("Can't reach the backend. Retrying…");
     window.get_by_label("The backend is not running");
     window.get_by_label("UniChat reconnects by itself as soon as it answers. To start it:");
     window.get_by_label(START);
-    window.get_by_label("or open TuiMessenger");
     assert!(window.query_by_label_contains("`").is_none());
 
     window.get_by_label("Copy command").click();

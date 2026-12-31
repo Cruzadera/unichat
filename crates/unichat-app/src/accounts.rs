@@ -5,7 +5,15 @@ use std::sync::{Mutex, PoisonError};
 use unichat_core::{MessagingBackend, Secret, SecretStore};
 use unichat_matrix::{LoginError, MatrixBackend, Session, login, logout};
 
-use crate::synthetic::SyntheticBackend;
+use crate::{
+    own_backend::{self, OwnBackend, Trouble},
+    synthetic::SyntheticBackend,
+};
+
+/// Kept instead of a session on a computer with a backend of UniChat's own,
+/// once the owner logs out or another backend ends one, so that UniChat does not
+/// log in to its own unasked.
+const LOGGED_OUT: &str = "logged out";
 
 /// An open account, with its backend not started yet.
 pub(crate) struct Account {
@@ -15,6 +23,10 @@ pub(crate) struct Account {
     pub(crate) has_session: bool,
     /// Something the owner should know, although the account works.
     pub(crate) notice: Option<String>,
+    /// The account is of the backend that UniChat runs.
+    pub(crate) own_backend: bool,
+    /// Why that backend did not come up, until it is reached.
+    pub(crate) down: Option<String>,
 }
 
 pub(crate) struct Credentials {
@@ -36,12 +48,23 @@ pub(crate) trait Accounts: Send + Sync {
 
     /// Forgets a session that the backend already ended.
     fn forget(&self) -> Result<(), String>;
+
+    /// UniChat has a backend of its own here, which it can log in to.
+    fn offers_own_backend(&self) -> bool {
+        false
+    }
+
+    fn connect_own(&self) -> Result<Account, String> {
+        Err("There is no backend of UniChat's here".into())
+    }
 }
 
 /// Accounts of a Matrix backend, kept in the given secret store.
 pub(crate) struct MatrixAccounts<S> {
     store: S,
     session: Mutex<Option<Session>>,
+    /// The backend of this computer that UniChat runs, if any.
+    own: Option<OwnBackend>,
 }
 
 impl<S: SecretStore> MatrixAccounts<S> {
@@ -49,7 +72,14 @@ impl<S: SecretStore> MatrixAccounts<S> {
         Self {
             store,
             session: Mutex::default(),
+            own: None,
         }
+    }
+
+    /// Runs `own` and logs in to it by itself.
+    pub(crate) fn managing(mut self, own: OwnBackend) -> Self {
+        self.own = Some(own);
+        self
     }
 
     fn open(&self, session: Session, notice: Option<String>) -> Account {
@@ -58,9 +88,26 @@ impl<S: SecretStore> MatrixAccounts<S> {
             backend: Box::new(MatrixBackend::new(session.clone())),
             has_session: true,
             notice,
+            own_backend: self.own().is_some_and(|own| own.serves(&session)),
+            down: None,
         };
         self.set_session(Some(session));
         account
+    }
+
+    /// The backend of UniChat's own, if this computer has it.
+    fn own(&self) -> Option<&OwnBackend> {
+        self.own.as_ref().filter(|own| own.is_installed())
+    }
+
+    /// Keeps the session for next time and opens it.
+    fn keep(&self, session: Session) -> Account {
+        let notice = self
+            .store
+            .save(&session.to_secret())
+            .err()
+            .map(|error| format!("You will have to log in again next time: {error}"));
+        self.open(session, notice)
     }
 
     fn set_session(&self, session: Option<Session>) -> Option<Session> {
@@ -75,9 +122,23 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
             .store
             .load()
             .map_err(|error| format!("Could not look for a saved session: {error}"))?;
+        let Some(stored) = stored else {
+            // The first time, there is nothing for the owner to type.
+            return self.own().map(|_| self.connect_own()).transpose();
+        };
         // One that cannot be read is replaced at the next login.
-        let session = stored.as_ref().and_then(Session::from_secret);
-        Ok(session.map(|session| self.open(session, None)))
+        let Some(session) = Session::from_secret(&stored) else {
+            return Ok(None);
+        };
+        let own = self.own().filter(|own| own.serves(&session));
+        let trouble = own.and_then(|own| own.ensure_running().err());
+        let mut account = self.open(session, None);
+        match trouble {
+            Some(Trouble::Down(text)) => account.down = Some(text),
+            Some(Trouble::Unusable(text)) => account.notice = Some(text),
+            None => {}
+        }
+        Ok(Some(account))
     }
 
     fn log_in(&self, credentials: &Credentials) -> Result<Account, String> {
@@ -89,22 +150,31 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
         .map_err(|error| match error {
             LoginError::WrongCredentials => "Wrong user or password".to_owned(),
             LoginError::UnsupportedAddress => {
-                "The address must be an http address of this computer, such as http://127.0.0.1:8008"
-                    .to_owned()
+                format!(
+                    "The address must be an http address of this computer, such as {}",
+                    own_backend::ADDRESS
+                )
             }
             LoginError::Unavailable(reason) => format!("Could not reach the backend: {reason}"),
         })?;
-        let notice = self
-            .store
-            .save(&session.to_secret())
-            .err()
-            .map(|error| format!("You will have to log in again next time: {error}"));
-        Ok(self.open(session, notice))
+        Ok(self.keep(session))
+    }
+
+    fn offers_own_backend(&self) -> bool {
+        self.own().is_some()
+    }
+
+    fn connect_own(&self) -> Result<Account, String> {
+        let own = self.own().ok_or("There is no backend of UniChat's here")?;
+        let session = own.log_in().map_err(Trouble::text)?;
+        Ok(self.keep(session))
     }
 
     fn log_out(&self) -> Result<(), String> {
         let session = self.set_session(None);
-        let forgotten = self.forget();
+        // Replacing the session forgets it as well as deleting it does.
+        let marked = self.own().is_some() && self.store.save(&Secret::new(LOGGED_OUT)).is_ok();
+        let forgotten = if marked { Ok(()) } else { self.forget() };
         let ended = session.map_or(Ok(()), |session| logout(&session));
         forgotten?;
         ended.map_err(|error| {
@@ -113,7 +183,14 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
     }
 
     fn forget(&self) -> Result<(), String> {
-        self.set_session(None);
+        let ended = self.set_session(None);
+        // A session of another backend that ends is not answered by moving to
+        // the one of UniChat's own, as deleting it would at the next opening.
+        let elsewhere =
+            ended.is_some_and(|session| self.own().is_some_and(|own| !own.serves(&session)));
+        if elsewhere && self.store.save(&Secret::new(LOGGED_OUT)).is_ok() {
+            return Ok(());
+        }
         self.store
             .delete()
             .map_err(|error| format!("The saved session could not be deleted: {error}"))
@@ -130,6 +207,8 @@ impl SyntheticAccounts {
             backend: Box::new(SyntheticBackend::sample()),
             has_session: false,
             notice: None,
+            own_backend: false,
+            down: None,
         }
     }
 }

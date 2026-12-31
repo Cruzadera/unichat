@@ -16,7 +16,7 @@ use unichat_store::{Downloads, Thumbnails};
 use crate::{
     accounts::{Account, Accounts},
     app::UniChatApp,
-    login::LoginForm,
+    login::{Asked as LoginAsked, LoginForm},
     notify::{Notifier, Silent},
     settings::Settings,
     startup::LoginEntry,
@@ -58,7 +58,19 @@ enum Screen {
 enum Outcome {
     Opened(Account),
     /// Nobody is logged in, perhaps for a reason worth telling.
-    LoggedOut(Option<String>),
+    LoggedOut {
+        reason: Option<String>,
+        /// UniChat has a backend of its own to offer.
+        own_backend: bool,
+    },
+}
+
+/// Blocks, so it is made away from the interface.
+fn logged_out(accounts: &dyn Accounts, reason: Option<String>) -> Outcome {
+    Outcome::LoggedOut {
+        reason,
+        own_backend: accounts.offers_own_backend(),
+    }
 }
 
 impl Shell {
@@ -86,8 +98,8 @@ impl Shell {
         };
         shell.call(|accounts| match accounts.restore() {
             Ok(Some(account)) => Outcome::Opened(account),
-            Ok(None) => Outcome::LoggedOut(None),
-            Err(error) => Outcome::LoggedOut(Some(error)),
+            Ok(None) => logged_out(accounts, None),
+            Err(error) => logged_out(accounts, Some(error)),
         });
         shell
     }
@@ -168,7 +180,13 @@ impl Shell {
                         Err(error) => self.log_in_because(Some(error.to_string())),
                     }
                 }
-                Outcome::LoggedOut(reason) => self.log_in_because(reason),
+                Outcome::LoggedOut {
+                    reason,
+                    own_backend,
+                } => {
+                    self.form.own_backend = own_backend;
+                    self.log_in_because(reason)
+                }
             };
         }
         if let Screen::Conversations(app) = &mut self.screen {
@@ -178,10 +196,11 @@ impl Shell {
                 self.screen = Screen::Waiting("Closing your session…");
                 self.call(|accounts| {
                     let ended = "Your session ended. Log in again.";
-                    Outcome::LoggedOut(Some(match accounts.forget() {
+                    let reason = match accounts.forget() {
                         Ok(()) => ended.into(),
                         Err(error) => format!("{ended} {error}"),
-                    }))
+                    };
+                    logged_out(accounts, Some(reason))
                 });
             }
         }
@@ -233,11 +252,17 @@ impl Shell {
                 });
             }
             Screen::LogIn => {
-                let submitted = content.show(ui, |ui| self.form.show(ui)).inner;
-                if let Some(credentials) = submitted {
-                    self.call(move |accounts| match accounts.log_in(&credentials) {
-                        Ok(account) => Outcome::Opened(account),
-                        Err(error) => Outcome::LoggedOut(Some(error)),
+                let asked = content.show(ui, |ui| self.form.show(ui)).inner;
+                if let Some(asked) = asked {
+                    self.call(move |accounts| {
+                        let opened = match asked {
+                            LoginAsked::LogIn(credentials) => accounts.log_in(&credentials),
+                            LoginAsked::OwnBackend => accounts.connect_own(),
+                        };
+                        match opened {
+                            Ok(account) => Outcome::Opened(account),
+                            Err(error) => logged_out(accounts, Some(error)),
+                        }
                     });
                 }
             }
@@ -246,7 +271,10 @@ impl Shell {
                 if app.wants_to_log_out() {
                     app.drop_kept_data();
                     self.screen = Screen::Waiting("Logging out…");
-                    self.call(|accounts| Outcome::LoggedOut(accounts.log_out().err()));
+                    self.call(|accounts| {
+                        let failed = accounts.log_out().err();
+                        logged_out(accounts, failed)
+                    });
                 }
             }
         }

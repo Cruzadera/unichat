@@ -62,6 +62,10 @@ pub(crate) struct UniChatApp {
     user: String,
     has_session: bool,
     notice: Option<String>,
+    /// The backend is the one UniChat runs.
+    own_backend: bool,
+    /// Why it did not come up, until it is reached.
+    down: Option<String>,
     backend: Box<dyn MessagingBackend>,
     events: Receiver<DomainEvent>,
     connection: ConnectionState,
@@ -109,6 +113,8 @@ impl UniChatApp {
             backend,
             has_session,
             notice,
+            own_backend,
+            down,
         } = account;
         let (sender, events) = mpsc::channel();
         let window = ctx.clone();
@@ -124,6 +130,8 @@ impl UniChatApp {
             user,
             has_session,
             notice,
+            own_backend,
+            down,
             backend,
             events,
             connection: ConnectionState::Connecting,
@@ -256,6 +264,7 @@ impl UniChatApp {
                     self.connection = *state;
                     if *state == ConnectionState::Connected {
                         self.images.retry_failed();
+                        self.down = None;
                     }
                     // What ended while unreachable would never be heard of.
                     if *state != ConnectionState::Connected {
@@ -519,7 +528,7 @@ impl UniChatApp {
         if !self.in_settings {
             self.logout.close();
         }
-        self.log_out_requested |= self.logout.confirm(ui.ctx());
+        self.log_out_requested |= self.logout.confirm(ui.ctx(), self.own_backend);
         if let Some(view) = &mut self.open
             && let Some((message, attachment)) = view.opening_file.take()
             && self.files.open(ui.ctx(), &message, &attachment)
@@ -731,7 +740,7 @@ impl UniChatApp {
                 }
             });
         });
-        if let Some(notice) = &self.notice {
+        for notice in self.notice.iter().chain(&self.down) {
             ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
         }
         ui.add_space(6.0);
@@ -789,7 +798,7 @@ impl UniChatApp {
     fn show_empty_list(&mut self, ui: &mut Ui, alone: bool) {
         if self.is_backend_down() {
             if alone {
-                empty::backend_down(ui);
+                empty::backend_down(ui, self.own_backend);
             }
             return;
         }
@@ -981,7 +990,7 @@ impl UniChatApp {
                     }
                 }
             }
-            None if self.is_backend_down() => empty::backend_down(ui),
+            None if self.is_backend_down() => empty::backend_down(ui, self.own_backend),
             None => empty::state(
                 ui,
                 icons::CHAT,
