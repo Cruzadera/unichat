@@ -3,11 +3,11 @@
 //! session, away from the user's own keyring.
 
 use unichat_core::{Secret, SecretStore};
-use unichat_store::SystemSecretStore;
+use unichat_store::{SystemPasswordStore, SystemSecretStore};
 
 #[test]
 #[ignore = "needs the disposable keyring from scripts/test-secret-store.sh"]
-fn a_session_is_saved_replaced_and_deleted() {
+fn a_session_and_the_backend_password_are_saved_replaced_and_deleted_apart() {
     assert_eq!(
         std::env::var("UNICHAT_DISPOSABLE_KEYRING").as_deref(),
         Ok("1"),
@@ -21,6 +21,15 @@ fn a_session_is_saved_replaced_and_deleted() {
     store.save(&Secret::new("second")).unwrap();
     assert_eq!(store.load(), Ok(Some(Secret::new("second"))));
 
+    // The password is an item of its own.
+    let passwords = SystemPasswordStore;
+    assert_eq!(passwords.load(), Ok(None));
+    passwords.save(&Secret::new("password")).unwrap();
+    assert_eq!(store.load(), Ok(Some(Secret::new("second"))));
+
     store.delete().unwrap();
     assert_eq!(store.load(), Ok(None));
+    assert_eq!(passwords.load(), Ok(Some(Secret::new("password"))));
+    passwords.delete().unwrap();
+    assert_eq!(passwords.load(), Ok(None));
 }
