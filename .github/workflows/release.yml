@@ -99,7 +99,9 @@ jobs:
         run: |
           mv packages/*/*.rpm packages/*/*.AppImage packages/*/*.tar.gz .
           printf '\n%s\n' "## Source of unichat-backend" >>notes.md
-          printf '\n%s\n' "The RPM includes unichat-backend, under the AGPL-3.0. $(echo unichat-backend-*.tar.gz) below is its source with the Go modules built into it; [packaging/unichat.spec](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/packaging/unichat.spec) and [scripts/build-rpm.sh](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/scripts/build-rpm.sh) build it." >>notes.md
+          source="$(echo unichat-backend-*.tar.gz)"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$source"
+          printf '\n%s\n' "The RPM includes unichat-backend, under the AGPL-3.0. [$source]($url) is its source with the Go modules built into it; [packaging/unichat.spec](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/packaging/unichat.spec) and [scripts/build-rpm.sh](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/scripts/build-rpm.sh) build it." >>notes.md
           sha256sum -- *.rpm *.AppImage *.tar.gz >SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "UniChat ${GITHUB_REF_NAME#v}" \
             --notes-file notes.md -- *.rpm *.AppImage *.tar.gz SHA256SUMS

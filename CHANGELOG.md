@@ -4,6 +4,10 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
+The Fedora package now brings UniChat's own backend, so nothing else has to be installed. The AppImage still needs a separate backend on the same computer. If you upgrade from 0.1.0, UniChat keeps using TuiMessenger until you move your accounts from Settings.
+
 ### Added
 
 - Settings has a "Connected accounts" section with the status of WhatsApp and Telegram, and disconnects either account after asking. Under its advanced options you can save your own Telegram app keys, which are used instead of UniChat's; UniChat restarts its backend to use them.
@@ -42,6 +46,11 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - Messages are written in one rounded bar with buttons to attach, pick an emoji and send; its hint no longer wraps in a narrow window.
 - Log out moved to Settings, under Account, and asks before ending the session.
 - Several messages of a chat within 5 seconds are announced once.
+
+### Known limits
+
+- Telegram needs app keys of your own, saved under **Settings → Connected accounts → Advanced options**.
+- The AppImage includes no backend: log in to one of yours.
 
 ## [0.1.0] - 2026-12-22
 
