@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "fake-homeserver"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "serde_json",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "unichat-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "eframe",
@@ -4206,14 +4206,14 @@ dependencies = [
 
 [[package]]
 name = "unichat-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "unicode-normalization",
 ]
 
 [[package]]
 name = "unichat-matrix"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fake-homeserver",
  "reqwest",
@@ -4225,7 +4225,7 @@ dependencies = [
 
 [[package]]
 name = "unichat-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "secret-service",
  "sha2",

@@ -9,7 +9,7 @@
 %global backend_tags goolm,sqlite_fts5
 
 Name:           unichat
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        WhatsApp and Telegram in one window
 # UniChat's own license and the backend's. Those of the crates, fonts and Go
