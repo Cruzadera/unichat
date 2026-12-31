@@ -6,7 +6,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ## [0.2.0] - 2026-12-31
 
-The Fedora package now brings UniChat's own backend, so nothing else has to be installed. The AppImage still needs a separate backend on the same computer.
+The Fedora package now brings UniChat's own backend, so nothing else has to be installed. The AppImage still needs a separate backend on the same computer. If you upgrade from 0.1.0, UniChat keeps using TuiMessenger until you move your accounts from Settings.
 
 ### Added
 

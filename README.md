@@ -26,6 +26,7 @@ Then open **UniChat** from the application launcher. The first time, it sets up 
 
 - **Telegram** needs app keys of your own first, free at [my.telegram.org](https://my.telegram.org). Choose **Not now**, save them in **Settings → Connected accounts → Advanced options**, and then choose **Connect…** there.
 - **Coming from TuiMessenger?** Choose **Not now** and [move your accounts](#moving-from-tuimessenger) instead of connecting them again.
+- **Upgrading from 0.1.0?** UniChat keeps using TuiMessenger until you [move your accounts](#moving-from-tuimessenger).
 
 On other distributions there is an AppImage, which includes no backend: it needs a separate one running on the same computer.
 
@@ -192,7 +193,7 @@ The last one needs `dbus-run-session` and `gnome-keyring-daemon`. It starts a th
 - Connect to a separate messaging backend through a Matrix-compatible client adapter. Keep backend-specific extensions outside the core and do not read bridge databases directly.
 - Verify every step with synthetic data before connecting a real account.
 
-[ZapFast](https://github.com/crmne/zapfast) is a UI reference. The backend is [unichat-backend](https://github.com/Cruzadera/unichat-backend), UniChat's fork of [TuiMessenger](https://github.com/whyyor/tuimessenger), under the AGPL-3.0. UniChat is a separate project.
+[ZapFast](https://github.com/crmne/zapfast) is a UI reference. The backend is [unichat-backend](https://github.com/Cruzadera/unichat-backend), UniChat's fork of [TuiMessenger](https://github.com/whyyor/tuimessenger), under the AGPL-3.0, which adds what pinned messages need. UniChat is a separate project.
 
 ## Roadmap
 
