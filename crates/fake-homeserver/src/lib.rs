@@ -8,6 +8,8 @@ use std::{
 
 mod provisioning;
 
+pub use provisioning::TWO_STEP_PASSWORD;
+
 use axum::{
     Json, Router,
     body::Bytes,

@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::{fmt, sync::Arc};
 
 use crate::{
-    AttachmentId, Change, ChatNetwork, Conversation, ConversationId, Mention, Message, MessageId,
-    PageToken,
+    AttachmentId, Change, ChatNetwork, Conversation, ConversationId, LoginAttempt, LoginStep,
+    Mention, Message, MessageId, PageToken, Secret,
 };
 
 /// The largest file that is sent, in bytes.
@@ -111,6 +111,30 @@ pub trait MessagingBackend: Send + Sync {
         Err(unmanaged())
     }
 
+    /// Starts connecting an account by one of the network's flows. Its steps
+    /// come as [`DomainEvent::LoginStepped`] until [`LoginStep::Connected`] or
+    /// [`DomainEvent::LoginFailed`], which may take many minutes.
+    fn connect(&self, _network: &str, _flow: &str) -> Result<LoginAttempt, BackendError> {
+        Err(unmanaged())
+    }
+
+    /// Answers a [`LoginStep::Ask`] with a value for each field id. Values the
+    /// network does not accept come back as
+    /// [`DomainEvent::LoginInputRefused`], and the step can be answered again.
+    fn submit_login(
+        &self,
+        _attempt: LoginAttempt,
+        _values: &[(String, Secret)],
+    ) -> Result<(), BackendError> {
+        Err(unmanaged())
+    }
+
+    /// Gives a login up. Nothing more of it follows, except an event already
+    /// on its way. Cancelling a login that is over does nothing.
+    fn cancel_login(&self, _attempt: LoginAttempt) -> Result<(), BackendError> {
+        Err(unmanaged())
+    }
+
     /// Stops delivering events and drops texts that were not sent yet.
     /// Stopping a stopped backend does nothing.
     ///
@@ -214,6 +238,21 @@ pub enum DomainEvent {
     /// A network could not be turned on, or an account not disconnected.
     NetworkFailed {
         network: String,
+        error: BackendError,
+    },
+    LoginStepped {
+        attempt: LoginAttempt,
+        step: LoginStep,
+    },
+    /// The values of [`LoginStep::Ask`] were not accepted; the login goes on.
+    LoginInputRefused {
+        attempt: LoginAttempt,
+        reason: String,
+    },
+    /// The login is over without an account, for instance because its QR code
+    /// expired.
+    LoginFailed {
+        attempt: LoginAttempt,
         error: BackendError,
     },
 }

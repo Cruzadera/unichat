@@ -24,6 +24,9 @@ pub use port::{
     BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend, UPLOAD_LIMIT, Upload,
 };
 pub use profile::{Profile, Profiles};
-pub use provisioning::{ChatNetwork, LoginFlow, NetworkAccount, NetworkSetup};
+pub use provisioning::{
+    ChatNetwork, LoginAttempt, LoginDisplay, LoginField, LoginFieldKind, LoginFlow, LoginStep,
+    NetworkAccount, NetworkSetup,
+};
 pub use secret::{Secret, SecretStore, SecretStoreError};
 pub use timeline::{Load, MAX_MESSAGES, Timeline};

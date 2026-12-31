@@ -45,6 +45,9 @@ impl ConversationList {
             | DomainEvent::NetworkEnabled(_)
             | DomainEvent::AccountDisconnected { .. }
             | DomainEvent::NetworkFailed { .. }
+            | DomainEvent::LoginStepped { .. }
+            | DomainEvent::LoginInputRefused { .. }
+            | DomainEvent::LoginFailed { .. }
             | DomainEvent::FileSent { .. }
             | DomainEvent::FileFailed { .. }
             | DomainEvent::MediaLoaded { .. }

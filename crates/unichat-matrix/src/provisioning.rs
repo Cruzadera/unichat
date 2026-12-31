@@ -1,14 +1,16 @@
-//! The chat networks of the backend, apart from syncing and sending.
+//! The chat networks of the backend and the logins to them, apart from
+//! syncing and sending.
 
 use std::sync::Arc;
 
 use tokio::{sync::mpsc, task::JoinSet};
 use unichat_core::{
-    BackendError, ChatNetwork, DomainEvent, LoginFlow, NetworkAccount, NetworkSetup,
+    BackendError, ChatNetwork, DomainEvent, LoginAttempt, LoginDisplay, LoginField, LoginFieldKind,
+    LoginFlow, LoginStep, NetworkAccount, NetworkSetup, Secret,
 };
 
 use crate::{
-    api::{ApiError, Client, WireNetwork},
+    api::{ApiError, Client, WireField, WireNetwork, WireStep},
     backend::Events,
 };
 
@@ -17,6 +19,22 @@ pub(crate) enum Request {
     Load,
     Enable(String),
     Disconnect { network: String, account: String },
+    Connect(Login),
+}
+
+/// A login to carry out, and where its owner answers it.
+#[derive(Debug)]
+pub(crate) struct Login {
+    pub(crate) attempt: LoginAttempt,
+    pub(crate) network: String,
+    pub(crate) flow: String,
+    pub(crate) answers: mpsc::UnboundedReceiver<Answer>,
+}
+
+#[derive(Debug)]
+pub(crate) enum Answer {
+    Values(Vec<(String, Secret)>),
+    Cancel,
 }
 
 /// Serves every request at once: some take minutes, and none may delay
@@ -33,13 +51,19 @@ pub(crate) async fn run(
                 let Some(request) = request else { return };
                 let client = client.clone();
                 let events = events.clone();
-                running.spawn(async move { events.emit(serve(&client, request).await) });
+                running.spawn(async move {
+                    match request {
+                        Request::Connect(login) => connect(&client, &events, login).await,
+                        request => events.emit(serve(&client, request).await),
+                    }
+                });
             }
             Some(_) = running.join_next() => {}
         }
     }
 }
 
+/// Answers a request that has a single outcome.
 async fn serve(client: &Client, request: Request) -> DomainEvent {
     match request {
         Request::Load => match client.networks().await {
@@ -64,6 +88,166 @@ async fn serve(client: &Client, request: Request) -> DomainEvent {
                 },
             }
         }
+        Request::Connect(_) => unreachable!("a login has more than one outcome"),
+    }
+}
+
+/// Why a login stopped short of an account.
+enum End {
+    Cancelled,
+    Failed(BackendError),
+}
+
+/// Carries a login through its steps. The request of a step is only given up
+/// when the login is: the backend moves on even if nobody waits for its answer.
+async fn connect(client: &Client, events: &Events, login: Login) {
+    let Login {
+        attempt,
+        network,
+        flow,
+        mut answers,
+    } = login;
+    // A login can only be cancelled by the id its start answers with, so a
+    // cancel that comes before that has to wait.
+    let start = client.start_login(&network, &flow);
+    tokio::pin!(start);
+    let mut given_up = false;
+    let reply = loop {
+        tokio::select! {
+            reply = &mut start => break reply,
+            () = cancelled(&mut answers), if !given_up => given_up = true,
+        }
+    };
+    let reply = match reply {
+        Ok(reply) => reply,
+        Err(error) => {
+            if !given_up {
+                // Closed before its end is told: it takes no answer after that.
+                answers.close();
+                let error = failure(error);
+                events.emit(DomainEvent::LoginFailed { attempt, error });
+            }
+            return;
+        }
+    };
+    let id = reply.login_id;
+    let mut step = reply.step;
+    let end = loop {
+        if given_up {
+            break End::Cancelled;
+        }
+        match advance(client, events, attempt, &id, step, &mut answers).await {
+            Ok(Some(next)) => step = next,
+            Ok(None) => return,
+            Err(end) => break end,
+        }
+    };
+    if let End::Failed(error) = end {
+        answers.close();
+        events.emit(DomainEvent::LoginFailed { attempt, error });
+    }
+    // The backend ends a login on most errors; this reaches the ones it keeps.
+    // One that is already gone refuses, which changes nothing.
+    let _ = client.cancel_login(&id).await;
+}
+
+/// Shows or asks `step` and returns the one after it, or `None` once the
+/// account is connected.
+async fn advance(
+    client: &Client,
+    events: &Events,
+    attempt: LoginAttempt,
+    login: &str,
+    step: WireStep,
+    answers: &mut mpsc::UnboundedReceiver<Answer>,
+) -> Result<Option<WireStep>, End> {
+    let WireStep {
+        kind,
+        step_id,
+        instructions,
+        display_and_wait,
+        user_input,
+    } = step;
+    let stepped = |step| events.emit(DomainEvent::LoginStepped { attempt, step });
+    let unsupported = || {
+        let reason = "this way of connecting is not supported".into();
+        End::Failed(BackendError::Rejected(reason))
+    };
+    let failed = |error| End::Failed(failure(error));
+    match kind.as_str() {
+        "complete" => {
+            answers.close();
+            stepped(LoginStep::Connected);
+            Ok(None)
+        }
+        "display_and_wait" => {
+            let data = Secret::new(display_and_wait.data);
+            let display = match display_and_wait.kind.as_str() {
+                "qr" => LoginDisplay::Qr(data),
+                "code" | "emoji" => LoginDisplay::Code(data),
+                "nothing" => LoginDisplay::Nothing,
+                _ => return Err(unsupported()),
+            };
+            stepped(LoginStep::Show {
+                instructions,
+                display,
+            });
+            tokio::select! {
+                reply = client.login_step(login, &step_id, &kind, &[]) => {
+                    Ok(Some(reply.map_err(failed)?.step))
+                }
+                () = cancelled(answers) => Err(End::Cancelled),
+            }
+        }
+        "user_input" => {
+            let fields = user_input.fields.into_iter().map(field).collect();
+            stepped(LoginStep::Ask {
+                instructions,
+                fields,
+            });
+            loop {
+                let Some(Answer::Values(values)) = answers.recv().await else {
+                    return Err(End::Cancelled);
+                };
+                let reply = tokio::select! {
+                    reply = client.login_step(login, &step_id, &kind, &values) => reply,
+                    () = cancelled(answers) => return Err(End::Cancelled),
+                };
+                match reply {
+                    // The backend keeps the step, so that it can be fixed.
+                    Err(ApiError::Refused { code, message }) if code == "M_INVALID_PARAM" => {
+                        events.emit(DomainEvent::LoginInputRefused {
+                            attempt,
+                            reason: message,
+                        });
+                    }
+                    reply => return Ok(Some(reply.map_err(failed)?.step)),
+                }
+            }
+        }
+        _ => Err(unsupported()),
+    }
+}
+
+/// Returns once the login is cancelled. Values sent meanwhile answer no step
+/// and are dropped.
+async fn cancelled(answers: &mut mpsc::UnboundedReceiver<Answer>) {
+    while let Some(Answer::Values(_)) = answers.recv().await {}
+}
+
+fn field(wire: WireField) -> LoginField {
+    let kind = match wire.kind.as_str() {
+        "password" | "token" => LoginFieldKind::Password,
+        "phone_number" => LoginFieldKind::PhoneNumber,
+        "2fa_code" | "captcha_code" => LoginFieldKind::Code,
+        "select" => LoginFieldKind::Choice(wire.options),
+        _ => LoginFieldKind::Text,
+    };
+    LoginField {
+        id: wire.id,
+        kind,
+        name: wire.name,
+        description: wire.description,
     }
 }
 
