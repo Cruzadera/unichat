@@ -30,6 +30,13 @@ impl Session {
         &self.user_id
     }
 
+    /// Whether this session is of the backend at `address`. Both are on this
+    /// computer, so the port is what tells them apart.
+    pub fn is_at(&self, address: &str) -> bool {
+        let port = self.homeserver.0.port_or_known_default();
+        Homeserver::parse(address).is_some_and(|other| other.0.port_or_known_default() == port)
+    }
+
     pub fn to_secret(&self) -> Secret {
         let stored = StoredSession {
             homeserver: self.homeserver.0.to_string(),
@@ -71,6 +78,15 @@ impl Homeserver {
             && url.username().is_empty()
             && url.password().is_none();
         (is_loopback && is_plain).then_some(Self(url))
+    }
+
+    /// Where the server says what it supports.
+    pub(crate) fn versions(&self) -> Url {
+        let mut url = self.0.clone();
+        url.path_segments_mut()
+            .expect("http addresses have a path")
+            .extend(["_matrix", "client", "versions"]);
+        url
     }
 
     /// The address of an endpoint of the newer `v1` client API.
@@ -144,6 +160,30 @@ pub fn login(address: &str, user: &str, password: &Secret) -> Result<Session, Lo
         }
         Err(error) => Err(LoginError::Unavailable(error.to_string())),
     }
+}
+
+/// What a server says of itself to anyone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// `None` for one that does not say, such as TuiMessenger.
+    pub name: Option<String>,
+    pub version: Option<String>,
+    /// It lists the pinned messages of a conversation.
+    pub pinned_messages: bool,
+}
+
+/// Asks the server at `address` about itself. Blocks like [`login`].
+pub fn server_info(address: &str) -> Result<ServerInfo, LoginError> {
+    let homeserver = Homeserver::parse(address).ok_or(LoginError::UnsupportedAddress)?;
+    let response = api::block_on(Client::versions(&homeserver))
+        .map_err(|error| LoginError::Unavailable(error.to_string()))?;
+    let server = &response["com.tuimessenger.server"];
+    let text = |field: &str| server[field].as_str().map(str::to_owned);
+    Ok(ServerInfo {
+        name: text("name"),
+        version: text("version"),
+        pinned_messages: response["unstable_features"]["com.tuimessenger.pinned"] == true,
+    })
 }
 
 /// Ends the session on the server. Blocks like [`login`].

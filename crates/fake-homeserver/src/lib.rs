@@ -27,6 +27,11 @@ type History = (Vec<Value>, Vec<Value>);
 
 #[derive(Default)]
 struct Shared {
+    /// What `/versions` answers instead of the default; `Some(None)` is a
+    /// backend that is not running.
+    versions: Mutex<Option<Option<Value>>>,
+    /// Accepted instead of [`PASSWORD`].
+    password: Mutex<Option<String>>,
     media: Mutex<HashMap<String, Vec<u8>>>,
     upload_limit: Mutex<Option<u64>>,
     uploads: Mutex<Vec<(String, String, usize)>>,
@@ -65,6 +70,7 @@ impl Homeserver {
     pub fn start_on(port: u16) -> std::io::Result<Self> {
         let shared = Arc::new(Shared::default());
         let routes = Router::new()
+            .route("/_matrix/client/versions", get(versions))
             .route("/_matrix/client/v3/login", post(login))
             .route("/_matrix/client/v3/logout", post(logout))
             .route("/_matrix/client/v3/sync", get(sync))
@@ -109,6 +115,17 @@ impl Homeserver {
             url,
             _runtime: runtime,
         })
+    }
+
+    /// What the server says of itself, or `None` to answer neither that nor
+    /// syncs, as a backend that is not running.
+    pub fn set_versions(&self, response: Option<Value>) {
+        *self.shared.versions.lock().unwrap() = Some(response);
+    }
+
+    /// The password that logs in from now on.
+    pub fn set_password(&self, password: &str) {
+        *self.shared.password.lock().unwrap() = Some(password.into());
     }
 
     /// Answers every sync that starts from the beginning.
@@ -261,10 +278,31 @@ fn authorized(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value.as_bytes() == format!("Bearer {TOKEN}").as_bytes())
 }
 
+/// The `/versions` of a `unichat-backend` of `version`.
+pub fn backend_versions(version: &str) -> Value {
+    json!({
+        "versions": ["v1.11"],
+        "unstable_features": {"com.tuimessenger.pinned": true},
+        "com.tuimessenger.server": {"name": "unichat-backend", "version": version},
+    })
+}
+
+async fn versions(State(shared): State<Arc<Shared>>) -> Response {
+    let set = shared.versions.lock().unwrap().clone();
+    match set.unwrap_or_else(|| Some(backend_versions("synthetic"))) {
+        Some(response) => Json(response).into_response(),
+        None => error(StatusCode::SERVICE_UNAVAILABLE, "M_UNKNOWN"),
+    }
+}
+
 async fn login(State(shared): State<Arc<Shared>>, Json(request): Json<Value>) -> Response {
+    let password = shared.password.lock().unwrap().clone();
+    // `me` is the one user of `unichat-backend`.
     let accepted = request["type"] == "m.login.password"
-        && request["identifier"] == json!({"type": "m.id.user", "user": USER_NAME})
-        && request["password"] == PASSWORD;
+        && [USER_NAME, "me"]
+            .iter()
+            .any(|user| request["identifier"] == json!({"type": "m.id.user", "user": user}))
+        && request["password"] == password.as_deref().unwrap_or(PASSWORD);
     shared.logins.lock().unwrap().push(request);
     if !accepted {
         return error(StatusCode::FORBIDDEN, "M_FORBIDDEN");
@@ -305,6 +343,10 @@ async fn sync(
 ) -> Response {
     if !authorized(&headers) {
         return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    // A backend that is not running does not sync either.
+    if matches!(*shared.versions.lock().unwrap(), Some(None)) {
+        return error(StatusCode::SERVICE_UNAVAILABLE, "M_UNKNOWN");
     }
     let first = match query.get("since") {
         None => shared.first_sync.lock().unwrap().clone(),
