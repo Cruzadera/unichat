@@ -25,6 +25,7 @@ Two backends must never use the same session at once, not even from a copy of th
 ## Consequences
 
 - UniChat takes on managing its own backend, which decision 0002 ruled out.
+- `unichat-backend` listens on `127.0.0.1:28008`, keeps its data in `~/.local/share/unichat-backend` and installs `unichat-backend.service`. Without a password set, it makes one up on start and leaves it in `client-password` (mode 0600) in that folder, for UniChat to log in with (#106).
 - The obligations of bundling an AGPL-3.0 backend are in the [license decision](../license-decision.md#bundling-the-agpl-30-backend).
 
 ## Telegram API terms
