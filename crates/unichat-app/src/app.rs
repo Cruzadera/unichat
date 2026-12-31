@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc,
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, Sender},
     },
     time::Duration,
     time::Instant,
@@ -166,7 +166,7 @@ impl UniChatApp {
             in_settings: false,
             typing: HashMap::new(),
             writing: Writing::default(),
-            connect: Connect::default(),
+            connect: Connect::new(own_backend),
         })
     }
 
@@ -256,7 +256,14 @@ impl UniChatApp {
         self.migrate_requested
     }
 
+    /// Set once when the own backend is to be restarted; the outcome goes to
+    /// the sender.
+    pub(crate) fn take_restart_request(&mut self) -> Option<Sender<Result<(), String>>> {
+        self.connect.take_restart_request()
+    }
+
     pub(crate) fn receive_events(&mut self) {
+        self.connect.poll(&*self.backend);
         // Announced once the whole batch is in: what it also takes back or
         // corrects is not repeated to the desktop.
         let mut arrived: Vec<Message> = Vec::new();
@@ -548,7 +555,7 @@ impl UniChatApp {
         }
         if !self.in_settings {
             self.logout.close();
-            self.connect.leave_settings();
+            self.connect.leave_settings(ui.ctx());
             if let Some(import) = &mut self.import {
                 import.close();
             }

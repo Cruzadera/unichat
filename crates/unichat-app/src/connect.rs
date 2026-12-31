@@ -1,6 +1,8 @@
 //! The welcome screen and connecting an account of a chat network: by QR code,
 //! or by phone number and code.
 
+use std::sync::mpsc::Sender;
+
 use eframe::egui::{
     Align, Button, Color32, ColorImage, ComboBox, Context, Frame, Id, Image, Key, Label, Layout,
     Margin, Modifiers, Popup, RichText, ScrollArea, Stroke, TextureHandle, TextureOptions, Ui,
@@ -119,6 +121,23 @@ enum Asked {
 }
 
 impl Connect {
+    /// `own_backend` when the backend is the one UniChat runs, and restarts.
+    pub(crate) fn new(own_backend: bool) -> Self {
+        Self {
+            connected: connected::Connected::new(own_backend),
+            ..Self::default()
+        }
+    }
+
+    /// Takes the outcome of a restart of the backend, once it is in.
+    pub(crate) fn poll(&mut self, backend: &dyn MessagingBackend) {
+        self.connected.poll(backend);
+    }
+
+    pub(crate) fn take_restart_request(&mut self) -> Option<Sender<Result<(), String>>> {
+        self.connected.take_restart_request()
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.page.is_some()
     }
@@ -290,8 +309,8 @@ impl Connect {
                 }
             }
             Some((NetworkSetup::NeedsTelegramKeys, _)) => "This build of UniChat has no Telegram \
-                 keys, so Telegram cannot be connected here. The backend's README explains how to \
-                 add your own."
+                 keys, so Telegram cannot be connected yet. Add your own in Settings → Connected \
+                 accounts → Advanced options."
                 .into(),
             Some((NetworkSetup::Unavailable, _)) | None => {
                 format!("{name} cannot run on this backend")
@@ -411,9 +430,9 @@ impl Connect {
         self.connected.show(ui, backend, &self.networks)
     }
 
-    /// Drops what Settings was asking, once it is left.
-    pub(crate) fn leave_settings(&mut self) {
-        self.connected.close();
+    /// Drops what Settings was asking or had typed, once it is left.
+    pub(crate) fn leave_settings(&mut self, ctx: &Context) {
+        self.connected.close(ctx);
     }
 
     /// Draws the screen over the whole window; `can_migrate` when TuiMessenger

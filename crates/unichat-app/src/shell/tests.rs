@@ -548,6 +548,7 @@ impl Service for FakeService {
             if !state.running {
                 state.running = true;
                 state.running_version = state.installed_version;
+                self.server.restart_networks();
             }
         });
         self.announce();

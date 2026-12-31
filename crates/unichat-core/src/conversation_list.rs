@@ -45,6 +45,8 @@ impl ConversationList {
             | DomainEvent::NetworkEnabled(_)
             | DomainEvent::AccountDisconnected { .. }
             | DomainEvent::NetworkFailed { .. }
+            | DomainEvent::TelegramKeysSaved
+            | DomainEvent::TelegramKeysFailed(_)
             | DomainEvent::LoginStepped { .. }
             | DomainEvent::LoginInputRefused { .. }
             | DomainEvent::LoginExpired { .. }

@@ -18,7 +18,7 @@ use axum::{
     extract::{Path, State as Shared},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use serde_json::{Value, json};
 use tokio::sync::Notify;
@@ -79,6 +79,7 @@ pub(crate) struct State {
     phone: Mutex<VecDeque<Phone>>,
     held_starts: Mutex<bool>,
     networks_fail: Mutex<bool>,
+    telegram_keys: Mutex<Option<(u32, String)>>,
     changed: Notify,
 }
 
@@ -98,6 +99,7 @@ impl Default for State {
             phone: Mutex::default(),
             held_starts: Mutex::default(),
             networks_fail: Mutex::default(),
+            telegram_keys: Mutex::default(),
             changed: Notify::new(),
         }
     }
@@ -146,7 +148,30 @@ impl Homeserver {
         self.phone(Phone::Expire);
     }
 
-    /// Whether asking for the networks fails.
+    /// The Telegram app keys that were saved, if any.
+    pub fn telegram_keys(&self) -> Option<(u32, String)> {
+        self.shared
+            .provisioning
+            .telegram_keys
+            .lock()
+            .unwrap()
+            .clone()
+    }
+
+    /// Does what a restart of the backend does to its networks: saved
+    /// Telegram keys are read.
+    pub fn restart_networks(&self) {
+        if self.telegram_keys().is_none() {
+            return;
+        }
+        let mut networks = self.shared.provisioning.networks.lock().unwrap();
+        let telegram = networks.get_mut("telegram").expect("a known network");
+        if telegram.setup.as_deref() == Some("telegram_api_keys") {
+            telegram.setup = None;
+        }
+    }
+
+    /// Whether asking for the networks, or saving keys, fails.
     pub fn fail_networks(&self, fail: bool) {
         *self.shared.provisioning.networks_fail.lock().unwrap() = fail;
     }
@@ -181,6 +206,7 @@ impl Homeserver {
 pub(crate) fn routes() -> Router<Arc<crate::Shared>> {
     Router::new()
         .route(&format!("{BASE}/networks"), get(networks))
+        .route(&format!("{BASE}/networks/telegram/keys"), put(save_keys))
         .route(&format!("{BASE}/networks/{{network}}/enable"), post(enable))
         .route(
             &format!("{BASE}/networks/{{network}}/logout/{{account}}"),
@@ -476,6 +502,33 @@ async fn networks(Shared(shared): Shared<Arc<crate::Shared>>, headers: HeaderMap
     let networks = shared.provisioning.networks.lock().unwrap();
     let networks: Vec<_> = networks.iter().map(|(name, it)| view(name, it)).collect();
     Json(json!({"networks": networks})).into_response()
+}
+
+async fn save_keys(
+    Shared(shared): Shared<Arc<crate::Shared>>,
+    headers: HeaderMap,
+    Json(keys): Json<Value>,
+) -> Response {
+    if let Some(answer) = unserved(&shared, &headers) {
+        return answer;
+    }
+    if *shared.provisioning.networks_fail.lock().unwrap() {
+        return refused(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "M_UNKNOWN",
+            "Internal error",
+        );
+    }
+    let id = keys["api_id"]
+        .as_u64()
+        .and_then(|id| u32::try_from(id).ok());
+    let hash = keys["api_hash"].as_str().filter(|hash| hash.len() == 32);
+    let (Some(id @ 1..), Some(hash)) = (id, hash) else {
+        let message = "api_id is a number and api_hash is 32 characters, both from my.telegram.org";
+        return refused(StatusCode::BAD_REQUEST, "M_INVALID_PARAM", message);
+    };
+    *shared.provisioning.telegram_keys.lock().unwrap() = Some((id, hash.into()));
+    Json(json!({})).into_response()
 }
 
 async fn enable(

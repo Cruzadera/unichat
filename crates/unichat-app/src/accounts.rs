@@ -1,6 +1,6 @@
 //! How the window opens and closes the owner's account.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use unichat_core::{MessagingBackend, Secret, SecretStore};
 use unichat_matrix::{LoginError, MatrixBackend, Session, login, logout};
@@ -61,6 +61,11 @@ pub(crate) trait Accounts: Send + Sync {
         Err("There is no backend of UniChat's here".into())
     }
 
+    /// Restarts UniChat's own backend, which reads its settings only then.
+    fn restart_backend(&self) -> Result<(), String> {
+        Err("There is no backend of UniChat's here".into())
+    }
+
     /// Moves TuiMessenger's data to UniChat's backend and opens it there.
     fn migrate(&self) -> Result<Account, String> {
         Err("There is nothing to move here".into())
@@ -75,6 +80,9 @@ pub(crate) struct MatrixAccounts<S> {
     own: Option<OwnBackend>,
     /// The TuiMessenger of this computer, which can be moved to `own`.
     migration: Option<Migration>,
+    /// Held while `own` is stopped or started, so that one call does not undo
+    /// another's.
+    service: Mutex<()>,
 }
 
 impl<S: SecretStore> MatrixAccounts<S> {
@@ -84,6 +92,7 @@ impl<S: SecretStore> MatrixAccounts<S> {
             session: Mutex::default(),
             own: None,
             migration: None,
+            service: Mutex::default(),
         }
     }
 
@@ -117,6 +126,11 @@ impl<S: SecretStore> MatrixAccounts<S> {
     /// The backend of UniChat's own, if this computer has it.
     fn own(&self) -> Option<&OwnBackend> {
         self.own.as_ref().filter(|own| own.is_installed())
+    }
+
+    /// Waits for whoever else is stopping or starting the backend.
+    fn service(&self) -> MutexGuard<'_, ()> {
+        self.service.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Keeps the session for next time and opens it.
@@ -185,14 +199,22 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
 
     fn connect_own(&self) -> Result<Account, String> {
         let own = self.own().ok_or("There is no backend of UniChat's here")?;
+        let _service = self.service();
         let session = own.log_in().map_err(Trouble::text)?;
         Ok(self.keep(session))
+    }
+
+    fn restart_backend(&self) -> Result<(), String> {
+        let own = self.own().ok_or("There is no backend of UniChat's here")?;
+        let _service = self.service();
+        own.restart().map_err(Trouble::text)
     }
 
     fn migrate(&self) -> Result<Account, String> {
         let (Some(own), Some(migration)) = (self.own(), &self.migration) else {
             return Err("There is nothing to move here".into());
         };
+        let _service = self.service();
         let (session, note) = migration.run(own)?;
         let mut account = self.keep(session);
         account.notice = Some(match account.notice {

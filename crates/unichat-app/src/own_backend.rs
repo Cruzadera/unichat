@@ -114,6 +114,12 @@ impl OwnBackend {
         )))
     }
 
+    /// Stops it and starts it again, so that it reads its settings anew.
+    pub(crate) fn restart(&self) -> Result<(), Trouble> {
+        self.stop_for_good()?;
+        self.ensure_running()
+    }
+
     /// Logs in with the kept password, setting a new one when there is none or
     /// it is refused.
     pub(crate) fn log_in(&self) -> Result<Session, Trouble> {
