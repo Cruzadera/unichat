@@ -21,7 +21,7 @@ Assumptions:
 ## Tasks
 
 - T1 (S1, S3, inline): version 0.2.0 and changelog. Status: done (`c743ca2`, `f2ee8d2`).
-- T2 (S4, inline): the release notes link the backend source. Status: done, staged; the commit guard needs the owner's authorization for `release.yml`.
+- T2 (S4, inline): the release notes link the backend source. Status: done (`6c6bc4a`).
 - T3 (S2, S3, inline): README for someone installing 0.2.0. Status: done (`7deadb5`, `f2ee8d2`).
 - T4 (S1, inline): check the candidate and its RPM. Status: done.
 - T5 (S5, S6, owner): new installation, real migration and another person's installation. Status: pending, outside this machine.
@@ -35,3 +35,4 @@ Assumptions:
 - L4 (2026-12-31): independent verifier (item 5): no blockers, S1-S4 met, S5-S7 wait for the owner. It ran the publish steps for `v0.2.0` with invented packages. Applied its advisories on upgrading from 0.1.0 and on a sentence the README had lost (`f2ee8d2`).
 - L5 (2026-12-31): for publishing: "latest release" stays 0.1.0 until the tag, so tag soon after merging. `release-check.sh` refuses a tree with untracked files (`.atl/`), so run it on a clean clone. The license decision asks for a tagged backend commit and `a0b659a` has no tag: the owner's call (also `odd/tasks/rpm-backend.md`, L6). The pull request says `Refs #114`, as merging neither publishes nor tests.
 - L6 (2027-01-01): `scripts/test-rpm.sh` passes on Fedora 44 and 45 with 0.2.0 and 0.1.0 both built from this repository on Fedora 44: install, upgrade, removal and upgrade from 0.1.0. Built from `7deadb5`; `f2ee8d2` changes only the README and changelog. The changelog still says 2026-12-31: set the day of the tag before tagging. Not checked: the workflow on GitHub, a real account, another machine.
+- L7 (2027-01-01): the commit guard refused `release.yml`; the owner answered "Autorizo el commit (Recommended)" to committing it with `IDH_GUARD_ALLOW_SENSITIVE=1`.
