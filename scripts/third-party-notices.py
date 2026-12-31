@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Writes the licenses of everything built into UniChat: the crates it links,
-and the fonts some of them carry. Fails when one ships no license text."""
+and the fonts some of them carry. With --go, in the backend's folder with its
+modules vendored, those of everything built into the backend. Fails when one
+ships no license text."""
 
 import json
 import pathlib
@@ -35,7 +37,7 @@ def linked(data):
 def is_license(path, directory):
     """By its name, or as the text that goes with a font."""
     name = path.name.upper()
-    if path.suffix == ".rs" or not path.is_file():
+    if path.suffix in (".rs", ".go") or not path.is_file():
         return False
     if name.startswith(TEXTS) or "LICENSE" in name:
         return True
@@ -53,6 +55,45 @@ def texts(directory):
         found = [path for path in sorted(parent.glob("*"))
                  if path.is_file() and path.name.upper().startswith(TEXTS)]
     return found
+
+
+def write(out, header, covers):
+    sections = [f"{'=' * 72}\n" + "\n".join(titles) + f"\n{'-' * 72}\n{text}\n"
+                for text, titles in covers.items()]
+    pathlib.Path(out).write_text(header + "\n".join(sections))
+
+
+def go(tags, out):
+    """The modules `unichat-backend` links, and the Go standard library."""
+    def run(*command):
+        return subprocess.check_output(("go",) + command, text=True)
+
+    listed = run("list", "-mod=vendor", "-tags", tags, "-deps", "-f",
+                 "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}",
+                 "./cmd/unichat-backend")
+    modules = sorted({tuple(line.split()) for line in listed.splitlines() if line})
+    goroot = pathlib.Path(run("env", "GOROOT").strip())
+    # Fedora's Go keeps its license apart from GOROOT.
+    standard = next((path for path in (goroot / "LICENSE",
+                                       pathlib.Path("/usr/share/licenses/golang/LICENSE"))
+                     if path.is_file()), None)
+    if standard is None:
+        sys.exit("no license text for the Go standard library")
+    covers = {standard.read_text().strip(): ["Go standard library: LICENSE"]}
+    for module, version in modules:
+        directory = pathlib.Path("vendor", module)
+        files = [path for path in sorted(directory.rglob("*"))
+                 if is_license(path, directory)]
+        if not files:
+            sys.exit(f"no license text: {module} {version}")
+        for path in files:
+            text = path.read_text(errors="replace").strip()
+            covers.setdefault(text, []).append(
+                f"{module} {version}: {path.relative_to(directory)}")
+    header = ("Third-party software built into unichat-backend.\n\n"
+              "SQLite, which is in the public domain, is also part of it.\n\n")
+    write(out, header, covers)
+    print(f"{len(modules)} modules, {len(covers)} license texts: {out}")
 
 
 def main(out):
@@ -81,13 +122,14 @@ def main(out):
         if apache is None:
             sys.exit("no copy of the Apache License was found")
         covers[apache] += [f"{title}: ships no text, used under Apache-2.0" for title in missing]
-    sections = [f"{'=' * 72}\n" + "\n".join(titles) + f"\n{'-' * 72}\n{text}\n"
-                for text, titles in covers.items()]
     header = ("Third-party software and fonts built into UniChat.\n\n"
               "The Rust standard library is also part of it, under MIT OR Apache-2.0.\n\n")
-    pathlib.Path(out).write_text(header + "\n".join(sections))
+    write(out, header, covers)
     print(f"{packages} packages, {len(covers)} license texts: {out}")
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1] == "--go":
+        go(*sys.argv[2:])
+    else:
+        main(sys.argv[1])

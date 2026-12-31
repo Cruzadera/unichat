@@ -48,7 +48,18 @@ Limits:
 
 ## The backend
 
-UniChat shows what a TuiMessenger backend on this computer serves; it does not start or manage one. By default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:
+UniChat shows what a backend on this computer serves; it does not start or manage one yet.
+
+The Fedora package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram and runs next to TuiMessenger without sharing data, port or service. Connect an account from a terminal, stop it with Ctrl+C, and then leave it running:
+
+```sh
+unichat-backend -login whatsapp    # or telegram
+systemctl --user enable --now unichat-backend
+```
+
+In UniChat's login screen, use `http://127.0.0.1:28008`, the user `me` and the password in `~/.local/share/unichat-backend/client-password`. The package carries no Telegram app keys yet: create yours at [my.telegram.org](https://my.telegram.org) and put them in `config.yaml`, as the backend's README explains.
+
+With TuiMessenger as the backend instead: by default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:
 
 ```sh
 tuimessenger service install    # a systemd user unit
@@ -82,14 +93,14 @@ The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.m
 
 ## Packages
 
-Each [release](https://github.com/Cruzadera/unichat/releases) holds an RPM for Fedora, an AppImage for other distributions (x86_64) and their checksums. To build them from a checkout:
+Each [release](https://github.com/Cruzadera/unichat/releases) holds an RPM for Fedora, an AppImage for other distributions (x86_64), the source of the backend in the RPM and their checksums. To build them from a checkout:
 
-- `scripts/build-rpm.sh`, into `target/rpm`, from the committed files; needs `rpmbuild`.
+- `scripts/build-rpm.sh`, into `target/rpm`, from the committed files and the pinned backend, with the backend's source next to the package; needs `rpmbuild`, `git`, `make`, the `golang` and `systemd-rpm-macros` packages and the network.
 - `scripts/build-appimage.sh`, into `target/appimage`; needs `curl`.
 
 Neither installs or publishes anything.
 
-Both need from the system: a Wayland or X11 session with OpenGL, a secret service (KWallet or GNOME Keyring) to keep the session, the desktop portals to open files, a status tray for the unread count, and a TuiMessenger backend on the same computer.
+Both need from the system: a Wayland or X11 session with OpenGL, a secret service (KWallet or GNOME Keyring) to keep the session, the desktop portals to open files, a status tray for the unread count, and a backend on the same computer, which only the RPM includes.
 
 The AppImage adds its launcher entry and icon only when asked: `./UniChat-*.AppImage --install-desktop-entry` (and `--remove-desktop-entry`).
 
