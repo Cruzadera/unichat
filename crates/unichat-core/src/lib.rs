@@ -8,6 +8,7 @@ mod mention;
 mod model;
 mod port;
 mod profile;
+mod provisioning;
 mod secret;
 mod timeline;
 
@@ -23,5 +24,6 @@ pub use port::{
     BackendError, ConnectionState, DomainEvent, EventSink, MessagingBackend, UPLOAD_LIMIT, Upload,
 };
 pub use profile::{Profile, Profiles};
+pub use provisioning::{ChatNetwork, LoginFlow, NetworkAccount, NetworkSetup};
 pub use secret::{Secret, SecretStore, SecretStoreError};
 pub use timeline::{Load, MAX_MESSAGES, Timeline};

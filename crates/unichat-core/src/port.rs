@@ -2,7 +2,8 @@ use std::path::PathBuf;
 use std::{fmt, sync::Arc};
 
 use crate::{
-    AttachmentId, Change, Conversation, ConversationId, Mention, Message, MessageId, PageToken,
+    AttachmentId, Change, ChatNetwork, Conversation, ConversationId, Mention, Message, MessageId,
+    PageToken,
 };
 
 /// The largest file that is sent, in bytes.
@@ -89,6 +90,27 @@ pub trait MessagingBackend: Send + Sync {
     /// lasts about half a minute unless it is repeated. It fails silently.
     fn set_typing(&self, conversation: &ConversationId, typing: bool) -> Result<(), BackendError>;
 
+    /// Asks for the chat networks and their accounts. They come back as
+    /// [`DomainEvent::NetworksLoaded`] or [`DomainEvent::NetworksFailed`].
+    ///
+    /// A backend that does not manage networks refuses this and the calls
+    /// below.
+    fn load_networks(&self) -> Result<(), BackendError> {
+        Err(unmanaged())
+    }
+
+    /// Turns a network on. [`DomainEvent::NetworkEnabled`] says it runs, and
+    /// [`DomainEvent::NetworkFailed`] that it could not.
+    fn enable_network(&self, _network: &str) -> Result<(), BackendError> {
+        Err(unmanaged())
+    }
+
+    /// Logs an account out, on its network too. It comes back as
+    /// [`DomainEvent::AccountDisconnected`] or [`DomainEvent::NetworkFailed`].
+    fn disconnect_account(&self, _network: &str, _account: &str) -> Result<(), BackendError> {
+        Err(unmanaged())
+    }
+
     /// Stops delivering events and drops texts that were not sent yet.
     /// Stopping a stopped backend does nothing.
     ///
@@ -96,6 +118,10 @@ pub trait MessagingBackend: Send + Sync {
     /// made while another thread is already stopping the backend, or from the
     /// sink itself: it does not wait for the event being delivered.
     fn stop(&self);
+}
+
+fn unmanaged() -> BackendError {
+    BackendError::Rejected("this backend does not manage networks".into())
 }
 
 /// Receives backend events, possibly on a backend thread.
@@ -176,6 +202,18 @@ pub enum DomainEvent {
     /// A reaction could not be sent or taken back. It is not retried.
     ReactionFailed {
         conversation_id: ConversationId,
+        error: BackendError,
+    },
+    NetworksLoaded(Vec<ChatNetwork>),
+    NetworksFailed(BackendError),
+    NetworkEnabled(String),
+    AccountDisconnected {
+        network: String,
+        account: String,
+    },
+    /// A network could not be turned on, or an account not disconnected.
+    NetworkFailed {
+        network: String,
         error: BackendError,
     },
 }

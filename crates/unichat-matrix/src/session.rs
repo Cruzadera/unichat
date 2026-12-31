@@ -109,6 +109,17 @@ impl Homeserver {
         url
     }
 
+    /// The address of an endpoint of the backend's own API, such as the one
+    /// that manages its networks.
+    pub(crate) fn extension(&self, segments: &[&str]) -> Url {
+        let mut url = self.0.clone();
+        url.path_segments_mut()
+            .expect("http addresses have a path")
+            .extend(["_matrix", "client", "unstable", "com.tuimessenger"])
+            .extend(segments);
+        url
+    }
+
     /// The address of a client API endpoint; every segment is escaped.
     pub(crate) fn endpoint(&self, segments: &[&str]) -> Url {
         let mut url = self.0.clone();

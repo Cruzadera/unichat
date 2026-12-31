@@ -9,6 +9,7 @@ mod backend;
 mod history;
 mod html;
 mod mention;
+mod provisioning;
 mod room;
 mod session;
 mod unread;
