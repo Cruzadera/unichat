@@ -6,6 +6,7 @@ use unichat_core::{MessagingBackend, Secret, SecretStore};
 use unichat_matrix::{LoginError, MatrixBackend, Session, login, logout};
 
 use crate::{
+    migrate::Migration,
     own_backend::{self, OwnBackend, Trouble},
     synthetic::SyntheticBackend,
 };
@@ -25,6 +26,8 @@ pub(crate) struct Account {
     pub(crate) notice: Option<String>,
     /// The account is of the backend that UniChat runs.
     pub(crate) own_backend: bool,
+    /// TuiMessenger's data can be moved to that backend.
+    pub(crate) can_migrate: bool,
     /// Why that backend did not come up, until it is reached.
     pub(crate) down: Option<String>,
 }
@@ -57,6 +60,11 @@ pub(crate) trait Accounts: Send + Sync {
     fn connect_own(&self) -> Result<Account, String> {
         Err("There is no backend of UniChat's here".into())
     }
+
+    /// Moves TuiMessenger's data to UniChat's backend and opens it there.
+    fn migrate(&self) -> Result<Account, String> {
+        Err("There is nothing to move here".into())
+    }
 }
 
 /// Accounts of a Matrix backend, kept in the given secret store.
@@ -65,6 +73,8 @@ pub(crate) struct MatrixAccounts<S> {
     session: Mutex<Option<Session>>,
     /// The backend of this computer that UniChat runs, if any.
     own: Option<OwnBackend>,
+    /// The TuiMessenger of this computer, which can be moved to `own`.
+    migration: Option<Migration>,
 }
 
 impl<S: SecretStore> MatrixAccounts<S> {
@@ -73,6 +83,7 @@ impl<S: SecretStore> MatrixAccounts<S> {
             store,
             session: Mutex::default(),
             own: None,
+            migration: None,
         }
     }
 
@@ -89,10 +100,18 @@ impl<S: SecretStore> MatrixAccounts<S> {
             has_session: true,
             notice,
             own_backend: self.own().is_some_and(|own| own.serves(&session)),
+            can_migrate: self.own().is_some()
+                && self.migration.as_ref().is_some_and(Migration::is_possible),
             down: None,
         };
         self.set_session(Some(session));
         account
+    }
+
+    /// Offers moving `migration` to UniChat's backend.
+    pub(crate) fn moving_from(mut self, migration: Migration) -> Self {
+        self.migration = Some(migration);
+        self
     }
 
     /// The backend of UniChat's own, if this computer has it.
@@ -170,6 +189,19 @@ impl<S: SecretStore> Accounts for MatrixAccounts<S> {
         Ok(self.keep(session))
     }
 
+    fn migrate(&self) -> Result<Account, String> {
+        let (Some(own), Some(migration)) = (self.own(), &self.migration) else {
+            return Err("There is nothing to move here".into());
+        };
+        let (session, note) = migration.run(own)?;
+        let mut account = self.keep(session);
+        account.notice = Some(match account.notice {
+            Some(notice) => format!("{note} {notice}"),
+            None => note,
+        });
+        Ok(account)
+    }
+
     fn log_out(&self) -> Result<(), String> {
         let session = self.set_session(None);
         // Replacing the session forgets it as well as deleting it does.
@@ -208,6 +240,7 @@ impl SyntheticAccounts {
             has_session: false,
             notice: None,
             own_backend: false,
+            can_migrate: false,
             down: None,
         }
     }

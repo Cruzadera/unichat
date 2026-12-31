@@ -17,6 +17,7 @@ mod instance;
 mod login;
 mod logout;
 mod mention_list;
+mod migrate;
 mod notify;
 mod own_backend;
 mod pins;
@@ -29,6 +30,7 @@ mod shell;
 mod sidebar;
 mod startup;
 mod synthetic;
+mod systemd;
 mod theme;
 mod time;
 mod timeline_view;
@@ -54,10 +56,11 @@ fn main() -> ExitCode {
     let (title, accounts): (_, Arc<dyn Accounts>) = match arguments.as_slice() {
         _ if real => {
             let accounts = MatrixAccounts::new(SystemSecretStore);
-            (
-                "UniChat",
-                Arc::new(accounts.managing(own_backend::OwnBackend::system())),
-            )
+            let mut accounts = accounts.managing(own_backend::OwnBackend::system());
+            if let Some(migration) = migrate::Migration::system() {
+                accounts = accounts.moving_from(migration);
+            }
+            ("UniChat", Arc::new(accounts))
         }
         [only] if only == "--synthetic" => {
             ("UniChat (synthetic data)", Arc::new(SyntheticAccounts))

@@ -27,6 +27,7 @@ Two backends must never use the same session at once, not even from a copy of th
 - UniChat takes on managing its own backend, which decision 0002 ruled out.
 - `unichat-backend` listens on `127.0.0.1:28008`, keeps its data in `~/.local/share/unichat-backend` and installs `unichat-backend.service`. Without a password set, it makes one up on start and leaves it in `client-password` (mode 0600) in that folder. UniChat replaces it with one of its own, kept in the keyring, the first time it logs in (#106, #109).
 - UniChat can set that password without a terminal with `unichat-backend -password-stdin`. A build takes UniChat's Telegram keys from `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, never from the repository; keys in `config.yaml` take priority. `/_matrix/client/versions` reports the version (`com.tuimessenger.server`) and pinned-message support (`com.tuimessenger.pinned`) (#107).
+- UniChat moves a TuiMessenger installation only when asked: its backend works on a compared copy, and the old folder is renamed, not edited. Turning the old service off is not enough, because `tuimessenger tui` starts an installed service even when disabled (#110).
 - The obligations of bundling an AGPL-3.0 backend are in the [license decision](../license-decision.md#bundling-the-agpl-30-backend).
 
 ## Telegram API terms

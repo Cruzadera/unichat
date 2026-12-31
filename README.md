@@ -65,6 +65,32 @@ The package carries no Telegram app keys yet: create yours at [my.telegram.org](
 - After logging out from Settings, or when a session of another backend ends, UniChat stays on the login screen until you choose **Connect to UniChat's backend** or log in to another one.
 - The AppImage and a build from a checkout include no backend: log in with the address, user and password of yours.
 
+### Moving from TuiMessenger
+
+With the package and a TuiMessenger on the same computer, **Settings → TuiMessenger → Move accounts…** takes its WhatsApp and Telegram accounts to UniChat's backend, only after you confirm. Close TuiMessenger's window first; its service may be running. Accounts of other networks, such as Slack or Instagram, do not move.
+
+UniChat stops TuiMessenger's service, copies its data folder and compares every byte, turns the service off, renames the old folder to `tuimessenger.before-unichat-<time>` and only then starts its backend on the copy. If any step fails, TuiMessenger is left as it was, and a copy that UniChat's backend was already given is kept in `unichat-backend.failed-<time>`. What UniChat's backend had before a move is kept in `unichat-backend.replaced-<time>`. All these folders are in `~/.local/share` unless TuiMessenger's service names another one. While the backup is there, the move is not offered again. Past chats of other networks may still be listed, without new messages.
+
+Those folders hold your chat sessions. Never run two backends on the same session, not even on a copy: WhatsApp or Telegram can end it.
+
+To go back to TuiMessenger, or to recover from a move cut short (a power failure, for instance), look first for `~/.local/share/tuimessenger.before-unichat-<time>`.
+
+**If there is no such folder**, your data never left `tuimessenger`: do not move it. Delete `unichat-backend.incoming` if it is there, and run `systemctl --user enable --now tuimessenger`.
+
+**If there is one**, quit UniChat and take its copy out of use before bringing the backup back. Skip the `mv` of a folder that is not there:
+
+```sh
+systemctl --user disable --now unichat-backend
+systemctl --user stop tuimessenger
+mv ~/.local/share/unichat-backend ~/.local/share/unichat-backend.unused
+# TuiMessenger makes an empty one when it is opened after the move.
+mv ~/.local/share/tuimessenger ~/.local/share/tuimessenger.empty
+mv ~/.local/share/tuimessenger.before-unichat-<time> ~/.local/share/tuimessenger
+systemctl --user enable --now tuimessenger
+```
+
+Delete `unichat-backend.incoming` if it is there. Messages sent since the move may not decrypt in the old data, and a network may ask you to link it again.
+
 With TuiMessenger as the backend instead: by default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:
 
 ```sh
