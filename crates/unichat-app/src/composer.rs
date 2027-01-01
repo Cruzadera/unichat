@@ -217,9 +217,12 @@ impl Composer {
             ChangeKind::Removal => {
                 self.replies.remove(conversation);
             }
-            ChangeKind::Edit { body, .. } if change.sender == message.sender => {
+            ChangeKind::Edit { body, location, .. } if change.sender == message.sender => {
                 message.body.clone_from(body);
-                message.edited = true;
+                match location {
+                    Some(_) => message.location.clone_from(location),
+                    None => message.edited = true,
+                }
             }
             _ => {}
         }
@@ -457,7 +460,10 @@ impl Composer {
         } else {
             &message.sender_name
         };
-        let mut text = message.body.replace('\n', " ");
+        let mut text = match message.location {
+            Some(_) => message.preview().text,
+            None => message.body.replace('\n', " "),
+        };
         if text.is_empty() {
             text = "Original message not loaded".into();
         }

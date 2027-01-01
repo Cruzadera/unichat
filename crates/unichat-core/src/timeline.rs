@@ -497,6 +497,7 @@ fn deleted(message: &Message) -> Message {
         reactions: Vec::new(),
         reply: None,
         edited: false,
+        location: None,
         deleted: true,
         ..message.clone()
     }
@@ -507,10 +508,18 @@ fn with(message: &Message, changes: &[&Change]) -> Message {
     let mut message = message.clone();
     for change in changes {
         match &change.kind {
-            ChangeKind::Edit { body, spans } if change.sender == message.sender => {
+            ChangeKind::Edit {
+                body,
+                spans,
+                location,
+            } if change.sender == message.sender => {
                 message.body = body.clone();
                 message.spans = spans.clone();
-                message.edited = true;
+                // A new place is not a rewritten text.
+                match location {
+                    Some(location) => message.location = Some(location.clone()),
+                    None => message.edited = true,
+                }
             }
             ChangeKind::Reaction {
                 emoji,
