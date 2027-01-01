@@ -6,6 +6,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Added
 
+- Voice notes and audio play in their message, with play and pause, a progress line you can move, and 1x, 1.5x and 2x. One plays at a time, and no other application is opened. The Fedora package now recommends `pulseaudio-utils` for it.
 - You can edit your own text messages on WhatsApp and Telegram, from their menu, the button beside them or the Up arrow in an empty field. An edit the network refuses is reported, the original text stays and yours is not lost. WhatsApp only takes edits for 15 minutes.
 
 ## [0.2.0] - 2027-01-01

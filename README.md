@@ -33,12 +33,23 @@ On other distributions there is an AppImage, which includes no backend: it needs
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
-- **Missing:** deleting from UniChat, and playing video or audio in the window.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with network badges and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, and [playing voice notes and audio](#voice-notes-and-audio).
+- **Missing:** deleting from UniChat, and playing video in the window.
 - **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
-- **Not tried yet:** sending to Telegram, editing a sent message, and connecting an account from UniChat.
+- **Not tried yet:** sending to Telegram, editing a sent message, playing a received voice note, and connecting an account from UniChat.
+
+## Voice notes and audio
+
+Voice notes and audio files play in their message: play and pause, a progress line that can be clicked, dragged or moved with the arrow keys, and 1x, 1.5x or 2x at the same pitch. The download button saves the file as before.
+
+Limits:
+
+- Not tried yet with a voice note from a real account.
+- One plays at a time, and leaving the conversation stops it.
+- It needs `pacat` or `pw-play`, which the Fedora package recommends.
+- Opus, Vorbis, MP3, AAC, FLAC and WAV are read; other formats, such as AMR, can only be downloaded.
 
 ## Notifications
 

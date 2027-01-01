@@ -40,6 +40,12 @@ Revisit this decision if direct reuse of incompatible third-party code or assets
 - **Third-party dependencies and assets:** Confirm that the license and attribution obligations are compatible with MIT distribution before adding them, and preserve copyright and permission notices. Review copyleft dependencies, such as GPL or AGPL components, before linking or bundling them.
 - **Public issues and tests:** Use synthetic examples only. Do not include real chat names, room IDs, conversation content, or credentials.
 
+## MPL-2.0 decoders
+
+Added on 2027-01-01 (#127), for [decision 0127](decisions/0127-audio-playback.md). The `symphonia` crates, which decode audio, are MPL-2.0. This is our reading of the license text, not legal advice.
+
+The MPL-2.0 is a copyleft of each file: UniChat stays MIT, and the license text goes in `THIRD-PARTY-NOTICES.txt` with the other crates'. Distributing the program requires telling recipients where the source of those files is (section 3.2): they are used unmodified, from crates.io, at the versions in `Cargo.lock`. A change to one of them would have to be published under the MPL-2.0.
+
 ## Bundling the AGPL-3.0 backend
 
 Added on 2026-12-28 (#104), for [decision 0104](decisions/0104-own-backend.md). It replaces the TuiMessenger boundary above where they differ: from 0.2.0 the package includes the backend, built from its own repository. This is our reading of the license text, not legal advice.
