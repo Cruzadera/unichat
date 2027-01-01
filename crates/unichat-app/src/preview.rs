@@ -11,8 +11,8 @@ use std::{
 
 use eframe::egui::{
     Align, Button, Color32, ColorImage, Context, Frame, Id, Label, Layout, Modal, Pos2, Rect,
-    RichText, Role, Sense, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
-    vec2,
+    RichText, Role, Sense, TextureHandle, TextureOptions, Theme, Ui, UiBuilder, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use unichat_core::{Attachment, AttachmentId, ConversationId, Message, MessageId};
 use unichat_store::safe_name;
@@ -129,6 +129,8 @@ impl Preview {
             .frame(Frame::new())
             .backdrop_color(Color32::from_black_alpha(230))
             .show(ctx, |ui| {
+                // The picture is on black in either theme.
+                ui.set_style(ctx.style_of(Theme::Dark));
                 // Takes the clicks that nothing inside does.
                 let around = ui.scope_builder(UiBuilder::new().sense(Sense::CLICK), |ui| {
                     ui.set_min_size(room);
@@ -165,6 +167,7 @@ impl Shown {
     }
 
     fn bar(&mut self, ui: &mut Ui, saves: &Saves, save: &mut bool, close: &mut bool) {
+        let colors = theme::colors(ui.visuals());
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             let button = ui.button("Close");
             if std::mem::take(&mut self.focus) {
@@ -179,15 +182,16 @@ impl Shown {
             }
             *save = download.clicked();
             if saves.status(&self.attachment) == Some(save::Status::Failed) {
-                let text = RichText::new("Could not save the file.").color(theme::WARNING);
+                let text = RichText::new("Could not save the file.").color(colors.warning);
                 ui.label(text);
             }
-            ui.add(Label::new(RichText::new(&self.name).color(theme::TEXT)).truncate());
+            ui.add(Label::new(RichText::new(&self.name).color(colors.text)).truncate());
         });
     }
 
     /// The picture as large as it fits, or what there is instead of it.
     fn image(&self, ui: &mut Ui) {
+        let colors = theme::colors(ui.visuals());
         let area = ui.available_rect_before_wrap();
         let note = match &self.picture {
             Picture::Loading | Picture::Decoding(_) => "Loading original…",
@@ -207,7 +211,7 @@ impl Shown {
             }
         };
         let line = Rect::from_center_size(area.center(), vec2(area.width(), 20.0));
-        let text = RichText::new(note).color(theme::TEXT);
+        let text = RichText::new(note).color(colors.text);
         ui.put(line, Label::new(text));
     }
 }

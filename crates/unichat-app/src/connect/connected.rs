@@ -202,6 +202,7 @@ impl Connected {
     }
 
     fn show_advanced(&mut self, ui: &mut Ui, backend: &dyn MessagingBackend) {
+        let colors = theme::colors(ui.visuals());
         let keys = &mut self.keys;
         let heading = ("Advanced options", settings::Titled::ByItself);
         settings::row(ui, heading, &[], 100.0, Sense::hover(), |ui| {
@@ -228,7 +229,7 @@ impl Connected {
         };
         // Darker than the card, or the fields could not be told apart from it.
         let panel = Frame::new()
-            .fill(theme::SIDEBAR)
+            .fill(colors.sidebar)
             .corner_radius(theme::CONTROL_RADIUS)
             .outer_margin(margin)
             .inner_margin(Margin::same(12));
@@ -290,6 +291,7 @@ impl Connected {
 
     /// The question before disconnecting, and what its answer does.
     fn confirm(&mut self, ctx: &Context, backend: &dyn MessagingBackend) {
+        let colors = theme::colors(&ctx.global_style().visuals);
         let Some((network, account)) = &self.asking else {
             return;
         };
@@ -305,8 +307,8 @@ impl Connected {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 cancel = ui.button("Cancel").clicked();
-                let text = RichText::new("Disconnect").color(theme::ON_ACCENT);
-                disconnect = ui.add(Button::new(text).fill(theme::WARNING)).clicked();
+                let text = RichText::new("Disconnect").color(colors.on_accent);
+                disconnect = ui.add(Button::new(text).fill(colors.warning)).clicked();
             });
         });
         if disconnect {

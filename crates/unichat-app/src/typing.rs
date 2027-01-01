@@ -26,6 +26,7 @@ pub(crate) fn line(names: &[String], conversation: &str) -> Option<String> {
 
 /// Three dots that hop in turn.
 pub(crate) fn dots(ui: &mut Ui) {
+    let colors = theme::colors(ui.visuals());
     let size = vec2(DOT * 6.0 + GAP * 2.0 + 20.0, DOT * 2.0 + LIFT + 14.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, "Typing indicator"));
@@ -34,7 +35,7 @@ pub(crate) fn dots(ui: &mut Ui) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    ui.painter().rect_filled(rect, 10.0, theme::SELECTED);
+    ui.painter().rect_filled(rect, 10.0, colors.selected);
     let time = ui.input(|input| input.time);
     for index in 0..3_u8 {
         let wave = time * std::f64::consts::TAU / 1.2 - f64::from(index) * 0.9;
@@ -42,7 +43,7 @@ pub(crate) fn dots(ui: &mut Ui) {
             rect.left() + 10.0 + DOT + (DOT * 2.0 + GAP) * f32::from(index),
             rect.bottom() - 7.0 - DOT - wave.sin().max(0.0) as f32 * LIFT,
         );
-        ui.painter().circle_filled(center, DOT, theme::MUTED_TEXT);
+        ui.painter().circle_filled(center, DOT, colors.muted_text);
     }
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_millis(100));

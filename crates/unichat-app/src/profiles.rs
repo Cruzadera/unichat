@@ -106,6 +106,7 @@ impl ProfileBar {
 
     /// The row of chips.
     pub(crate) fn show(&mut self, ui: &mut Ui, conversations: &[Conversation]) {
+        let colors = theme::colors(ui.visuals());
         let mut switch = None;
         let mut edit = None;
         ScrollArea::horizontal().id_salt("profiles").show(ui, |ui| {
@@ -141,7 +142,7 @@ impl ProfileBar {
             });
         });
         if let Some(error) = &self.error {
-            ui.label(RichText::new(error).color(theme::WARNING));
+            ui.label(RichText::new(error).color(colors.warning));
         }
         if let Some(active) = switch {
             let mut profiles = self.profiles.clone();
@@ -264,6 +265,7 @@ impl ProfileBar {
         conversations: &ConversationList,
         images: &mut Images,
     ) {
+        let colors = theme::colors(&ctx.global_style().visuals);
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -283,8 +285,8 @@ impl ProfileBar {
         // Before the dialog, which would close on the same Esc.
         search::escape(ctx, chat_search, &mut editor.search);
         let frame = Frame::new()
-            .fill(theme::SIDEBAR)
-            .stroke(Stroke::new(1.0, theme::OUTLINE))
+            .fill(colors.sidebar)
+            .stroke(Stroke::new(1.0, colors.outline))
             .corner_radius(theme::DIALOG_RADIUS)
             .inner_margin(Margin::same(22));
         let screen = ctx.content_rect().size();
@@ -301,7 +303,7 @@ impl ProfileBar {
                     "New profile"
                 };
                 let title = RichText::new(title).font(theme::semibold(18.0));
-                ui.label(title.color(theme::TEXT));
+                ui.label(title.color(colors.text));
                 // In a low window the fields scroll, and the buttons stay.
                 ScrollArea::vertical()
                     .id_salt("profile fields")
@@ -310,7 +312,7 @@ impl ProfileBar {
                     .show(ui, |ui| {
                         name_field(ui, &mut editor.draft.name);
                         if taken {
-                            ui.label(RichText::new("That name is taken.").color(theme::WARNING));
+                            ui.label(RichText::new("That name is taken.").color(colors.warning));
                         }
                         hint(ui, "Every chat of these networks");
                         ui.horizontal(|ui| {
@@ -342,10 +344,10 @@ impl ProfileBar {
                 let size = vec2(ui.available_width(), 1.0);
                 let (line, _) = ui.allocate_exact_size(size, Sense::hover());
                 ui.painter()
-                    .hline(line.x_range(), line.center().y, (1.0, theme::LINE));
+                    .hline(line.x_range(), line.center().y, (1.0, colors.line));
                 ui.horizontal(|ui| {
                     if editor.at.is_some() {
-                        let warned = |text| RichText::new(text).color(theme::WARNING);
+                        let warned = |text| RichText::new(text).color(colors.warning);
                         if editor.confirming_delete {
                             delete = ui.button(warned("Confirm delete")).clicked();
                         } else if ui.button(warned("Delete profile")).clicked() {
@@ -353,8 +355,8 @@ impl ProfileBar {
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let text = RichText::new("Save").color(theme::ON_ACCENT);
-                        let button = Button::new(text).fill(theme::ACCENT);
+                        let text = RichText::new("Save").color(colors.on_accent);
+                        let button = Button::new(text).fill(colors.accent);
                         save = ui.add_enabled(valid, button).clicked();
                         cancel = ui.button("Cancel").clicked();
                     });
@@ -445,7 +447,8 @@ fn network_chip(ui: &mut Ui, chosen: &mut Vec<Network>, network: Network, label:
 
 /// Draws an outlined pill, its accent edge and faint fill telling it is chosen.
 fn pill(ui: &mut Ui, text: &str, count: Option<&str>, selected: bool) -> Response {
-    let color = if selected { theme::ACCENT } else { theme::TEXT };
+    let colors = theme::colors(ui.visuals());
+    let color = if selected { colors.accent } else { colors.text };
     let mut job = LayoutJob::default();
     let format = |font| TextFormat::simple(font, color);
     job.append(text, 0.0, format(theme::regular(13.0)));
@@ -457,18 +460,18 @@ fn pill(ui: &mut Ui, text: &str, count: Option<&str>, selected: bool) -> Respons
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if ui.is_rect_visible(rect) {
         let fill = if selected {
-            theme::CHIP_SELECTED
+            colors.chip_selected
         } else if response.hovered() {
-            theme::HOVERED
+            colors.hovered
         } else {
             Color32::TRANSPARENT
         };
         let stroke = if response.has_focus() {
-            Stroke::new(2.0, theme::ACCENT)
+            Stroke::new(2.0, colors.accent)
         } else if selected {
-            Stroke::new(1.0, theme::ACCENT)
+            Stroke::new(1.0, colors.accent)
         } else {
-            Stroke::new(1.0, theme::OUTLINE)
+            Stroke::new(1.0, colors.outline)
         };
         let radius = CornerRadius::same(theme::CHIP_RADIUS);
         ui.painter()
@@ -480,10 +483,11 @@ fn pill(ui: &mut Ui, text: &str, count: Option<&str>, selected: bool) -> Respons
 }
 
 fn hint(ui: &mut Ui, text: &str) {
+    let colors = theme::colors(ui.visuals());
     ui.label(
         RichText::new(text)
             .font(theme::regular(12.0))
-            .color(theme::MUTED_TEXT),
+            .color(colors.muted_text),
     );
 }
 
@@ -539,6 +543,7 @@ fn chat_row(
     chosen: &mut Vec<ConversationId>,
     images: &mut Images,
 ) {
+    let colors = theme::colors(ui.visuals());
     let size = vec2(ui.available_width(), CHAT_ROW);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let mut on = chosen.contains(&conversation.id);
@@ -555,30 +560,30 @@ fn chat_row(
     let radius = CornerRadius::same(theme::BUTTON_RADIUS);
     let lit = response.hovered() || response.has_focus();
     if lit {
-        painter.rect_filled(rect, radius, theme::HOVERED);
+        painter.rect_filled(rect, radius, colors.hovered);
     }
-    let behind = if lit { theme::HOVERED } else { theme::SIDEBAR };
+    let behind = if lit { colors.hovered } else { colors.sidebar };
     let avatar = pos2(rect.left() + 14.0, rect.center().y);
     sidebar::paint_avatar(painter, avatar, 14.0, conversation, face.as_ref(), behind);
     let tick = Rect::from_center_size(pos2(rect.right() - 11.0, rect.center().y), vec2(18.0, 18.0));
     let corner = CornerRadius::same(5);
     if on {
-        painter.rect_filled(tick, corner, theme::ACCENT);
-        icons::paint(painter, tick.shrink(2.0), icons::CHECK, theme::ON_ACCENT);
+        painter.rect_filled(tick, corner, colors.accent);
+        icons::paint(painter, tick.shrink(2.0), icons::CHECK, colors.on_accent);
     } else {
-        let stroke = Stroke::new(1.0, theme::KEY_EDGE);
+        let stroke = Stroke::new(1.0, colors.key_edge);
         painter.rect_stroke(tick, corner, stroke, StrokeKind::Inside);
     }
     let name = conversation.name.replace('\n', " ");
     let font = theme::regular(14.0);
-    let mut job = LayoutJob::simple_singleline(name, font, theme::TEXT);
+    let mut job = LayoutJob::simple_singleline(name, font, colors.text);
     let left = rect.left() + 42.0;
     job.wrap = TextWrapping::truncate_at_width((tick.left() - 8.0 - left).max(0.0));
     let galley = painter.layout_job(job);
     painter.galley(
         pos2(left, rect.center().y - galley.size().y / 2.0),
         galley,
-        theme::TEXT,
+        colors.text,
     );
 }
 

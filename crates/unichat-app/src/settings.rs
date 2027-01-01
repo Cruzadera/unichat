@@ -18,6 +18,13 @@ const GROUP_SOUNDS: &str = "group_sounds";
 const MESSAGE_SOUND: &str = "message_sound";
 const MENTION_SOUND: &str = "mention_sound";
 const LIMIT_REPEATS: &str = "limit_repeats";
+const THEME: &str = "theme";
+
+const THEMES: [(ThemeChoice, &str, &str); 3] = [
+    (ThemeChoice::System, "system", "System"),
+    (ThemeChoice::Light, "light", "Light"),
+    (ThemeChoice::Dark, "dark", "Dark"),
+];
 
 const SOUNDS: [(SoundChoice, &str, &str); 3] = [
     (SoundChoice::Bundled, "bundled", "UniChat"),
@@ -41,6 +48,15 @@ pub(crate) enum SoundChoice {
     Off,
 }
 
+/// Light, dark, or as the desktop prefers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 /// Whether `value` is one that `key` can have.
 fn understood(key: &str, value: &str) -> bool {
     match key {
@@ -49,6 +65,7 @@ fn understood(key: &str, value: &str) -> bool {
         }
         MESSAGE_SOUND | MENTION_SOUND => SOUNDS.iter().any(|(_, saved, _)| *saved == value),
         LIMIT_REPEATS => LIMITS.iter().any(|(_, saved, _)| *saved == value),
+        THEME => THEMES.iter().any(|(_, saved, _)| *saved == value),
         _ => false,
     }
 }
@@ -96,17 +113,18 @@ const SWITCH: eframe::egui::Vec2 = vec2(34.0, 20.0);
 
 /// The buttons and lists of a card or a dialog, told apart from what is behind.
 pub(crate) fn control_visuals(visuals: &mut Visuals) {
+    let colors = theme::colors(visuals);
     let widgets = &mut visuals.widgets;
     let radius = CornerRadius::same(theme::BUTTON_RADIUS);
-    let edge = Stroke::new(1.0, theme::KEY_EDGE);
+    let edge = Stroke::new(1.0, colors.key_edge);
     for (widget, stroke) in [
         (&mut widgets.inactive, Stroke::NONE),
         (&mut widgets.hovered, edge),
         (&mut widgets.active, edge),
         (&mut widgets.open, edge),
     ] {
-        widget.bg_fill = theme::CONTROL_HOVERED;
-        widget.weak_bg_fill = theme::CONTROL_HOVERED;
+        widget.bg_fill = colors.control_hovered;
+        widget.weak_bg_fill = colors.control_hovered;
         widget.bg_stroke = stroke;
         widget.corner_radius = radius;
     }
@@ -114,17 +132,18 @@ pub(crate) fn control_visuals(visuals: &mut Visuals) {
 
 /// A group of settings: its title and, under it, a card of rows.
 pub(crate) fn card(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
+    let colors = theme::colors(ui.visuals());
     ui.horizontal(|ui| {
         ui.add_space(4.0);
         ui.label(
             RichText::new(title)
                 .font(theme::bold(12.0))
-                .color(theme::ACCENT),
+                .color(colors.accent),
         );
     });
     ui.add_space(4.0);
     Frame::new()
-        .fill(theme::FIELD)
+        .fill(colors.field)
         .corner_radius(theme::GROUP_RADIUS)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -139,10 +158,11 @@ pub(crate) fn card(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
 
 /// The line between two rows of a card.
 pub(crate) fn divider(ui: &mut Ui) {
+    let colors = theme::colors(ui.visuals());
     let size = vec2(ui.available_width(), 1.0);
     let (line, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter()
-        .hline(line.x_range(), line.center().y, (1.0, theme::OUTLINE));
+        .hline(line.x_range(), line.center().y, (1.0, colors.outline));
 }
 
 /// Who tells a screen reader the title of a row.
@@ -164,16 +184,17 @@ pub(crate) fn row(
     sense: Sense,
     control: impl FnOnce(&mut Ui),
 ) -> Response {
+    let colors = theme::colors(ui.visuals());
     let width = ui.available_width();
     let text_width = (width - 3.0 * PADDING - room).max(60.0);
     let layout = |text: &str, size, color| {
         ui.painter()
             .layout(text.into(), theme::regular(size), color, text_width)
     };
-    let title = layout(title, 14.0, theme::TEXT);
+    let title = layout(title, 14.0, colors.text);
     let help: Vec<_> = help
         .iter()
-        .map(|line| layout(line, 12.0, theme::MUTED_TEXT))
+        .map(|line| layout(line, 12.0, colors.muted_text))
         .collect();
     let text_height = title.size().y + help.iter().map(|line| line.size().y).sum::<f32>();
     let height = (text_height + 8.0).max(ROW_HEIGHT);
@@ -183,7 +204,7 @@ pub(crate) fn row(
     let mut top = rect.center().y - text_height / 2.0;
     if titled == Titled::ByControl {
         ui.painter()
-            .galley(pos2(left, top), title.clone(), theme::TEXT);
+            .galley(pos2(left, top), title.clone(), colors.text);
         top += title.size().y;
     }
     let text = Rect::from_min_size(pos2(left, top), vec2(text_width, text_height));
@@ -204,6 +225,7 @@ pub(crate) fn row(
 
 /// A row that turns `on` on and off; the whole of it is the switch.
 pub(crate) fn switch(ui: &mut Ui, title: &str, help: &[&str], on: &mut bool) -> Response {
+    let colors = theme::colors(ui.visuals());
     let enabled = ui.is_enabled();
     let title_of = (title, Titled::ByControl);
     let mut response = row(ui, title_of, help, SWITCH.x, Sense::click(), |_| {});
@@ -218,11 +240,11 @@ pub(crate) fn switch(ui: &mut Ui, title: &str, help: &[&str], on: &mut bool) -> 
         SWITCH,
     );
     let (fill, knob, at) = if *on {
-        (theme::ACCENT, theme::ON_ACCENT, track.right() - 10.0)
+        (colors.accent, colors.on_accent, track.right() - 10.0)
     } else {
         (
-            theme::CONTROL_HOVERED,
-            theme::MUTED_TEXT,
+            colors.control_hovered,
+            colors.muted_text,
             track.left() + 10.0,
         )
     };
@@ -230,7 +252,7 @@ pub(crate) fn switch(ui: &mut Ui, title: &str, help: &[&str], on: &mut bool) -> 
     painter.rect_filled(track, CornerRadius::same(10), fill);
     painter.circle_filled(pos2(at, track.center().y), 7.0, knob);
     if response.has_focus() {
-        let stroke = Stroke::new(1.5, theme::ACCENT);
+        let stroke = Stroke::new(1.5, colors.accent);
         let around = track.expand(3.0);
         painter.rect_stroke(around, CornerRadius::same(13), stroke, StrokeKind::Inside);
     }
@@ -271,6 +293,7 @@ pub(crate) struct Settings {
     pub(crate) message_sound: SoundChoice,
     pub(crate) mention_sound: SoundChoice,
     pub(crate) limit_repeats: RepeatLimit,
+    pub(crate) theme: ThemeChoice,
     /// Starting at login; `None` where it cannot be offered.
     pub(crate) startup: Option<Startup>,
     /// Why the last change could not be saved.
@@ -333,6 +356,7 @@ impl Settings {
             message_sound: choice(text, MESSAGE_SOUND, &SOUNDS),
             mention_sound: choice(text, MENTION_SOUND, &SOUNDS),
             limit_repeats: choice(text, LIMIT_REPEATS, &LIMITS),
+            theme: choice(text, THEME, &THEMES),
             path,
             send_read_receipts,
             send_typing,
@@ -384,6 +408,9 @@ impl Settings {
             let limit = saved_as(&self.limit_repeats, &LIMITS);
             text += &format!("{LIMIT_REPEATS}={limit}\n");
         }
+        if self.theme != ThemeChoice::default() {
+            text += &format!("{THEME}={}\n", saved_as(&self.theme, &THEMES));
+        }
         let saved = path
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
@@ -404,6 +431,7 @@ impl Settings {
         ui: &mut Ui,
         profiles: impl Iterator<Item = &'a str>,
     ) -> Option<Sound> {
+        let colors = theme::colors(ui.visuals());
         let mut changed = false;
         card(ui, "Privacy", |ui| {
             let mut help = vec!["Let people see when you read their messages."];
@@ -474,11 +502,27 @@ impl Settings {
             self.save();
         }
         if let Some(error) = &self.error {
-            ui.add(Label::new(RichText::new(error).color(theme::WARNING)).wrap());
+            ui.add(Label::new(RichText::new(error).color(colors.warning)).wrap());
             ui.add_space(8.0);
         }
         if let Some(startup) = &mut self.startup {
             startup.show(ui, profiles);
+        }
+        let mut chosen = false;
+        card(ui, "Appearance", |ui| {
+            row(
+                ui,
+                ("Theme", Titled::ByControl),
+                &[],
+                140.0,
+                Sense::hover(),
+                |ui| {
+                    chosen = pick(ui, "Theme", &mut self.theme, &THEMES);
+                },
+            );
+        });
+        if chosen {
+            self.save();
         }
         heard
     }
@@ -517,6 +561,24 @@ mod tests {
         assert_eq!(kept.message_sound, SoundChoice::System);
         assert_eq!(kept.mention_sound, SoundChoice::Off);
         assert_eq!(kept.limit_repeats, RepeatLimit::Groups);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_theme_is_kept_and_the_default_left_out() {
+        let directory = env::temp_dir().join(format!("unichat-theme-{}", std::process::id()));
+        let path = directory.join("settings.conf");
+        let mut settings = Settings::load(Some(path.clone()));
+        assert_eq!(settings.theme, ThemeChoice::System);
+        settings.save();
+        assert!(!fs::read_to_string(&path).unwrap().contains("theme"));
+        for chosen in [ThemeChoice::Light, ThemeChoice::Dark] {
+            settings.theme = chosen;
+            settings.save();
+            let kept = Settings::load(Some(path.clone()));
+            assert_eq!(kept.theme, chosen);
+            assert!(kept.send_read_receipts && kept.notifications);
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

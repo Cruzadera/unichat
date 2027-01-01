@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{Key, Modifiers, accesskit::Role};
+use eframe::egui::{Key, Modifiers, Theme, accesskit::Role};
 use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
@@ -23,6 +23,7 @@ use unichat_core::{Secret, SecretStore, SecretStoreError};
 use super::*;
 use crate::{
     accounts::{MatrixAccounts, SyntheticAccounts},
+    appearance::DesktopTheme,
     migrate::{Migration, OldService, Was},
     own_backend::{OwnBackend, Service},
     theme,
@@ -101,6 +102,88 @@ fn window_importing(accounts: Arc<dyn Accounts>, source: Option<PathBuf>) -> Win
             },
             None,
         )
+}
+
+/// A window over invented conversations, with its settings at `settings`, on
+/// a desktop that prefers `desktop`.
+fn themed_window(settings: PathBuf, desktop: DesktopTheme) -> Window {
+    crate::app::tests::plain_emoji();
+    let mut themed = false;
+    Harness::builder()
+        .allow_missing_glyphs()
+        .with_size([900.0, 720.0])
+        .build_ui_state(
+            move |ui, shell: &mut Option<Shell>| {
+                if !themed {
+                    theme::install(ui.ctx());
+                    themed = true;
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let shell = shell.get_or_insert_with(|| {
+                    let accounts = Arc::new(SyntheticAccounts);
+                    Shell::new(ui.ctx(), accounts, Some(settings.clone()))
+                        .following(desktop.clone())
+                });
+                shell.receive();
+                shell.show(ui);
+            },
+            None,
+        )
+}
+
+fn choose_theme(window: &mut Window, choice: &str) {
+    wait_for(window, "Settings");
+    if window.query_by_label("Close settings").is_none() {
+        press_button(window, "Settings");
+    }
+    // Only a pointer closes the list, so it may still be open.
+    if window.query_by_label(choice).is_none() {
+        window
+            .get_by_role_and_label(Role::ComboBox, "Theme")
+            .click_accesskit();
+        wait_for(window, choice);
+    }
+    window.get_by_label(choice).click_accesskit();
+    window.step();
+    window.step();
+}
+
+#[test]
+fn the_theme_chosen_in_settings_applies_at_once_and_is_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("settings.conf");
+    let mut window = themed_window(path.clone(), DesktopTheme::default());
+    window.step();
+    window.step();
+    assert_eq!(window.ctx.theme(), Theme::Dark);
+    choose_theme(&mut window, "Light");
+    assert_eq!(window.ctx.theme(), Theme::Light);
+    drop(window);
+
+    let mut window = themed_window(path, DesktopTheme::default());
+    wait_for(&mut window, "Settings");
+    assert_eq!(window.ctx.theme(), Theme::Light);
+    choose_theme(&mut window, "Dark");
+    assert_eq!(window.ctx.theme(), Theme::Dark);
+}
+
+#[test]
+fn the_system_choice_follows_the_desktop_and_the_others_do_not() {
+    let directory = tempfile::tempdir().unwrap();
+    let desktop = DesktopTheme::default();
+    let mut window = themed_window(directory.path().join("settings.conf"), desktop.clone());
+    wait_for(&mut window, "Settings");
+    for preferred in [Theme::Light, Theme::Dark, Theme::Light] {
+        desktop.set(preferred);
+        window.step();
+        window.step();
+        assert_eq!(window.ctx.theme(), preferred);
+    }
+    choose_theme(&mut window, "Dark");
+    assert_eq!(window.ctx.theme(), Theme::Dark);
+    choose_theme(&mut window, "System");
+    assert_eq!(window.ctx.theme(), Theme::Light);
 }
 
 /// Clicks a button as a screen reader does: Settings is taller than the

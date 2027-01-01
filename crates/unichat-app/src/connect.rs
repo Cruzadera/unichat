@@ -438,6 +438,7 @@ impl Connect {
     /// Draws the screen over the whole window; `can_migrate` when TuiMessenger
     /// has accounts that could be moved instead.
     pub(crate) fn show(&mut self, ui: &mut Ui, backend: &dyn MessagingBackend, can_migrate: bool) {
+        let colors = theme::colors(ui.visuals());
         let mut asked = None;
         if !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
@@ -454,8 +455,8 @@ impl Connect {
                 let column = Layout::top_down(Align::Min);
                 ui.allocate_ui_with_layout(vec2(width, 0.0), column, |ui| {
                     let card = Frame::new()
-                        .fill(theme::SIDEBAR)
-                        .stroke(Stroke::new(1.0, theme::LINE))
+                        .fill(colors.sidebar)
+                        .stroke(Stroke::new(1.0, colors.line))
                         .corner_radius(theme::DIALOG_RADIUS)
                         .inner_margin(Margin::same(MARGIN));
                     card.show(ui, |ui| {
@@ -617,6 +618,7 @@ impl Login {
 }
 
 fn show_login(ui: &mut Ui, login: &mut Login, by_qr: bool, by_phone: bool) -> Option<Asked> {
+    let colors = theme::colors(ui.visuals());
     let mut asked = None;
     let name = title(&login.network);
     heading(ui, &format!("Connect {name}"));
@@ -658,7 +660,7 @@ fn show_login(ui: &mut Ui, login: &mut Login, by_qr: bool, by_phone: bool) -> Op
             );
             let code = RichText::new(code.expose())
                 .font(theme::monospace(28.0))
-                .color(theme::ACCENT);
+                .color(colors.accent);
             ui.label(code);
             muted(ui, "Waiting for your phone…");
         }
@@ -698,6 +700,7 @@ fn show_login(ui: &mut Ui, login: &mut Login, by_qr: bool, by_phone: bool) -> Op
 
 /// The values a login asks for; true when they are to be sent.
 fn show_form(ui: &mut Ui, form: &mut Form) -> bool {
+    let colors = theme::colors(ui.visuals());
     let password = form
         .fields
         .iter()
@@ -723,7 +726,7 @@ fn show_form(ui: &mut Ui, form: &mut Form) -> bool {
                 .zip(&mut form.reveal);
             for (index, ((field, value), reveal)) in fields.enumerate() {
                 if let LoginFieldKind::Choice(choices) = &field.kind {
-                    ui.label(RichText::new(&field.name).color(theme::MUTED_TEXT));
+                    ui.label(RichText::new(&field.name).color(colors.muted_text));
                     ComboBox::from_id_salt(field_id(&field.id))
                         .selected_text(value.as_str())
                         .show_ui(ui, |ui| {
@@ -828,28 +831,33 @@ fn retry(ui: &mut Ui, label: &str, network: &str, flow: &str) -> Option<Asked> {
 }
 
 fn heading(ui: &mut Ui, text: &str) {
+    let colors = theme::colors(ui.visuals());
     let text = RichText::new(text)
         .font(theme::semibold(20.0))
-        .color(theme::TEXT);
+        .color(colors.text);
     ui.add(Label::new(text).wrap());
 }
 
 fn muted(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).color(theme::MUTED_TEXT)).wrap());
+    let colors = theme::colors(ui.visuals());
+    ui.add(Label::new(RichText::new(text).color(colors.muted_text)).wrap());
 }
 
 fn small(ui: &mut Ui, text: &str) {
+    let colors = theme::colors(ui.visuals());
     let text = RichText::new(text).font(theme::regular(12.0));
-    ui.add(Label::new(text.color(theme::MUTED_TEXT)).wrap());
+    ui.add(Label::new(text.color(colors.muted_text)).wrap());
 }
 
 fn warning(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).color(theme::WARNING)).wrap());
+    let colors = theme::colors(ui.visuals());
+    ui.add(Label::new(RichText::new(text).color(colors.warning)).wrap());
 }
 
 /// A button drawn as its text alone.
 fn link(ui: &mut Ui, text: &str) -> bool {
-    let text = RichText::new(text).color(theme::ACCENT);
+    let colors = theme::colors(ui.visuals());
+    let text = RichText::new(text).color(colors.accent);
     ui.add(Button::new(text).frame(false)).clicked()
 }
 

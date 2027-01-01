@@ -13,6 +13,7 @@ pub(crate) struct Logout {
 impl Logout {
     /// The account group of Settings; `has_session` when there is one to end.
     pub(crate) fn show(&mut self, ui: &mut Ui, user: &str, has_session: bool) {
+        let colors = theme::colors(ui.visuals());
         let help: &[&str] = if has_session {
             &["Asks for confirmation first."]
         } else {
@@ -21,7 +22,7 @@ impl Logout {
         settings::card(ui, "Account", |ui| {
             let title = (user, settings::Titled::ByItself);
             settings::row(ui, title, help, 100.0, Sense::hover(), |ui| {
-                let text = RichText::new("Log out…").color(theme::WARNING);
+                let text = RichText::new("Log out…").color(colors.warning);
                 if has_session && ui.button(text).clicked() {
                     self.asking = true;
                 }
@@ -36,6 +37,7 @@ impl Logout {
 
     /// The question; true once the owner answers that the session is to end.
     pub(crate) fn confirm(&mut self, ctx: &Context, own_backend: bool) -> bool {
+        let colors = theme::colors(&ctx.global_style().visuals);
         if !self.asking {
             return false;
         }
@@ -52,8 +54,8 @@ impl Logout {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 cancel = ui.button("Cancel").clicked();
-                let text = RichText::new("Log out").color(theme::ON_ACCENT);
-                log_out = ui.add(Button::new(text).fill(theme::WARNING)).clicked();
+                let text = RichText::new("Log out").color(colors.on_accent);
+                log_out = ui.add(Button::new(text).fill(colors.warning)).clicked();
             });
         });
         if log_out || cancel || modal.should_close() {

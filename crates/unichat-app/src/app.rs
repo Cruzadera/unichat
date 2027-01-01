@@ -43,7 +43,7 @@ use crate::{
     profiles::ProfileBar,
     save::Saves,
     search,
-    settings::Settings,
+    settings::{Settings, ThemeChoice},
     sidebar::{self, RowAction},
     startup::{LoginEntry, Startup},
     theme,
@@ -168,6 +168,11 @@ impl UniChatApp {
             writing: Writing::default(),
             connect: Connect::new(own_backend),
         })
+    }
+
+    /// The theme chosen in Settings.
+    pub(crate) fn theme_choice(&self) -> ThemeChoice {
+        self.settings.theme
     }
 
     /// The backend ended the session.
@@ -519,6 +524,7 @@ impl UniChatApp {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
+        let colors = theme::colors(ui.visuals());
         if self.connect.is_open() {
             self.show_connect(ui);
             return;
@@ -541,7 +547,7 @@ impl UniChatApp {
         }
         let page = self.in_settings || self.open_one().is_some();
         let sidebar = Frame::new()
-            .fill(theme::SIDEBAR)
+            .fill(colors.sidebar)
             .inner_margin(Margin::same(10));
         if narrow && !page {
             CentralPanel::default()
@@ -559,7 +565,7 @@ impl UniChatApp {
                     .show(ui, |ui| self.show_sidebar(ui, false));
             }
             CentralPanel::default()
-                .frame(Frame::new().fill(theme::CONTENT))
+                .frame(Frame::new().fill(colors.content))
                 .show(ui, |ui| {
                     if self.in_settings {
                         self.show_settings(ui, narrow);
@@ -635,8 +641,9 @@ impl UniChatApp {
 
     /// The screen to connect chat networks, which takes the whole window.
     fn show_connect(&mut self, ui: &mut Ui) {
+        let colors = theme::colors(ui.visuals());
         let frame = Frame::new()
-            .fill(theme::CONTENT)
+            .fill(colors.content)
             .inner_margin(Margin::same(16));
         CentralPanel::default().frame(frame).show(ui, |ui| {
             if let Some(warning) = connection_warning(self.connection) {
@@ -747,6 +754,7 @@ impl UniChatApp {
     }
 
     fn show_settings(&mut self, ui: &mut Ui, narrow: bool) {
+        let colors = theme::colors(ui.visuals());
         header::bar(ui, "settings header", if narrow { 8 } else { 16 }, |ui| {
             let size = vec2(ui.available_width(), 52.0);
             ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
@@ -755,7 +763,7 @@ impl UniChatApp {
                     self.in_settings = false;
                 }
                 let title = RichText::new("Settings").font(theme::semibold(18.0));
-                ui.label(title.color(theme::TEXT));
+                ui.label(title.color(colors.text));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if icons::button(ui, icons::CLOSE, "Close settings", 34.0).clicked() {
                         self.in_settings = false;
@@ -795,11 +803,12 @@ impl UniChatApp {
     }
 
     fn show_sidebar(&mut self, ui: &mut Ui, alone: bool) {
+        let colors = theme::colors(ui.visuals());
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new("UniChat")
                     .font(theme::bold(20.0))
-                    .color(theme::TEXT),
+                    .color(colors.text),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icons::button(ui, icons::GEAR, "Settings", 34.0).clicked() {
@@ -814,7 +823,7 @@ impl UniChatApp {
             });
         });
         for notice in self.notice.iter().chain(&self.down) {
-            ui.add(Label::new(RichText::new(notice).color(theme::WARNING)).wrap());
+            ui.add(Label::new(RichText::new(notice).color(colors.warning)).wrap());
         }
         ui.add_space(6.0);
         if let Some(warning) = connection_warning(self.connection) {
@@ -837,7 +846,7 @@ impl UniChatApp {
         shown.retain(|conversation| self.profiles.shows(conversation));
         self.pins.sort(&mut shown);
         if let Some(error) = &self.pins.error {
-            ui.label(RichText::new(error).color(theme::WARNING));
+            ui.label(RichText::new(error).color(colors.warning));
         }
         if shown.is_empty() {
             self.show_empty_list(ui, alone);
@@ -1129,17 +1138,18 @@ fn connection_warning(connection: ConnectionState) -> Option<&'static str> {
 
 /// An outlined warning across the sidebar.
 fn show_banner(ui: &mut Ui, text: &str) {
+    let colors = theme::colors(ui.visuals());
     Frame::new()
-        .stroke(Stroke::new(1.0, theme::WARNING))
+        .stroke(Stroke::new(1.0, colors.warning))
         .corner_radius(theme::CONTROL_RADIUS)
         .inner_margin(Margin::symmetric(11, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let (area, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                icons::paint(ui.painter(), area, icons::PLUG, theme::WARNING);
+                icons::paint(ui.painter(), area, icons::PLUG, colors.warning);
                 let text = RichText::new(text).font(theme::regular(13.0));
-                ui.add(Label::new(text.color(theme::WARNING)).wrap());
+                ui.add(Label::new(text.color(colors.warning)).wrap());
             });
         });
 }

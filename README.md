@@ -33,7 +33,7 @@ On other distributions there is an AppImage, which includes no backend: it needs
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts, and a [light and a dark theme](#themes).
 - **Missing:** deleting from UniChat, and playing video or audio in the window.
 - **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
@@ -50,6 +50,12 @@ Limits:
 - Clicking a notification opens the chat, but Wayland does not let an open window take the focus: the desktop only marks it in the taskbar.
 - Only the latest 32 chats notified can still be clicked or cleared, and quitting leaves the notifications on the desktop.
 - The first notification of a chat may come without its picture, while it is downloaded.
+
+## Themes
+
+Under **Settings → Appearance**, **Theme** is **System**, **Light** or **Dark**, and changes at once. **System**, the default, follows the desktop's preference as the XDG settings portal tells it; a desktop that says it has none gets the light theme, and one without the portal the dark one. A picture seen large is on black in either theme.
+
+- Not tried yet in a real window on a light desktop: the screens were checked as rendered by the tests.
 
 ## Editing messages
 

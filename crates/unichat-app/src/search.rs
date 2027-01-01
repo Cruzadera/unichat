@@ -44,13 +44,14 @@ pub(crate) fn escape(ctx: &Context, id: Id, query: &mut String) {
 /// A rounded bar of `height` for the field `id` and what goes with it, outlined
 /// in the accent while the field has the focus.
 pub(crate) fn bar(ui: &mut Ui, id: Id, radius: u8, height: f32, contents: impl FnOnce(&mut Ui)) {
+    let colors = theme::colors(ui.visuals());
     let edge = if ui.memory(|memory| memory.has_focus(id)) {
-        theme::ACCENT
+        colors.accent
     } else {
-        theme::FIELD
+        colors.field
     };
     let bar = Frame::new()
-        .fill(theme::FIELD)
+        .fill(colors.field)
         .stroke(Stroke::new(1.0, edge))
         .corner_radius(radius)
         .inner_margin(Margin::symmetric(11, 0));
@@ -73,9 +74,10 @@ pub(crate) fn field(
     name: &str,
     shortcut: Option<&str>,
 ) {
+    let colors = theme::colors(ui.visuals());
     bar(ui, id, theme::SEARCH_RADIUS, HEIGHT, |ui| {
         let (area, _) = ui.allocate_exact_size(Vec2::splat(ICON), Sense::hover());
-        icons::paint(ui.painter(), area, icons::SEARCH, theme::MUTED_TEXT);
+        icons::paint(ui.painter(), area, icons::SEARCH, colors.muted_text);
         let spacing = ui.spacing().item_spacing.x;
         let width = (ui.available_width() - TRAILING - spacing).max(0.0);
         let edit = TextEdit::singleline(query)
@@ -103,16 +105,17 @@ pub(crate) fn field(
 
 /// The keys of a shortcut, drawn as one.
 fn keycap(ui: &mut Ui, keys: &str) {
+    let colors = theme::colors(ui.visuals());
     let font = theme::regular(11.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(keys.into(), font, theme::MUTED_TEXT);
+        .layout_no_wrap(keys.into(), font, colors.muted_text);
     let size = galley.size() + vec2(10.0, 2.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     composer::name(ui, &response, Role::Label, keys);
-    let edge = Stroke::new(1.0, theme::KEY_EDGE);
+    let edge = Stroke::new(1.0, colors.key_edge);
     ui.painter()
         .rect_stroke(rect, CornerRadius::same(5), edge, StrokeKind::Inside);
     let corner = rect.center() - galley.size() / 2.0;
-    ui.painter().galley(corner, galley, theme::MUTED_TEXT);
+    ui.painter().galley(corner, galley, colors.muted_text);
 }

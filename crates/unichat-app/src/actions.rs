@@ -42,6 +42,7 @@ pub(crate) fn menu(
 
 /// The quick reactions, the owner's marked, and the way to all the others.
 fn quick(ui: &mut Ui, message: &Message, action: &mut Option<Action>) {
+    let colors = theme::colors(ui.visuals());
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for emoji in QUICK {
@@ -52,7 +53,7 @@ fn quick(ui: &mut Ui, message: &Message, action: &mut Option<Action>) {
             let response = composer::cell(ui, emoji);
             composer::name(ui, &response, Role::Button, emoji);
             if own {
-                let ring = (1.5, theme::ACCENT);
+                let ring = (1.5, colors.accent);
                 ui.painter()
                     .circle_stroke(response.rect.center(), 15.0, ring);
             }
@@ -83,6 +84,7 @@ pub(crate) fn beside(
     bubble: Rect,
     action: &mut Option<Action>,
 ) {
+    let colors = theme::colors(ui.visuals());
     let id = ui.scope_id().with(("beside", message.id.as_str()));
     let choosing = id.with("quick");
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), bubble.y_range());
@@ -102,7 +104,7 @@ pub(crate) fn beside(
         let response = ui.interact(area, id.with(name), Sense::click());
         if response.hovered() {
             ui.painter()
-                .circle_filled(area.center(), 13.0, theme::SELECTED);
+                .circle_filled(area.center(), 13.0, colors.selected);
         }
         fastframe_emoji::paint_cluster(ui, icon, area.shrink(5.0));
         composer::name(ui, &response, Role::Button, name);

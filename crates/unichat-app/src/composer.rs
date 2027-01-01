@@ -242,6 +242,7 @@ impl Composer {
         members: &[Member],
         last: Option<&Message>,
     ) -> Option<Outgoing> {
+        let colors = theme::colors(ui.visuals());
         let mut resend = self.show_failed(ui, conversation);
         let id = Id::unique(("composer", conversation.as_str()));
         // Before the field sees it, and before the files are listed.
@@ -306,7 +307,7 @@ impl Composer {
         let field_height = id.with("height");
         let height = ui.data(|data| data.get_temp(field_height).unwrap_or(ROW_HEIGHT));
         let bar = Frame::new()
-            .fill(theme::FIELD)
+            .fill(colors.field)
             .corner_radius(theme::BAR_RADIUS)
             .inner_margin(Margin::symmetric(6, 5));
         bar.show(ui, |ui| {
@@ -333,7 +334,7 @@ impl Composer {
                             let mut hint = LayoutJob::simple_singleline(
                                 "Write a message".into(),
                                 theme::regular(14.5),
-                                theme::MUTED_TEXT,
+                                colors.muted_text,
                             );
                             let room = width - f32::from(margin.left + margin.right);
                             hint.wrap = TextWrapping::truncate_at_width(room.max(0.0));
@@ -440,11 +441,12 @@ impl Composer {
     }
 
     fn show_unreacted(&mut self, ui: &mut Ui, conversation: &ConversationId) {
+        let colors = theme::colors(ui.visuals());
         let Some(error) = self.unreacted.get(conversation) else {
             return;
         };
         let text = format!("Reaction not sent ({error})");
-        ui.add(Label::new(RichText::new(text).color(theme::WARNING)).truncate());
+        ui.add(Label::new(RichText::new(text).color(colors.warning)).truncate());
         if ui.button("Dismiss").clicked() {
             self.unreacted.remove(conversation);
         }
@@ -497,6 +499,7 @@ impl Composer {
     /// Lists the texts of `conversation` that were not sent, and returns one to
     /// send again.
     fn show_failed(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Outgoing> {
+        let colors = theme::colors(ui.visuals());
         let mut resend = None;
         let mut discard = None;
         ScrollArea::vertical()
@@ -511,7 +514,7 @@ impl Composer {
                         "Not sent"
                     };
                     let text = format!("{what} ({}): {}", failed.error, failed.body);
-                    ui.add(Label::new(RichText::new(text).color(theme::WARNING)).truncate());
+                    ui.add(Label::new(RichText::new(text).color(colors.warning)).truncate());
                     ui.horizontal(|ui| {
                         if ui.button("Send again").clicked() {
                             resend = Some(index);
@@ -541,21 +544,22 @@ impl Composer {
 /// A message quoted above the field, named `label`, and whether its `close`
 /// button was pressed.
 fn quoted(ui: &mut Ui, title: &str, text: &str, label: &str, close: &str) -> bool {
+    let colors = theme::colors(ui.visuals());
     let mut closed = false;
     ui.horizontal(|ui| {
         let block = ui.vertical(|ui| {
             ui.set_width((ui.available_width() - 40.0).max(0.0));
             ui.indent("quoted", |ui| {
                 let title = RichText::new(title).font(theme::semibold(12.5));
-                ui.add(Label::new(title.color(theme::ACCENT)).truncate());
+                ui.add(Label::new(title.color(colors.accent)).truncate());
                 let text = RichText::new(text).font(theme::regular(12.5));
-                ui.add(Label::new(text.color(theme::MUTED_TEXT)).truncate());
+                ui.add(Label::new(text.color(colors.muted_text)).truncate());
             });
         });
         let area = block.response.rect;
         let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
         ui.painter()
-            .rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+            .rect_filled(bar, CornerRadius::same(2), colors.accent);
         let id = ui.scope_id().with("quoted");
         let response = ui.interact(area, id, Sense::hover());
         name(ui, &response, Role::Label, label);
@@ -615,11 +619,12 @@ pub(crate) fn emoji_list(ui: &mut Ui, search: &mut String) -> Option<&'static st
 
 /// One emoji of the picker, all of them the same size.
 pub(crate) fn cell(ui: &mut Ui, emoji: &str) -> Response {
+    let colors = theme::colors(ui.visuals());
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(CELL), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), theme::SELECTED);
+                .rect_filled(rect, CornerRadius::same(6), colors.selected);
         }
         fastframe_emoji::paint_cluster(ui, emoji, rect.shrink(4.0));
     }

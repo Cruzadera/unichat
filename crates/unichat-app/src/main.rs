@@ -3,6 +3,7 @@
 mod accounts;
 mod actions;
 mod app;
+mod appearance;
 mod attach;
 mod bubble;
 mod composer;
@@ -142,7 +143,8 @@ fn run(
                     .with_tray(Some(tray::Desktop::spawn(&cc.egui_ctx)))
                     .caching_in(cache)
                     .starting_with(startup.0, startup.1)
-                    .importing_from(import),
+                    .importing_from(import)
+                    .following(appearance::DesktopTheme::watch(&cc.egui_ctx)),
             ))
         }),
     )
