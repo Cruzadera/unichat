@@ -123,6 +123,8 @@ pub struct Message {
     /// The text with its formatting. Empty for unformatted messages.
     pub spans: Vec<Span>,
     pub attachments: Vec<Attachment>,
+    /// The place the message shares.
+    pub location: Option<Location>,
     pub reactions: Vec<Reaction>,
     /// The message this one answers.
     pub reply: Option<Reply>,
@@ -190,6 +192,8 @@ pub enum ChangeKind {
         preview: Option<LinkPreview>,
         /// Nothing anyone wrote changed, as when a preview arrives late.
         hidden: bool,
+        /// The new place, when a shared location is what was edited.
+        location: Option<Location>,
     },
     Reaction {
         emoji: String,
@@ -220,7 +224,9 @@ impl Message {
 
     /// The body or, when it is blank, the first attachment's file name.
     pub fn preview(&self) -> MessagePreview {
-        let text = if self.body.trim().is_empty() {
+        let text = if let Some(location) = &self.location {
+            location.label()
+        } else if self.body.trim().is_empty() {
             self.attachments
                 .first()
                 .map(|attachment| match attachment.kind {
@@ -236,6 +242,63 @@ impl Message {
             text,
             sent_at: self.sent_at,
         }
+    }
+}
+
+/// A place shared in a conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Location {
+    /// Absent when what was sent cannot be read.
+    pub position: Option<Position>,
+    /// Empty when the message does not say.
+    pub name: String,
+    /// Empty when the message does not say.
+    pub address: String,
+    /// Shared while the sender moves.
+    pub live: bool,
+    /// The picture of the map the sender's app sent with it. Maps are never
+    /// fetched from elsewhere: that would tell their provider the place.
+    pub preview: Option<AttachmentId>,
+}
+
+impl Location {
+    /// What the conversation list, notifications and quotes say of it.
+    pub fn label(&self) -> String {
+        match (self.live, self.name.as_str()) {
+            (true, _) => "Live location".into(),
+            (false, "") => "Location".into(),
+            (false, name) => format!("Location: {name}"),
+        }
+    }
+}
+
+/// A point on Earth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Position {
+    /// In millionths of a degree.
+    latitude: i32,
+    longitude: i32,
+}
+
+impl Position {
+    /// `None` for what is not a point on Earth.
+    pub fn new(latitude: f64, longitude: f64) -> Option<Self> {
+        let millionths = |degrees: f64, most: f64| {
+            // Neither infinities nor NaN are within any limit.
+            (degrees.abs() <= most).then(|| (degrees * 1e6).round() as i32)
+        };
+        Some(Self {
+            latitude: millionths(latitude, 90.0)?,
+            longitude: millionths(longitude, 180.0)?,
+        })
+    }
+
+    pub fn latitude(self) -> f64 {
+        f64::from(self.latitude) / 1e6
+    }
+
+    pub fn longitude(self) -> f64 {
+        f64::from(self.longitude) / 1e6
     }
 }
 

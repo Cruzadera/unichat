@@ -22,6 +22,7 @@ fn own() -> Message {
         is_text: true,
         edited: false,
         link_preview: None,
+        location: None,
         deleted: false,
     }
 }

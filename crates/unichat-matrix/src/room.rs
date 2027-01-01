@@ -8,13 +8,13 @@ use serde::Deserialize;
 use serde_json::Value;
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ContactId,
-    Conversation, ConversationId, DELETED_TEXT, DomainEvent, LinkPreview, Member, Mention, Message,
-    MessageId, MessagePreview, Network, Pinned, Reply, Timestamp, mentions_in,
+    Conversation, ConversationId, DELETED_TEXT, DomainEvent, LinkPreview, Location, Member,
+    Mention, Message, MessageId, MessagePreview, Network, Pinned, Reply, Timestamp, mentions_in,
 };
 
 use crate::{
     api::JoinedRoom,
-    html,
+    html, location,
     unread::{Kind, Unread},
 };
 
@@ -220,7 +220,12 @@ impl Room {
         change: &Change,
     ) -> Option<DomainEvent> {
         match &change.kind {
-            ChangeKind::Edit { body, spans, .. } if event.sender == owner => {
+            ChangeKind::Edit {
+                body,
+                spans,
+                location: None,
+                ..
+            } if event.sender == owner => {
                 if self.edits.len() == OWN_KEPT {
                     self.edits.pop_front();
                 }
@@ -256,10 +261,13 @@ impl Room {
             return;
         };
         match &change.kind {
-            ChangeKind::Edit { body, .. }
+            ChangeKind::Edit { body, location, .. }
                 if latest.id == change.target && latest.sender == change.sender =>
             {
-                latest.edits.push((change.id.clone(), body.clone()));
+                let text = location
+                    .as_ref()
+                    .map_or_else(|| body.clone(), Location::label);
+                latest.edits.push((change.id.clone(), text));
             }
             ChangeKind::Removal if latest.id == change.target => latest.deleted = true,
             // Only an edit is listed here: a refusal takes back nothing else.
@@ -414,10 +422,11 @@ fn pinned(content: &Value) -> Vec<Pinned> {
                 let value = detail.and_then(|detail| detail[field].as_str());
                 value.unwrap_or_default().trim().to_owned()
             };
+            let body = text("body");
             Pinned {
                 id: MessageId::new(id),
                 sender_name: text("sender_name"),
-                text: text("body"),
+                text: location::pinned_text(&body).unwrap_or(body),
             }
         })
         .collect();
@@ -426,7 +435,7 @@ fn pinned(content: &Value) -> Vec<Pinned> {
 }
 
 /// The address of a picture on the backend, when `content` names one.
-fn picture(content: &Value, field: &str) -> Option<String> {
+pub(crate) fn picture(content: &Value, field: &str) -> Option<String> {
     let url = content[field].as_str()?;
     let plain = !url.chars().any(char::is_control);
     (url.starts_with("mxc://") && plain).then(|| url.to_owned())
@@ -488,6 +497,21 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
             }
             (relation["event_id"].as_str()?, ChangeKind::Refusal)
         }
+        // An edit of a location replaces the place, not the text.
+        "m.room.message"
+            if relation["rel_type"] == "m.replace"
+                && event.content["m.new_content"]["msgtype"] == "m.location" =>
+        {
+            let (location, body) = location::read(&event.content["m.new_content"]);
+            let kind = ChangeKind::Edit {
+                body,
+                spans: Vec::new(),
+                preview: None,
+                hidden: false,
+                location: Some(location),
+            };
+            (relation["event_id"].as_str()?, kind)
+        }
         "m.room.message" if relation["rel_type"] == "m.replace" => {
             let new = &event.content["m.new_content"];
             let body = new["body"].as_str()?;
@@ -499,6 +523,7 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
                 spans: formatted.map(html::spans).unwrap_or_default(),
                 preview: link_preview(new),
                 hidden: event.content["com.beeper.dont_render_edited"] == true,
+                location: None,
             };
             (relation["event_id"].as_str()?, kind)
         }
@@ -622,7 +647,7 @@ fn message(
     struct Content {
         #[serde(default)]
         msgtype: String,
-        body: String,
+        body: Option<String>,
         filename: Option<String>,
         url: Option<String>,
         #[serde(default)]
@@ -658,18 +683,22 @@ fn message(
         "m.file" => Some(AttachmentKind::File),
         _ => None,
     };
+    let place = event.kind == "m.room.message" && content.msgtype == "m.location";
+    let (location, caption) = place.then(|| location::read(&event.content)).unzip();
+    // A location is readable without a text; nothing else is.
+    let text = caption.or(content.body)?;
     let is_text = event.kind == "m.room.message"
         && content.msgtype == "m.text"
-        && is_written(&event.content, &content.body);
+        && is_written(&event.content, &text);
     let (body, attachments) = match (kind, content.url) {
         (Some(kind), Some(url)) => {
             // The body is a caption only when it differs from the file name.
-            let file_name = content.filename.unwrap_or_else(|| content.body.clone());
+            let file_name = content.filename.unwrap_or_else(|| text.clone());
             // A sticker's body describes it; it is not a caption.
-            let caption = if sticker || content.body == file_name {
+            let caption = if sticker || text == file_name {
                 String::new()
             } else {
-                content.body
+                text
             };
             let attachment = Attachment {
                 id: AttachmentId::new(url),
@@ -682,7 +711,7 @@ fn message(
             };
             (caption, vec![attachment])
         }
-        _ => (content.body, Vec::new()),
+        _ => (text, Vec::new()),
     };
     let relation = &event.content["m.relates_to"];
     // A thread message names the previous one only for clients without threads.
@@ -700,7 +729,7 @@ fn message(
     };
     let formatted = event.content["formatted_body"]
         .as_str()
-        .filter(|_| !poll && !sticker)
+        .filter(|_| !poll && !sticker && location.is_none())
         .filter(|_| event.content["format"] == "org.matrix.custom.html" && !body.is_empty());
     let mentions = &event.content["m.mentions"];
     let named = mentions["user_ids"]
@@ -718,6 +747,7 @@ fn message(
         spans: formatted.map(html::spans).unwrap_or_default(),
         body,
         attachments,
+        location,
         reactions: Vec::new(),
         reply,
         is_text,

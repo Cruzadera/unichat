@@ -1171,13 +1171,21 @@ fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Cha
     let target = |m: &Message| m.conversation_id == *conversation && m.id == change.target;
     match &change.kind {
         ChangeKind::Removal => arrived.retain(|m| !target(m)),
-        ChangeKind::Edit { body, spans, .. } => {
+        ChangeKind::Edit {
+            body,
+            spans,
+            location,
+            ..
+        } => {
             let own = arrived
                 .iter_mut()
                 .find(|m| target(m) && m.sender == change.sender);
             if let Some(message) = own {
                 message.body.clone_from(body);
                 message.spans.clone_from(spans);
+                if location.is_some() {
+                    message.location.clone_from(location);
+                }
             }
         }
         ChangeKind::Reaction { .. } | ChangeKind::Refusal => {}

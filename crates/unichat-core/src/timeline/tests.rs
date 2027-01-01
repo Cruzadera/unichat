@@ -23,6 +23,7 @@ fn message(n: i64) -> Message {
         is_text: true,
         edited: false,
         link_preview: None,
+        location: None,
         deleted: false,
     }
 }
@@ -371,6 +372,7 @@ fn edit(body: &str) -> ChangeKind {
         spans: Vec::new(),
         preview: None,
         hidden: false,
+        location: None,
     }
 }
 
@@ -608,6 +610,7 @@ fn edit_with(body: &str, title: &str, hidden: bool) -> ChangeKind {
         spans: Vec::new(),
         preview: Some(preview(title)),
         hidden,
+        location: None,
     }
 }
 
@@ -655,4 +658,48 @@ fn an_edit_replaces_the_preview_and_a_deletion_drops_it() {
 
     timeline.apply(&change("x", 1, 30, ChangeKind::Removal));
     assert_eq!(at(&timeline, 1).link_preview, None);
+}
+
+fn place(latitude: f64) -> crate::Location {
+    crate::Location {
+        position: crate::Position::new(latitude, 2.0),
+        live: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_location_moves_with_its_edits_and_leaves_nothing_when_deleted() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 0..0));
+    let mut shared = message(1);
+    shared.body = String::new();
+    shared.is_text = false;
+    shared.location = Some(place(40.0));
+    timeline.apply(&DomainEvent::MessageReceived(shared));
+    let mut answer = message(2);
+    answer.reply = Some(Reply {
+        to: MessageId::new("1"),
+        quote: None,
+    });
+    timeline.apply(&DomainEvent::MessageReceived(answer));
+    let quoted = |timeline: &Timeline| at(timeline, 2).reply.unwrap().quote.unwrap().text;
+    assert_eq!(quoted(&timeline), "Live location");
+
+    let moved = ChangeKind::Edit {
+        body: String::new(),
+        spans: Vec::new(),
+        preview: None,
+        hidden: false,
+        location: Some(place(41.0)),
+    };
+    timeline.apply(&change("e", 1, 10, moved));
+    let shown = at(&timeline, 1);
+    assert_eq!(shown.location, Some(place(41.0)));
+    // It is elsewhere; nobody rewrote a text.
+    assert!(!shown.edited);
+
+    timeline.apply(&change("r", 1, 20, ChangeKind::Removal));
+    assert_eq!(at(&timeline, 1).location, None);
+    assert_eq!(quoted(&timeline), DELETED_TEXT);
 }

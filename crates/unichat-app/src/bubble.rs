@@ -20,6 +20,7 @@ use crate::{
     icons,
     images::{Images, Picture},
     link_card::LinkCard,
+    location_card::LocationCard,
     save::{self, Saves},
     theme,
 };
@@ -124,7 +125,11 @@ pub(crate) fn show(
     let cards: Vec<&Attachment> = cards(message).collect();
     let card = vec2(widest.min(PHOTO.x), CARD);
     let cards_height = cards.len() as f32 * (card.y + QUOTE_GAP);
-    let photos_width = if photos.is_empty() && cards.is_empty() {
+    let place = message.location.as_ref().filter(|_| !message.deleted);
+    let place = place.map(|location| LocationCard::new(ui, location, photo.x));
+    let place_size = place.as_ref().map_or(Vec2::ZERO, LocationCard::size);
+    let place_height = place.as_ref().map_or(0.0, |_| place_size.y + QUOTE_GAP);
+    let photos_width = if photos.is_empty() && cards.is_empty() && place.is_none() {
         0.0
     } else {
         photo.x
@@ -154,13 +159,9 @@ pub(crate) fn show(
         .max(quote_size.x)
         .max(photos_width)
         .max(link_size.x);
-    let height = name_height
-        + quote_size.y
-        + photos_height
-        + cards_height
-        + text_height
-        + link_size.y
-        + footer_height;
+    let attached_height = photos_height + cards_height + place_height;
+    let height =
+        name_height + quote_size.y + attached_height + text_height + link_size.y + footer_height;
     let size = vec2(width, height) + 2.0 * PADDING;
     let row = vec2(ui.available_width(), size.y);
     let (row, _) = ui.allocate_exact_size(row, Sense::hover());
@@ -174,7 +175,8 @@ pub(crate) fn show(
     let quote_top = bubble.min + PADDING + vec2(0.0, name_height);
     let photos_at = quote_top + vec2(0.0, quote_size.y);
     let cards_at = photos_at + vec2(0.0, photos_height);
-    let text_at = cards_at + vec2(0.0, cards_height);
+    let place_at = cards_at + vec2(0.0, cards_height);
+    let text_at = place_at + vec2(0.0, place_height);
     let mut go_to = None;
     let mut action = None;
     // Under the text, for what is done on the rest of the bubble.
@@ -210,9 +212,10 @@ pub(crate) fn show(
     };
     let edited = if message.edited { ", edited" } else { "" };
     response.widget_info(|| {
-        let said = match galley.text() {
-            "" => cards.first().map_or("Photo", |a| kind_name(a.kind)),
-            text => text,
+        let said = match (galley.text(), &message.location) {
+            ("", Some(location)) => location.label(),
+            ("", None) => cards.first().map_or("Photo", |a| kind_name(a.kind)).into(),
+            (text, _) => text.into(),
         };
         let name = format!("{who}: {said}{edited}, {time}");
         WidgetInfo::labeled(Role::Label, true, name)
@@ -252,6 +255,12 @@ pub(crate) fn show(
         }
         card_areas.push((*attachment, area));
     }
+    let place = place.map(|card| {
+        let area = Rect::from_min_size(place_at, card.size());
+        let response = card.sense(ui, message, area);
+        actions::menu(&response, message, editable, &mut action);
+        (card, area, response)
+    });
     let mut videos = Vec::new();
     let mut view = None;
     let mut pictures = Vec::new();
@@ -378,6 +387,9 @@ pub(crate) fn show(
     }
     for (_, response) in &downloads {
         paint_download(ui, response);
+    }
+    if let Some((card, area, response)) = place {
+        card.paint(ui, message, area, images, &response);
     }
     if let Some(pill) = pill {
         paint_reactions(ui, message, pill);

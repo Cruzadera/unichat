@@ -33,7 +33,7 @@ On other distributions there is an AppImage, which includes no backend: it needs
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
 - **Missing:** deleting from UniChat, and playing video or audio in the window.
 - **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
@@ -81,6 +81,18 @@ Limits:
 - Not tried yet against a real backend or account.
 - Phone search works on WhatsApp only, and not for people whose number WhatsApp hides. Telegram's bridge does not give phone numbers.
 - The members are those the backend knows: the Telegram bridge may list only part of a large group, and cannot mention a person it has not seen.
+
+## Shared locations
+
+A shared location is a card with a pin, and with the place's name and address when the message has them. A click opens it in OpenStreetMap, in your web browser.
+
+The map on the card is the picture that came with the message. UniChat never fetches maps, because that would tell their provider where the place is ([decision](docs/decisions/0126-shared-locations.md)).
+
+Limits:
+
+- Telegram sends no map picture, so its locations show plain drawn streets, not a real map.
+- A live location shows only the position it started at: neither WhatsApp's nor Telegram's bridge passes on where it goes next.
+- Not tried yet against a real backend or account.
 
 ## The backend
 

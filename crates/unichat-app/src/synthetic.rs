@@ -291,6 +291,7 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                 is_text: true,
                 edited: false,
                 link_preview: None,
+                location: None,
                 deleted: false,
             };
             match age {
@@ -485,6 +486,7 @@ impl MessagingBackend for SyntheticBackend {
             spans: mention_spans(body, mentions),
             preview: None,
             hidden: false,
+            location: None,
         };
         self.change(conversation, message, kind)
     }
@@ -521,6 +523,7 @@ impl MessagingBackend for SyntheticBackend {
             is_text: true,
             edited: false,
             link_preview: None,
+            location: None,
             deleted: false,
         }));
         Ok(())

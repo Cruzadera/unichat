@@ -498,6 +498,7 @@ fn deleted(message: &Message) -> Message {
         reply: None,
         edited: false,
         link_preview: None,
+        location: None,
         deleted: true,
         ..message.clone()
     }
@@ -513,11 +514,16 @@ fn with(message: &Message, changes: &[&Change]) -> Message {
                 spans,
                 preview,
                 hidden,
+                location,
             } if change.sender == message.sender => {
                 message.body = body.clone();
                 message.spans = spans.clone();
                 message.link_preview = preview.clone();
-                message.edited |= !hidden;
+                // A new place is not a rewritten text.
+                match location {
+                    Some(location) => message.location = Some(location.clone()),
+                    None => message.edited |= !hidden,
+                }
             }
             ChangeKind::Reaction {
                 emoji,
