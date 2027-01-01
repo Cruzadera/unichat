@@ -4,7 +4,7 @@ Follow this when you change the interface: reuse the tokens and helpers below, s
 
 ## Principles
 
-- One dark theme: Catppuccin Mocha with a yellow accent.
+- A dark theme, Catppuccin Mocha, and a light one, Catppuccin Latte, both with a yellow accent. Check a change in both.
 - Colours, fonts and shared radii come from `theme.rs`. Icons come from `icons.rs`.
 - Every control has an accessible name. Tests find controls by it.
 - Warnings appear only when something is wrong. Nothing announces that all is well.
@@ -12,37 +12,39 @@ Follow this when you change the interface: reuse the tokens and helpers below, s
 
 ## Colour
 
-Use these names, never raw hex values. The palette constants are private to `theme.rs`.
+Use these names, never raw hex values. Take the palette of what you draw in with `theme::colors(ui.visuals())`, then `colors.text` and so on: it follows the theme chosen in Settings. Do not keep a colour from one frame to the next.
 
-| Token | Hex | Use |
-|---|---|---|
-| `SIDEBAR` | `#181825` | Sidebar, header bars, dialogs, login card |
-| `CONTENT` | `#1e1e2e` | Main pane |
-| `FIELD` | `#313244` | Text fields, composer bar, settings cards |
-| `HOVERED` | `#252536` | Row or chip under the pointer |
-| `SELECTED` | `#313244` | Selected row |
-| `TEXT` | `#cdd6f4` | Main text |
-| `MUTED_TEXT` | `#a6adc8` | Hints, times, secondary lines |
-| `ACCENT` | `#f9e2af` | Primary action, focus, links, unread |
-| `WARNING` | `#fab387` | Errors, warnings, destructive actions |
-| `MAP_PIN` | `#f38ba8` | The pin of a shared location, edged with `ON_ACCENT` |
-| `ON_ACCENT` | `#11111b` | Text and icons on `ACCENT` and `WARNING` |
-| `INCOMING` / `OUTGOING` | `#313244` / `#454142` | Bubbles |
-| `QUOTE_INCOMING` / `QUOTE_OUTGOING` | `#1e1e2e` / `#313244` | Quote inside a bubble |
-| `AVATAR` | `#45475a` | Initials circle, muted unread count |
-| `LINE` | `#313244` | Line under a header, above dialog buttons |
-| `OUTLINE` | `#45475a` | Unselected chip, card divider, command box |
-| `KEY_EDGE` | `#585b70` | Keycap, empty checkbox, edge of a hovered button in a card |
-| `CONTROL_HOVERED` | `#45475a` | Hovered icon button, buttons inside cards |
-| `CHIP_SELECTED` | `#454142` | Selected chip |
-| `PILL` | `#313244` | Date pill |
-| `CODE_BOX` | `#11111b` | Command to copy |
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `sidebar` | `#181825` | `#e6e9ef` | Sidebar, header bars, dialogs, menus, login card |
+| `content` | `#1e1e2e` | `#eff1f5` | Main pane |
+| `field` | `#313244` | `#ffffff` | Text fields, composer bar, settings cards |
+| `hovered` | `#252536` | `#dfe2ea` | Row or chip under the pointer |
+| `selected` | `#313244` | `#d8dce6` | Selected row |
+| `text` | `#cdd6f4` | `#4c4f69` | Main text |
+| `muted_text` | `#a6adc8` | `#5a5d75` | Hints, times, secondary lines |
+| `accent` | `#f9e2af` | `#7f4b00` | Primary action, focus, links, unread |
+| `warning` | `#fab387` | `#ab2f0a` | Errors, warnings, destructive actions |
+| `map_pin` | `#f38ba8` | `#d20f39` | The pin of a shared location, edged with `on_accent` |
+| `on_accent` | `#11111b` | `#ffffff` | Text and icons on `accent` and `warning` |
+| `incoming` / `outgoing` | `#313244` / `#454142` | `#ffffff` / `#fbedcf` | Bubbles |
+| `quote_incoming` / `quote_outgoing` | `#1e1e2e` / `#313244` | `#eff1f5` / `#ffffff` | Quote inside a bubble |
+| `avatar` | `#45475a` | `#ccd0da` | Initials circle, muted unread count |
+| `line` | `#313244` | `#ccd0da` | Line under a header, above dialog buttons |
+| `outline` | `#45475a` | `#bcc0cc` | Unselected chip, card divider, command box |
+| `key_edge` | `#585b70` | `#9ca0b0` | Keycap, empty checkbox, edge of a hovered button in a card |
+| `control_hovered` | `#45475a` | `#d5d9e3` | Hovered icon button, buttons inside cards |
+| `chip_selected` | `#454142` | `#fbedcf` | Selected chip |
+| `pill` | `#313244` | `#dce0e8` | Date pill |
+| `code_box` | `#11111b` | `#dce0e8` | Command to copy |
 
-- `theme::sender(name)` gives each person a stable colour.
+The light accent is not Latte's yellow, which cannot be read on a light background: it is darkened to an amber. The image preview is on black, so it is drawn with the dark theme's style in both.
+
+- `colors.sender(name)` gives each person a stable colour.
 - `theme::network_icon(network)` gives the network's icon for the badge on a conversation's picture, or `None`. The icons keep their brand's colours, not the palette's ([license decision](docs/license-decision.md)).
 - `theme::install` also styles what egui draws by itself (menus, popups, plain buttons).
 
-**Contrast.** Text needs a ratio of at least 4.5 on its background. The test `every_text_can_be_read_on_what_it_is_drawn_on` in `theme.rs` lists the pairs. When you draw text in a new combination, add the pair there.
+**Contrast.** Text needs a ratio of at least 4.5 on its background. The test `every_text_can_be_read_on_what_it_is_drawn_on` in `theme.rs` lists the pairs and checks them in both themes. When you draw text in a new combination, add the pair there.
 
 ## Typography
 
@@ -59,7 +61,7 @@ Pick a font with `theme::regular`, `medium`, `semibold`, `bold` or `monospace`, 
 | 12–12.5 | regular (titles: semibold or bold) | Help text, second lines, quotes, date pills |
 | 11 | regular | Message time, keycap |
 
-Settings card titles are `bold(12.0)` in `ACCENT`.
+Settings card titles are `bold(12.0)` in `accent`.
 
 ## Spacing and radii
 
@@ -100,9 +102,9 @@ Use a drawn icon, not an emoji or a text character. The pinned bar (`📌`) and 
 |---|---|---|
 | Icon-only button | `icons::button(ui, icon, name, side)` | Sides in use: 34 headers, 36 composer, 30 rows, 28 (new profile, show password), 26 (clear search) |
 | The one main action, as an icon | `icons::primary_button` | Round, accent (Send) |
-| Main action with text | `Button` filled `ACCENT`, text `ON_ACCENT` | Save, Log in |
-| Confirm a destructive action | `Button` filled `WARNING`, text `ON_ACCENT` | Log out |
-| Start a destructive action | Plain button, text `WARNING` | Delete profile, Log out… |
+| Main action with text | `Button` filled `accent`, text `on_accent` | Save, Log in |
+| Confirm a destructive action | `Button` filled `warning`, text `on_accent` | Log out |
+| Start a destructive action | Plain button, text `warning` | Delete profile, Log out… |
 | Settings group | `settings::card(ui, title, rows)` | Separate rows with `settings::divider` |
 | Settings row | `settings::row` | `Titled::ByItself` for a label; `Titled::ByControl` when the control carries the name |
 | On/off setting | `settings::switch` | Use it instead of a checkbox row |
@@ -126,10 +128,10 @@ In a long list, draw only the visible rows with `ScrollArea::show_rows`.
 |---|---|
 | A pane with nothing, or a failed load | `empty::state(ui, icon, title, hint, extra)`; `extra` holds "Try again" |
 | Backend down and no conversations | `empty::backend_down` (title, hint, command with a copy button) |
-| Connection not working | The outlined `WARNING` banner: add the text to `connection_warning` in `app.rs` |
-| A save or action failed | A wrapped `WARNING` label next to what failed |
+| Connection not working | The outlined `warning` banner: add the text to `connection_warning` in `app.rs` |
+| A save or action failed | A wrapped `warning` label next to what failed |
 | A send failed | Keep what was written, with "Send again" / "Try again" and "Discard" |
-| Waiting | `MUTED_TEXT`, ending in `…` |
+| Waiting | `muted_text`, ending in `…` |
 
 Keep loaded conversations on screen when the connection drops.
 
@@ -137,10 +139,10 @@ Keep loaded conversations on screen when the connection drops.
 
 Use `egui::Modal`. For a form, copy the profile editor (`ProfileBar::show_editor`):
 
-- `Frame` filled `SIDEBAR`, `OUTLINE` stroke, `DIALOG_RADIUS`, margin 22.
+- `Frame` filled `sidebar`, `outline` stroke, `DIALOG_RADIUS`, margin 22.
 - Width up to 420, never wider than the window less 32.
 - `semibold(18.0)` title; fields scroll in a low window, buttons stay.
-- A `LINE` above the buttons: destructive on the left, `Cancel` and the main action on the right.
+- A `line` above the buttons: destructive on the left, `Cancel` and the main action on the right.
 - Close on `modal.should_close()` (Esc or a click outside), without saving.
 
 The log-out question (`Logout::confirm`) is a smaller dialog with egui's default frame. Keep that shape only for a short yes/no question, with `Cancel` first.
@@ -159,7 +161,7 @@ While drawing:
 - Esc cancels a reply only when no popup, emoji picker, profile editor or preview is open (`Composer::keep_reply_on_escape`).
 - Enter sends; Shift+Enter breaks the line.
 
-For a new shortcut or Esc handler: consume the key with `consume_key`, do it before whatever else would react, and yield to open popups and modals. Painted controls must show focus; most use an `ACCENT` outline.
+For a new shortcut or Esc handler: consume the key with `consume_key`, do it before whatever else would react, and yield to open popups and modals. Painted controls must show focus; most use an `accent` outline.
 
 ## Accessibility
 

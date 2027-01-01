@@ -148,6 +148,7 @@ impl TimelineView {
     /// The bar over the history: a click leads to the message it names and
     /// moves on to the pin before it.
     pub(crate) fn show_pins(&mut self, ui: &mut Ui, pins: &[Pinned]) {
+        let colors = theme::colors(ui.visuals());
         if pins.is_empty() {
             return;
         }
@@ -169,9 +170,9 @@ impl TimelineView {
             let mut text = LayoutJob::default();
             let title = format!("📌 {title}\n");
             let font = theme::semibold(12.0);
-            text.append(&title, 0.0, TextFormat::simple(font, theme::ACCENT));
+            text.append(&title, 0.0, TextFormat::simple(font, colors.accent));
             let font = theme::regular(13.0);
-            text.append(&line, 0.0, TextFormat::simple(font, theme::TEXT));
+            text.append(&line, 0.0, TextFormat::simple(font, colors.text));
             // Two rows, each cut rather than wrapped: a button's own
             // truncation would keep only the title.
             let padding = 2.0 * ui.spacing().button_padding.x;
@@ -180,7 +181,7 @@ impl TimelineView {
             text.wrap.break_anywhere = true;
             let galley = ui.painter().layout_job(text);
             let button = Button::new(galley)
-                .fill(theme::FIELD)
+                .fill(colors.field)
                 .min_size(vec2(ui.available_width(), 0.0));
             if ui.add(button).clicked() {
                 self.seeking = Some((pin.id.clone(), PAGES_TO_SEEK));
@@ -285,8 +286,9 @@ impl TimelineView {
     }
 
     fn show_failure(&mut self, ui: &mut Ui, reason: &str) {
+        let colors = theme::colors(ui.visuals());
         let text = format!("Could not load messages: {reason}");
-        ui.add(Label::new(RichText::new(text).color(theme::WARNING)).wrap());
+        ui.add(Label::new(RichText::new(text).color(colors.warning)).wrap());
         if ui.button("Try again").clicked() {
             self.timeline.retry();
         }
@@ -440,10 +442,11 @@ impl TimelineView {
 
 /// The day of the messages under it, as a centred pill.
 fn day_pill(ui: &mut Ui, day: &str) {
+    let colors = theme::colors(ui.visuals());
     let font = theme::regular(12.0);
     let galley = ui
         .painter()
-        .layout_no_wrap(day.to_owned(), font, theme::MUTED_TEXT);
+        .layout_no_wrap(day.to_owned(), font, colors.muted_text);
     let size = galley.size() + vec2(24.0, 4.0);
     let row = vec2(ui.available_width(), size.y);
     let (row, response) = ui.allocate_exact_size(row, Sense::hover());
@@ -451,12 +454,13 @@ fn day_pill(ui: &mut Ui, day: &str) {
     if ui.is_rect_visible(row) {
         let pill = Rect::from_center_size(row.center(), size);
         let radius = CornerRadius::same(theme::PILL_RADIUS);
-        ui.painter().rect_filled(pill, radius, theme::PILL);
+        ui.painter().rect_filled(pill, radius, colors.pill);
         let at = pill.center() - galley.size() / 2.0;
-        ui.painter().galley(at, galley, theme::MUTED_TEXT);
+        ui.painter().galley(at, galley, colors.muted_text);
     }
 }
 
 fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::MUTED_TEXT));
+    let colors = theme::colors(ui.visuals());
+    ui.label(RichText::new(text).color(colors.muted_text));
 }

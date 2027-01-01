@@ -276,6 +276,7 @@ pub(crate) fn paint(painter: &Painter, area: Rect, icon: Icon, color: Color32) {
 /// A square button of `side` points showing only `icon`; `name` is what screen
 /// readers, and tests, know it by.
 pub(crate) fn button(ui: &mut Ui, icon: Icon, name: &str, side: f32) -> Response {
+    let colors = theme::colors(ui.visuals());
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     composer::name(ui, &response, Role::Button, name);
     if ui.is_rect_visible(rect) {
@@ -283,14 +284,14 @@ pub(crate) fn button(ui: &mut Ui, icon: Icon, name: &str, side: f32) -> Response
         let radius = CornerRadius::same(theme::CONTROL_RADIUS);
         if lit {
             ui.painter()
-                .rect_filled(rect, radius, theme::CONTROL_HOVERED);
+                .rect_filled(rect, radius, colors.control_hovered);
         }
         if response.has_focus() {
-            let stroke = Stroke::new(1.5, theme::ACCENT);
+            let stroke = Stroke::new(1.5, colors.accent);
             ui.painter()
                 .rect_stroke(rect, radius, stroke, StrokeKind::Inside);
         }
-        let color = if lit { theme::TEXT } else { theme::MUTED_TEXT };
+        let color = if lit { colors.text } else { colors.muted_text };
         let area = Rect::from_center_size(rect.center(), Vec2::splat(IN_BUTTON));
         paint(ui.painter(), area, icon, color);
     }
@@ -299,20 +300,21 @@ pub(crate) fn button(ui: &mut Ui, icon: Icon, name: &str, side: f32) -> Response
 
 /// The round accent button for the one action that matters.
 pub(crate) fn primary_button(ui: &mut Ui, icon: Icon, name: &str, side: f32) -> Response {
+    let colors = theme::colors(ui.visuals());
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     composer::name(ui, &response, Role::Button, name);
     if ui.is_rect_visible(rect) {
         ui.painter()
-            .circle_filled(rect.center(), side / 2.0, theme::ACCENT);
+            .circle_filled(rect.center(), side / 2.0, colors.accent);
         if response.hovered() || response.has_focus() {
-            let stroke = Stroke::new(2.0, theme::TEXT);
+            let stroke = Stroke::new(2.0, colors.text);
             ui.painter()
                 .circle_stroke(rect.center(), side / 2.0 - 1.0, stroke);
         }
         // Set off a little to the left, where the arrow looks centred.
         let center = rect.center() - vec2(1.0, 0.0);
         let area = Rect::from_center_size(center, Vec2::splat(IN_BUTTON));
-        paint(ui.painter(), area, icon, theme::ON_ACCENT);
+        paint(ui.painter(), area, icon, colors.on_accent);
     }
     response.on_hover_text(name)
 }

@@ -128,6 +128,7 @@ impl Startup {
     }
 
     pub(crate) fn show<'a>(&mut self, ui: &mut Ui, profiles: impl Iterator<Item = &'a str>) {
+        let colors = theme::colors(ui.visuals());
         settings::card(ui, "Startup", |ui| {
             let mut on = self.on;
             if settings::switch(ui, "Start UniChat when you log in", &[], &mut on).changed() {
@@ -158,7 +159,7 @@ impl Startup {
             }
         });
         if let Some(error) = &self.error {
-            ui.add(Label::new(RichText::new(error).color(theme::WARNING)).wrap());
+            ui.add(Label::new(RichText::new(error).color(colors.warning)).wrap());
             ui.add_space(8.0);
         }
     }

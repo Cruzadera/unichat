@@ -30,6 +30,7 @@ pub(crate) struct LocationCard<'a> {
 
 impl<'a> LocationCard<'a> {
     pub(crate) fn new(ui: &Ui, location: &'a Location, width: f32) -> Self {
+        let colors = theme::colors(ui.visuals());
         let title = match location.name.as_str() {
             "" if location.live => "Live location",
             "" => "Location",
@@ -61,9 +62,9 @@ impl<'a> LocationCard<'a> {
         Self {
             location,
             width,
-            title: line(title, theme::semibold(14.0), theme::TEXT),
+            title: line(title, theme::semibold(14.0), colors.text),
             subtitle: (!below.is_empty())
-                .then(|| line(&below.join(" · "), theme::regular(12.0), theme::MUTED_TEXT)),
+                .then(|| line(&below.join(" · "), theme::regular(12.0), colors.muted_text)),
             name,
         }
     }
@@ -101,12 +102,13 @@ impl<'a> LocationCard<'a> {
         images: &mut Images,
         response: &Response,
     ) {
+        let colors = theme::colors(ui.visuals());
         if !ui.is_rect_visible(area) {
             return;
         }
         let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
         let radius = CornerRadius::same(theme::CARD_RADIUS);
-        painter.rect_filled(area, radius, theme::CONTENT);
+        painter.rect_filled(area, radius, colors.content);
         let map = Rect::from_min_size(area.min, vec2(area.width(), MAP_HEIGHT));
         let mut drawn = false;
         if let Some(preview) = &self.location.preview {
@@ -128,11 +130,11 @@ impl<'a> LocationCard<'a> {
         let mut at = pos2(area.left() + INSET, map.bottom() + INSET / 2.0);
         for line in [Some(self.title), self.subtitle].into_iter().flatten() {
             let height = line.size().y;
-            painter.galley(at, line, theme::TEXT);
+            painter.galley(at, line, colors.text);
             at.y += height;
         }
         if response.has_focus() {
-            let stroke = Stroke::new(2.0, theme::ACCENT);
+            let stroke = Stroke::new(2.0, colors.accent);
             ui.painter()
                 .rect_stroke(area, radius, stroke, StrokeKind::Inside);
         }
@@ -141,9 +143,10 @@ impl<'a> LocationCard<'a> {
 
 /// Stands for a map that did not come with the message. It is no real place.
 fn paint_streets(ui: &Ui, map: Rect) {
+    let colors = theme::colors(ui.visuals());
     let painter = ui.painter().with_clip_rect(map.intersect(ui.clip_rect()));
-    painter.rect_filled(map, CornerRadius::ZERO, theme::FIELD);
-    let street = Stroke::new(5.0, theme::MUTED_TEXT.gamma_multiply(0.18));
+    painter.rect_filled(map, CornerRadius::ZERO, colors.field);
+    let street = Stroke::new(5.0, colors.muted_text.gamma_multiply(0.18));
     let point = |x: f32, y: f32| map.min + map.size() * vec2(x, y);
     for [from, to] in [
         [point(0.0, 0.3), point(1.0, 0.18)],
@@ -157,12 +160,13 @@ fn paint_streets(ui: &Ui, map: Rect) {
 
 /// A map pin whose tip is at `tip`.
 fn paint_pin(painter: &eframe::egui::Painter, tip: Pos2) {
+    let colors = theme::colors(&painter.ctx().global_style().visuals);
     let head = tip - vec2(0.0, 19.0);
     // Edged, to stand out on a light map as on a dark one.
-    let edge = Stroke::new(1.5, theme::ON_ACCENT);
+    let edge = Stroke::new(1.5, colors.on_accent);
     let point = [head + vec2(-9.5, 5.5), head + vec2(9.5, 5.5), tip];
-    painter.add(Shape::convex_polygon(point.to_vec(), theme::MAP_PIN, edge));
-    painter.circle(head, 11.0, theme::MAP_PIN, edge);
+    painter.add(Shape::convex_polygon(point.to_vec(), colors.map_pin, edge));
+    painter.circle(head, 11.0, colors.map_pin, edge);
     // Covers the edge where the head meets the point.
     let joint = [
         head + vec2(-7.5, 6.0),
@@ -171,10 +175,10 @@ fn paint_pin(painter: &eframe::egui::Painter, tip: Pos2) {
     ];
     painter.add(Shape::convex_polygon(
         joint.to_vec(),
-        theme::MAP_PIN,
+        colors.map_pin,
         Stroke::NONE,
     ));
-    painter.circle_filled(head, 4.0, theme::ON_ACCENT);
+    painter.circle_filled(head, 4.0, colors.on_accent);
 }
 
 /// Where the place is shown on the web, once the owner asks for it.

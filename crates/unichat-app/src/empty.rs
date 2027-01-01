@@ -35,21 +35,22 @@ pub(crate) fn state(
     hint: &str,
     extra: impl FnOnce(&mut Ui),
 ) {
+    let colors = theme::colors(ui.visuals());
     centred(ui, Id::unique(("empty", title)), |ui| {
         ui.spacing_mut().item_spacing.y = 12.0;
         let (circle, _) = ui.allocate_exact_size(Vec2::splat(CIRCLE), Sense::hover());
         ui.painter()
-            .circle_filled(circle.center(), CIRCLE / 2.0, theme::FIELD);
+            .circle_filled(circle.center(), CIRCLE / 2.0, colors.field);
         let area = eframe::egui::Rect::from_center_size(circle.center(), Vec2::splat(34.0));
-        icons::paint(ui.painter(), area, icon, theme::ACCENT);
+        icons::paint(ui.painter(), area, icon, colors.accent);
         let heading = RichText::new(title)
             .font(theme::semibold(18.0))
-            .color(theme::TEXT);
+            .color(colors.text);
         ui.add(Label::new(heading).wrap());
         let width = ui.available_width().min(HINT_WIDTH);
         ui.allocate_ui(vec2(width, 0.0), |ui| {
             ui.vertical_centered(|ui| {
-                ui.add(Label::new(RichText::new(hint).color(theme::MUTED_TEXT)).wrap());
+                ui.add(Label::new(RichText::new(hint).color(colors.muted_text)).wrap());
             });
         });
         extra(ui);
@@ -73,20 +74,21 @@ pub(crate) fn backend_down(ui: &mut Ui, own: bool) {
 
 /// A command in a box, with a button that copies it.
 fn command(ui: &mut Ui, command: &str) {
+    let colors = theme::colors(ui.visuals());
     let text = RichText::new(command)
         .font(theme::monospace(13.0))
-        .color(theme::TEXT);
+        .color(colors.text);
     let font = theme::monospace(13.0);
     let line = ui
         .painter()
-        .layout_no_wrap(command.into(), font, theme::TEXT);
+        .layout_no_wrap(command.into(), font, colors.text);
     // The text, the button and the margins around them.
     let width = (line.size().x + 62.0).min(ui.available_width());
     let size = vec2(width, 46.0);
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         Frame::new()
-            .fill(theme::CODE_BOX)
-            .stroke(Stroke::new(1.0, theme::OUTLINE))
+            .fill(colors.code_box)
+            .stroke(Stroke::new(1.0, colors.outline))
             .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
             .inner_margin(Margin {
                 left: 14,

@@ -933,18 +933,18 @@ fn logging_out_is_asked_from_settings_and_confirmed() {
     window.get_by_label("Account");
     window.get_by_label("Synthetic owner");
 
-    press(&mut window, "Log out…");
+    ask_to_log_out(&mut window);
     assert!(!window.state().wants_to_log_out());
     press(&mut window, "Cancel");
     assert!(window.query_by_label("Log out").is_none());
     assert!(!window.state().wants_to_log_out());
 
-    press(&mut window, "Log out…");
+    ask_to_log_out(&mut window);
     window.key_press(Key::Escape);
     window.run();
     assert!(window.query_by_label("Log out").is_none());
 
-    press(&mut window, "Log out…");
+    ask_to_log_out(&mut window);
     press(&mut window, "Log out");
     assert!(window.state().wants_to_log_out());
 }
@@ -1601,6 +1601,13 @@ fn on_message(window: &mut Window, text: &str, item: &str) {
 
 fn press(window: &mut Window, label: &str) {
     window.get_by_label(label).click();
+    window.run();
+}
+
+/// Opens the log-out question as a screen reader does: the button is at the end
+/// of Settings, below what the window shows.
+fn ask_to_log_out(window: &mut Window) {
+    window.get_by_label("Log out…").click_accesskit();
     window.run();
 }
 
@@ -3468,8 +3475,8 @@ fn stands_out(conversation: Conversation) -> [bool; 3] {
     let time = format(&time::short(sent_at, &jiff::Zoned::now()));
     [
         format(&name).font_id == theme::bold(14.5),
-        time.color == theme::ACCENT && time.font_id == theme::bold(12.0),
-        format("Synthetic message").color == theme::TEXT,
+        time.color == theme::DARK.accent && time.font_id == theme::bold(12.0),
+        format("Synthetic message").color == theme::DARK.text,
     ]
 }
 
@@ -3666,7 +3673,7 @@ fn escape_closes_what_is_open_over_the_settings_first() {
     assert!(window.query_by_label("System default").is_none());
     assert!(settings_are_open(&window));
 
-    press(&mut window, "Log out…");
+    ask_to_log_out(&mut window);
     window.get_by_label("Log out");
     escape(&mut window);
     assert!(window.query_by_label("Log out").is_none());

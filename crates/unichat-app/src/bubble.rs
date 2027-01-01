@@ -89,6 +89,7 @@ pub(crate) fn show(
     about: About<'_>,
     media: &mut Media<'_>,
 ) -> Shown {
+    let colors = theme::colors(ui.visuals());
     let Media {
         images,
         files,
@@ -101,7 +102,7 @@ pub(crate) fn show(
         editable,
     } = about;
     let widest = (ui.available_width() * MAX_WIDTH).min(WIDEST);
-    let (job, links) = layout(&content(message), widest);
+    let (job, links) = layout(&content(message), widest, colors);
     let galley = ui.painter().layout_job(job);
     let preview = message.link_preview.as_ref();
     let link_card = preview.filter(|_| !message.deleted).and_then(|preview| {
@@ -117,7 +118,7 @@ pub(crate) fn show(
         .map(|reply| Quoted::new(ui, reply, widest));
     let quote_size = quote.as_ref().map_or(Vec2::ZERO, Quoted::size);
     let name = sender.map(|sender| {
-        let color = theme::sender(sender);
+        let color = colors.sender(sender);
         let mut job =
             LayoutJob::simple_singleline(sender.into(), theme::semibold(NAME_SIZE), color);
         job.wrap = TextWrapping::truncate_at_width((widest - 2.0 * PADDING.x).max(0.0));
@@ -132,7 +133,7 @@ pub(crate) fn show(
     };
     let time_galley =
         ui.painter()
-            .layout_no_wrap(footer, theme::regular(TIME_SIZE), theme::MUTED_TEXT);
+            .layout_no_wrap(footer, theme::regular(TIME_SIZE), colors.muted_text);
     let photos: Vec<&Attachment> = photos(message).collect();
     // A fixed box, so that nothing moves when a picture arrives.
     let photo = vec2(widest.min(PHOTO.x), PHOTO.y);
@@ -355,9 +356,9 @@ pub(crate) fn show(
         return shown;
     }
     let fill = if message.outgoing {
-        theme::OUTGOING
+        colors.outgoing
     } else {
-        theme::INCOMING
+        colors.incoming
     };
     // A sticker on its own floats on the background, as in ZapFast.
     let bare = quote.is_none()
@@ -373,14 +374,14 @@ pub(crate) fn show(
             .rect_filled(bubble, CornerRadius::same(theme::BUBBLE_RADIUS), fill);
     }
     if let Some((name, response)) = name {
-        let color = theme::sender(name.text());
+        let color = colors.sender(name.text());
         let at = response.rect.min;
         LabelSelectionState::label_text_selection(ui, &response, at, name, color, Stroke::NONE);
     }
     let inset = if message.outgoing {
-        theme::QUOTE_OUTGOING
+        colors.quote_outgoing
     } else {
-        theme::QUOTE_INCOMING
+        colors.quote_incoming
     };
     if let (Some(quote), Some(area)) = (quote, quote_at) {
         quote.paint(ui, area, inset);
@@ -432,14 +433,14 @@ pub(crate) fn show(
     ui.painter().galley(
         bubble.max - PADDING - time_galley.size() - raised,
         time_galley,
-        theme::MUTED_TEXT,
+        colors.muted_text,
     );
     LabelSelectionState::label_text_selection(
         ui,
         &response,
         text_at,
         galley.clone(),
-        theme::TEXT,
+        colors.text,
         Stroke::NONE,
     );
     follow_link(ui, response, &galley, &links, text_at.to_vec2());
@@ -554,19 +555,21 @@ fn sense_download(ui: &Ui, message: &Message, attachment: &Attachment, area: Rec
 }
 
 fn paint_download(ui: &Ui, button: &Response) {
+    let colors = theme::colors(ui.visuals());
     let painter = ui.painter();
     let center = button.rect.center();
-    painter.circle_filled(center, DOWNLOAD / 2.0, theme::CONTENT.gamma_multiply(0.85));
+    painter.circle_filled(center, DOWNLOAD / 2.0, colors.content.gamma_multiply(0.85));
     if button.hovered() || button.has_focus() {
-        let stroke = Stroke::new(1.5, theme::ACCENT);
+        let stroke = Stroke::new(1.5, colors.accent);
         painter.circle_stroke(center, DOWNLOAD / 2.0, stroke);
     }
     let area = Rect::from_center_size(center, Vec2::splat(15.0));
-    icons::paint(painter, area, icons::DOWNLOAD, theme::TEXT);
+    icons::paint(painter, area, icons::DOWNLOAD, colors.text);
 }
 
 /// What a picture says about being saved.
 fn paint_saving(ui: &Ui, area: Rect, status: Option<save::Status>) {
+    let colors = theme::colors(ui.visuals());
     let note = match status {
         None => return,
         Some(save::Status::Downloading) => "Downloading…",
@@ -577,14 +580,14 @@ fn paint_saving(ui: &Ui, area: Rect, status: Option<save::Status>) {
     painter.rect_filled(
         line,
         CornerRadius::ZERO,
-        theme::CONTENT.gamma_multiply(0.85),
+        colors.content.gamma_multiply(0.85),
     );
     painter.text(
         line.center(),
         Align2::CENTER_CENTER,
         note,
         theme::regular(12.0),
-        theme::TEXT,
+        colors.text,
     );
 }
 
@@ -595,17 +598,18 @@ fn paint_card(
     status: Status,
     saving: Option<save::Status>,
 ) {
+    let colors = theme::colors(ui.visuals());
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     let radius = CornerRadius::same(theme::CARD_RADIUS);
-    painter.rect_filled(area, radius, theme::CONTENT);
+    painter.rect_filled(area, radius, colors.content);
     let center = pos2(area.left() + 21.0, area.center().y);
     let icon = Rect::from_center_size(center, Vec2::splat(22.0));
-    icons::paint(&painter, icon, icons::FILE, theme::ACCENT);
+    icons::paint(&painter, icon, icons::FILE, colors.accent);
     let at = pos2(area.left() + 42.0, area.center().y);
     // Shortened in the middle: the end says what kind of file it is.
     let room = card_button(area).left() - at.x - 6.0;
     let name: Vec<char> = safe_name(&attachment.file_name).chars().collect();
-    let layout = |text: String| painter.layout_no_wrap(text, theme::regular(14.0), theme::TEXT);
+    let layout = |text: String| painter.layout_no_wrap(text, theme::regular(14.0), colors.text);
     let mut shown = layout(name.iter().collect());
     let mut head = name.len().saturating_sub(10);
     while shown.size().x > room && head > 0 {
@@ -614,7 +618,7 @@ fn paint_card(
         let parts = name[..head].iter().chain(&['…']).chain(&name[tail..]);
         shown = layout(parts.collect());
     }
-    painter.galley(at - vec2(0.0, shown.size().y), shown, theme::TEXT);
+    painter.galley(at - vec2(0.0, shown.size().y), shown, colors.text);
     let below = match status {
         _ if !files::can_open(&attachment.file_name) => {
             "UniChat does not open this kind of file".into()
@@ -633,14 +637,15 @@ fn paint_card(
         Align2::LEFT_TOP,
         below,
         theme::regular(12.0),
-        theme::MUTED_TEXT,
+        colors.muted_text,
     );
 }
 
 fn paint_play(ui: &Ui, area: Rect, status: Status) {
+    let colors = theme::colors(ui.visuals());
     let painter = ui.painter();
     let center = area.center();
-    painter.circle_filled(center, 22.0, theme::CONTENT.gamma_multiply(0.8));
+    painter.circle_filled(center, 22.0, colors.content.gamma_multiply(0.8));
     let tip = [
         center + vec2(-6.0, -10.0),
         center + vec2(11.0, 0.0),
@@ -648,7 +653,7 @@ fn paint_play(ui: &Ui, area: Rect, status: Status) {
     ];
     painter.add(Shape::convex_polygon(
         tip.to_vec(),
-        theme::TEXT,
+        colors.text,
         Stroke::NONE,
     ));
     let note = match status {
@@ -661,7 +666,7 @@ fn paint_play(ui: &Ui, area: Rect, status: Status) {
         Align2::CENTER_CENTER,
         note,
         theme::regular(12.0),
-        theme::TEXT,
+        colors.text,
     );
 }
 
@@ -679,6 +684,7 @@ fn paint_photo(
     images: &mut Images,
     clickable: Option<Response>,
 ) {
+    let colors = theme::colors(ui.visuals());
     if !ui.is_rect_visible(area) {
         return;
     }
@@ -689,7 +695,7 @@ fn paint_photo(
         ui.interact(area, id, Sense::hover())
     });
     if response.has_focus() {
-        let stroke = Stroke::new(2.0, theme::ACCENT);
+        let stroke = Stroke::new(2.0, colors.accent);
         ui.painter()
             .rect_stroke(area, CornerRadius::same(8), stroke, StrokeKind::Inside);
     }
@@ -712,13 +718,13 @@ fn paint_photo(
     };
     if let Some(note) = note {
         ui.painter()
-            .rect_filled(area, CornerRadius::same(6), theme::FIELD);
+            .rect_filled(area, CornerRadius::same(6), colors.field);
         ui.painter().text(
             area.center(),
             Align2::CENTER_CENTER,
             note,
             theme::regular(12.0),
-            theme::MUTED_TEXT,
+            colors.muted_text,
         );
     }
     let role = if is_image { Role::Button } else { Role::Image };
@@ -738,6 +744,7 @@ struct Quoted {
 
 impl Quoted {
     fn new(ui: &Ui, reply: &Reply, widest: f32) -> Self {
+        let colors = theme::colors(ui.visuals());
         let width = (widest - 2.0 * PADDING.x - 2.0 * QUOTE_INSET).max(0.0);
         let line = |text: &str, font: FontId, color: Color32| {
             let mut job = LayoutJob::simple_singleline(text.replace('\n', " "), font, color);
@@ -752,14 +759,14 @@ impl Quoted {
                 &quote.sender_name
             };
             let color = if quote.outgoing {
-                theme::ACCENT
+                colors.accent
             } else {
-                theme::sender(who)
+                colors.sender(who)
             };
             line(who, theme::semibold(QUOTE_SIZE), color)
         });
         let text = quote.map_or("Original message not loaded", |quote| &quote.text);
-        let text = line(text, theme::regular(QUOTE_SIZE), theme::MUTED_TEXT);
+        let text = line(text, theme::regular(QUOTE_SIZE), colors.muted_text);
         Self { who, text }
     }
 
@@ -790,19 +797,20 @@ impl Quoted {
     }
 
     fn paint(self, ui: &Ui, area: Rect, background: Color32) {
+        let colors = theme::colors(ui.visuals());
         let painter = ui.painter();
         let radius = CornerRadius::same(theme::QUOTE_RADIUS);
         painter.rect_filled(area, radius, background);
         let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
-        painter.rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+        painter.rect_filled(bar, CornerRadius::same(2), colors.accent);
         let mut at = area.min + vec2(QUOTE_INSET, 4.0);
         if let Some(who) = self.who {
             let height = who.size().y;
             // It carries its colour.
-            painter.galley(at, who, theme::TEXT);
+            painter.galley(at, who, colors.text);
             at.y += height;
         }
-        painter.galley(at, self.text, theme::MUTED_TEXT);
+        painter.galley(at, self.text, colors.muted_text);
     }
 }
 
@@ -838,10 +846,11 @@ fn pill_content(reactions: &[Reaction]) -> (Vec<&str>, Option<usize>) {
 }
 
 fn pill_count(ui: &Ui, count: Option<usize>) -> Option<Arc<Galley>> {
+    let colors = theme::colors(ui.visuals());
     count.map(|count| {
         let text = format!(" {count}");
         ui.painter()
-            .layout_no_wrap(text, theme::regular(12.0), theme::TEXT)
+            .layout_no_wrap(text, theme::regular(12.0), colors.text)
     })
 }
 
@@ -883,12 +892,13 @@ fn reactions(ui: &mut Ui, message: &Message, bubble: Rect) -> Option<Rect> {
 }
 
 fn paint_reactions(ui: &Ui, message: &Message, pill: Rect) {
+    let colors = theme::colors(ui.visuals());
     let own = message.reactions.iter().any(|reaction| reaction.outgoing);
-    let border = if own { theme::ACCENT } else { theme::CONTENT };
+    let border = if own { colors.accent } else { colors.content };
     ui.painter().rect(
         pill,
         CornerRadius::same(10),
-        theme::SELECTED,
+        colors.selected,
         Stroke::new(1.5, border),
         StrokeKind::Inside,
     );
@@ -902,7 +912,7 @@ fn paint_reactions(ui: &Ui, message: &Message, pill: Rect) {
     }
     if let Some(count) = pill_count(ui, count) {
         let at = pos2(left, pill.center().y - count.size().y / 2.0);
-        ui.painter().galley(at, count, theme::TEXT);
+        ui.painter().galley(at, count, colors.text);
     }
 }
 
@@ -1038,7 +1048,7 @@ fn names_someone(address: &str) -> bool {
         .is_some_and(|to| to.starts_with('@') || to.starts_with("%40"))
 }
 
-fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Arc<str>>) {
+fn layout(spans: &[Span], width: f32, colors: &theme::Palette) -> (LayoutJob, Vec<Arc<str>>) {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width - 2.0 * PADDING.x;
     let mut links = Vec::new();
@@ -1057,16 +1067,16 @@ fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Arc<str>>) {
             let format = TextFormat {
                 line_height: Some(LINE_HEIGHT),
                 italics: style.italic,
-                background: theme::ACCENT.gamma_multiply(0.18),
-                ..TextFormat::simple(theme::semibold(TEXT_SIZE), theme::ACCENT)
+                background: colors.accent.gamma_multiply(0.18),
+                ..TextFormat::simple(theme::semibold(TEXT_SIZE), colors.accent)
             };
             job.append(&format!("{at}{}", span.text), 0.0, format);
             continue;
         }
         let color = if span.link.is_some() {
-            theme::ACCENT
+            colors.accent
         } else {
-            theme::TEXT
+            colors.text
         };
         let line = |on: bool| {
             if on {
@@ -1086,7 +1096,7 @@ fn layout(spans: &[Span], width: f32) -> (LayoutJob, Vec<Arc<str>>) {
             strikethrough: line(style.strikethrough),
             underline: line(span.link.is_some()),
             background: if style.code {
-                theme::FIELD
+                colors.field
             } else {
                 Color32::TRANSPARENT
             },
@@ -1151,7 +1161,7 @@ mod tests {
             let mut hit = [String::new(), String::new()];
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 hit = Default::default();
-                let (job, links) = layout(&linkified(&text), 200.0);
+                let (job, links) = layout(&linkified(&text), 200.0, &theme::DARK);
                 let galley = ui.painter().layout_job(job);
                 assert!(galley.rows.len() > 1);
                 for row in &galley.rows {
@@ -1201,7 +1211,7 @@ mod reaction_tests {
             link: Some("https://matrix.to/#/@ana:synthetic.test".into()),
             ..Span::default()
         }];
-        let (job, links) = layout(&spans, 200.0);
+        let (job, links) = layout(&spans, 200.0, &theme::DARK);
         assert_eq!(job.text, "@Ana Example");
         assert_ne!(job.sections[0].format.background, Color32::TRANSPARENT);
         assert!(links.is_empty());

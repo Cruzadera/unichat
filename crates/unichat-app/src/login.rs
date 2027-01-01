@@ -66,6 +66,7 @@ impl LoginForm {
     /// Draws the form and returns what is asked for when it is. The password
     /// leaves the form with the credentials, including its undo history.
     pub(crate) fn show(&mut self, ui: &mut Ui) -> Option<Asked> {
+        let colors = theme::colors(ui.visuals());
         let mut submitted = false;
         let mut own = false;
         let mut password_field = None;
@@ -76,8 +77,8 @@ impl LoginForm {
                 let column = Layout::top_down(Align::Min);
                 ui.allocate_ui_with_layout(vec2(width, 0.0), column, |ui| {
                     let card = Frame::new()
-                        .fill(theme::SIDEBAR)
-                        .stroke(Stroke::new(1.0, theme::LINE))
+                        .fill(colors.sidebar)
+                        .stroke(Stroke::new(1.0, colors.line))
                         .corner_radius(theme::DIALOG_RADIUS)
                         .inner_margin(Margin::same(MARGIN));
                     card.show(ui, |ui| {
@@ -128,6 +129,7 @@ impl LoginForm {
 
     /// The icon, what the form is and what it connects to.
     fn show_title(&mut self, ui: &mut Ui) {
+        let colors = theme::colors(ui.visuals());
         if self.icon.is_none() {
             let png = include_bytes!("../../../assets/unichat.png");
             // Twice the size drawn, for high-density screens.
@@ -144,11 +146,11 @@ impl LoginForm {
             ui.label(
                 RichText::new("Log in to your backend")
                     .font(theme::semibold(20.0))
-                    .color(theme::TEXT),
+                    .color(colors.text),
             );
             let text = "UniChat connects to a messaging backend on this computer.";
             let text = RichText::new(text).font(theme::regular(13.0));
-            ui.add(Label::new(text.color(theme::MUTED_TEXT)).wrap());
+            ui.add(Label::new(text.color(colors.muted_text)).wrap());
         });
     }
 
@@ -174,9 +176,10 @@ impl LoginForm {
 
     /// The button that needs no field filled in.
     fn show_own_backend(&self, ui: &mut Ui) -> bool {
+        let colors = theme::colors(ui.visuals());
         let text = RichText::new("Connect to UniChat's backend")
             .font(theme::semibold(14.0))
-            .color(theme::TEXT);
+            .color(colors.text);
         let button = Button::new(text)
             .corner_radius(CornerRadius::same(theme::CONTROL_RADIUS))
             .min_size(vec2(ui.available_width(), 40.0));
@@ -194,10 +197,11 @@ impl LoginForm {
 
 /// The button that submits, lit once it can be pressed.
 pub(crate) fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
+    let colors = theme::colors(ui.visuals());
     let (fill, color) = if enabled {
-        (theme::ACCENT, theme::ON_ACCENT)
+        (colors.accent, colors.on_accent)
     } else {
-        (theme::CONTROL_HOVERED, theme::TEXT)
+        (colors.control_hovered, colors.text)
     };
     let text = RichText::new(label).font(theme::semibold(14.0));
     let button = Button::new(text.color(color))
@@ -211,11 +215,12 @@ pub(crate) fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> bool {
 
 /// Why the form is shown, or why the last attempt failed.
 fn show_notice(ui: &mut Ui, notice: &str) {
+    let colors = theme::colors(ui.visuals());
     ui.horizontal(|ui| {
         let (area, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-        icons::paint(ui.painter(), area, icons::ALERT, theme::WARNING);
+        icons::paint(ui.painter(), area, icons::ALERT, colors.warning);
         let text = RichText::new(notice).font(theme::regular(13.0));
-        ui.add(Label::new(text.color(theme::WARNING)).wrap());
+        ui.add(Label::new(text.color(colors.warning)).wrap());
     });
 }
 
@@ -228,12 +233,13 @@ pub(crate) fn field(
     value: &mut String,
     reveal: Option<&mut bool>,
 ) -> Response {
+    let colors = theme::colors(ui.visuals());
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let label = ui.label(
             RichText::new(name)
                 .font(theme::regular(13.0))
-                .color(theme::MUTED_TEXT),
+                .color(colors.muted_text),
         );
         let mut drawn = None;
         search::bar(ui, id, theme::CONTROL_RADIUS, FIELD_HEIGHT, |ui| {

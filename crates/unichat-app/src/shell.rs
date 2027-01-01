@@ -9,16 +9,19 @@ use std::{
     thread,
 };
 
-use eframe::egui::{CentralPanel, Context, Frame, Margin, RichText, Ui, ViewportCommand};
+use eframe::egui::{
+    CentralPanel, Context, Frame, Margin, RichText, SystemTheme, Theme, Ui, ViewportCommand,
+};
 
 use unichat_store::{Downloads, Thumbnails};
 
 use crate::{
     accounts::{Account, Accounts},
     app::UniChatApp,
+    appearance::DesktopTheme,
     login::{Asked as LoginAsked, LoginForm},
     notify::{Notifier, Silent},
-    settings::Settings,
+    settings::{Settings, ThemeChoice},
     startup::LoginEntry,
     theme,
     tray::{Asked, Tray},
@@ -32,6 +35,11 @@ pub(crate) struct Shell {
     screen: Screen,
     notifier: Arc<dyn Notifier>,
     pub(crate) tray: Option<Box<dyn Tray>>,
+    /// The theme chosen in Settings, kept for when no conversations are open.
+    theme: ThemeChoice,
+    desktop: DesktopTheme,
+    /// What the window's own frame was last told.
+    decorated: Option<Theme>,
     /// What the tray was last told.
     badge: usize,
     /// Where starting at login is turned on and off.
@@ -97,10 +105,14 @@ impl Shell {
         settings: Option<PathBuf>,
     ) -> Self {
         let (outcome_sender, outcomes) = mpsc::channel();
-        let shell = Self {
+        let theme = Settings::load(settings.clone()).theme;
+        let mut shell = Self {
             ctx: ctx.clone(),
             accounts,
             settings,
+            theme,
+            desktop: DesktopTheme::default(),
+            decorated: None,
             screen: Screen::Waiting("Opening your session…"),
             notifier: Arc::new(Silent),
             tray: None,
@@ -119,7 +131,39 @@ impl Shell {
             Ok(None) => logged_out(accounts, None),
             Err(error) => logged_out(accounts, Some(error)),
         });
+        shell.apply_theme();
         shell
+    }
+
+    /// Takes what "System" stands for from `desktop`.
+    pub(crate) fn following(mut self, desktop: DesktopTheme) -> Self {
+        self.desktop = desktop;
+        self.apply_theme();
+        self
+    }
+
+    /// Draws in the theme chosen, from the next frame on.
+    fn apply_theme(&mut self) {
+        if let Screen::Conversations(app) = &self.screen {
+            self.theme = app.theme_choice();
+        }
+        let theme = match self.theme {
+            ThemeChoice::System => self.desktop.get(),
+            ThemeChoice::Light => Theme::Light,
+            ThemeChoice::Dark => Theme::Dark,
+        };
+        if self.ctx.theme() != theme {
+            self.ctx.set_theme(theme);
+            self.ctx.request_repaint();
+        }
+        if self.decorated.replace(theme) != Some(theme) {
+            let decorations = match theme {
+                Theme::Light => SystemTheme::Light,
+                Theme::Dark => SystemTheme::Dark,
+            };
+            self.ctx
+                .send_viewport_cmd(ViewportCommand::SetTheme(decorations));
+        }
     }
 
     /// Announces new messages through `notifier`.
@@ -272,16 +316,17 @@ impl Shell {
     }
 
     fn show(&mut self, ui: &mut Ui) {
+        let colors = theme::colors(ui.visuals());
         let content = CentralPanel::default().frame(
             Frame::new()
-                .fill(theme::CONTENT)
+                .fill(colors.content)
                 .inner_margin(Margin::same(16)),
         );
         match &mut self.screen {
             Screen::Waiting(what) => {
                 content.show(ui, |ui| {
                     ui.centered_and_justified(|ui| {
-                        ui.label(RichText::new(*what).color(theme::MUTED_TEXT));
+                        ui.label(RichText::new(*what).color(colors.muted_text));
                     });
                 });
             }
@@ -324,6 +369,8 @@ impl Shell {
                 }
             }
         }
+        // At once, when Settings has just changed it.
+        self.apply_theme();
     }
 }
 
@@ -331,6 +378,8 @@ impl eframe::App for Shell {
     fn logic(&mut self, _ctx: &Context, _frame: &mut eframe::Frame) {
         self.receive();
         self.tend_tray();
+        // Also when the desktop changes its mind.
+        self.apply_theme();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

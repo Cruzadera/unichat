@@ -108,6 +108,7 @@ fn row(
     now: &Zoned,
     writing: Option<&str>,
 ) -> Response {
+    let colors = theme::colors(ui.visuals());
     let size = vec2(ui.available_width(), ROW_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
@@ -121,11 +122,11 @@ fn row(
 
     let painter = ui.painter_at(rect);
     let background = if selected {
-        theme::SELECTED
+        colors.selected
     } else if response.hovered() {
-        theme::HOVERED
+        colors.hovered
     } else {
-        theme::SIDEBAR
+        colors.sidebar
     };
     let radius = CornerRadius::same(theme::ROW_RADIUS);
     painter.rect_filled(rect, radius, background);
@@ -133,7 +134,7 @@ fn row(
         painter.rect_stroke(
             rect.shrink(1.0),
             radius,
-            Stroke::new(1.5, theme::ACCENT),
+            Stroke::new(1.5, colors.accent),
             eframe::egui::StrokeKind::Inside,
         );
     }
@@ -161,9 +162,9 @@ fn row(
     let mut preview_right = right;
     if let Some(last) = &conversation.last_message {
         let (font, color) = if loud {
-            (theme::bold(12.0), theme::ACCENT)
+            (theme::bold(12.0), colors.accent)
         } else {
-            (theme::regular(12.0), theme::MUTED_TEXT)
+            (theme::regular(12.0), colors.muted_text)
         };
         let sent_at = painter.text(
             pos2(right, name_y),
@@ -183,7 +184,7 @@ fn row(
         if shown {
             let center = pos2(preview_right - 7.0, preview_y);
             let area = Rect::from_center_size(center, Vec2::splat(14.0));
-            icons::paint(&painter, area, icon, theme::MUTED_TEXT);
+            icons::paint(&painter, area, icon, colors.muted_text);
             preview_right = area.left() - 6.0;
         }
     }
@@ -197,12 +198,12 @@ fn row(
         } else {
             theme::medium(14.5)
         },
-        theme::TEXT,
+        colors.text,
     );
-    let preview_color = if loud { theme::TEXT } else { theme::MUTED_TEXT };
+    let preview_color = if loud { colors.text } else { colors.muted_text };
     let preview = conversation.last_message.as_ref();
     let preview = preview.map(|last| (last.text.as_str(), preview_color));
-    let writing = writing.map(|line| (line, theme::ACCENT));
+    let writing = writing.map(|line| (line, colors.accent));
     if let Some((text, color)) = writing.or(preview) {
         paint_line(
             &painter,
@@ -250,6 +251,7 @@ pub(crate) fn paint_avatar(
     face: Option<&TextureHandle>,
     behind: Color32,
 ) {
+    let colors = theme::colors(&painter.ctx().global_style().visuals);
     if let Some(face) = face {
         // The middle square of the picture, cut to a circle.
         let size = face.resolution_vec2();
@@ -259,13 +261,13 @@ pub(crate) fn paint_avatar(
         let shape = RectShape::filled(area, CornerRadius::same(radius as u8), Color32::WHITE);
         painter.add(shape.with_texture(face.id(), uv));
     } else {
-        painter.circle_filled(center, radius, theme::AVATAR);
+        painter.circle_filled(center, radius, colors.avatar);
         painter.text(
             center,
             Align2::CENTER_CENTER,
             initials(&conversation.name),
             theme::semibold((radius * 2.0 / 3.0).round()),
-            theme::TEXT,
+            colors.text,
         );
     }
     if let Some((name, png)) = theme::network_icon(conversation.network)
@@ -298,10 +300,11 @@ fn network_texture(ctx: &Context, name: &'static str, png: &[u8]) -> Option<Text
 }
 
 fn paint_unread(painter: &Painter, right_center: Pos2, conversation: &Conversation) -> Rect {
+    let colors = theme::colors(&painter.ctx().global_style().visuals);
     let (fill, color) = if conversation.muted {
-        (theme::AVATAR, theme::TEXT)
+        (colors.avatar, colors.text)
     } else {
-        (theme::ACCENT, theme::ON_ACCENT)
+        (colors.accent, colors.on_accent)
     };
     let count = match conversation.unread_count {
         count @ 0..=999 => count.to_string(),
@@ -376,7 +379,7 @@ mod tests {
                     AVATAR_RADIUS,
                     &conversation,
                     None,
-                    theme::SIDEBAR,
+                    theme::DARK.sidebar,
                 );
             }
         });

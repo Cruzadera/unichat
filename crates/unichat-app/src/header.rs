@@ -24,8 +24,9 @@ pub(crate) fn bar<R>(
     margin: i8,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    let colors = theme::colors(ui.visuals());
     let frame = Frame::new()
-        .fill(theme::SIDEBAR)
+        .fill(colors.sidebar)
         .inner_margin(Margin::symmetric(margin, 0));
     let top = Panel::top(id)
         .frame(frame)
@@ -34,7 +35,7 @@ pub(crate) fn bar<R>(
         .show(ui, contents);
     let under = top.response.rect;
     ui.painter()
-        .hline(under.x_range(), under.bottom() - 0.5, (1.0, theme::LINE));
+        .hline(under.x_range(), under.bottom() - 0.5, (1.0, colors.line));
     top.inner
 }
 
@@ -52,6 +53,7 @@ pub(crate) fn show(
     writing: Option<&str>,
     back: bool,
 ) -> bool {
+    let colors = theme::colors(ui.visuals());
     let size = vec2(ui.available_width(), HEIGHT);
     let (mut rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let mut left_it = false;
@@ -70,11 +72,11 @@ pub(crate) fn show(
         AVATAR_RADIUS,
         conversation,
         face,
-        theme::SIDEBAR,
+        colors.sidebar,
     );
     let (line, color) = match writing {
-        Some(writing) => (Some(writing.to_owned()), theme::ACCENT),
-        None => (second_line(conversation), theme::MUTED_TEXT),
+        Some(writing) => (Some(writing.to_owned()), colors.accent),
+        None => (second_line(conversation), colors.muted_text),
     };
     let height = if line.is_some() {
         TEXT_HEIGHT
@@ -92,7 +94,7 @@ pub(crate) fn show(
     ui.scope_builder(builder, |ui| {
         ui.spacing_mut().item_spacing.y = 1.0;
         let name = RichText::new(&conversation.name).font(theme::semibold(16.0));
-        ui.add(Label::new(name.color(theme::TEXT)).truncate());
+        ui.add(Label::new(name.color(colors.text)).truncate());
         if let Some(line) = line {
             let line = RichText::new(line).font(theme::regular(12.0));
             ui.add(Label::new(line.color(color)).truncate());

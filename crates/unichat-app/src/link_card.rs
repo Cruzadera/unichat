@@ -48,6 +48,7 @@ impl<'a> LinkCard<'a> {
         body: &str,
         widest: f32,
     ) -> Option<Self> {
+        let colors = theme::colors(ui.visuals());
         let address = target(&preview.address, links, body)?;
         // A card says where it leads, or there is none.
         let host = host(&address)?;
@@ -65,18 +66,18 @@ impl<'a> LinkCard<'a> {
             })
         };
         let lines = [
-            line(&preview.title, theme::semibold(TITLE_SIZE), theme::TEXT, 2),
+            line(&preview.title, theme::semibold(TITLE_SIZE), colors.text, 2),
             line(
                 &preview.description,
                 theme::regular(DESCRIPTION_SIZE),
-                theme::MUTED_TEXT,
+                colors.muted_text,
                 2,
             ),
             // Never cut short: its end says whose it is.
             line(
                 &host,
                 theme::regular(HOST_SIZE),
-                theme::MUTED_TEXT,
+                colors.muted_text,
                 usize::MAX,
             ),
         ]
@@ -129,6 +130,7 @@ impl<'a> LinkCard<'a> {
         background: Color32,
         images: &mut Images,
     ) {
+        let colors = theme::colors(ui.visuals());
         let area = response.rect;
         let radius = CornerRadius::same(theme::QUOTE_RADIUS);
         ui.painter().rect_filled(area, radius, background);
@@ -152,7 +154,7 @@ impl<'a> LinkCard<'a> {
                         Align2::CENTER_CENTER,
                         "Picture could not be shown",
                         theme::regular(DESCRIPTION_SIZE),
-                        theme::MUTED_TEXT,
+                        colors.muted_text,
                     );
                 }
             }
@@ -162,11 +164,11 @@ impl<'a> LinkCard<'a> {
             let height = line.size().y;
             // Each carries its colour.
             ui.painter()
-                .galley(pos2(area.left() + INSET, top), line, theme::TEXT);
+                .galley(pos2(area.left() + INSET, top), line, colors.text);
             top += height + LINE_GAP;
         }
         if response.has_focus() {
-            let stroke = Stroke::new(2.0, theme::ACCENT);
+            let stroke = Stroke::new(2.0, colors.accent);
             ui.painter()
                 .rect_stroke(area, radius, stroke, StrokeKind::Inside);
         }

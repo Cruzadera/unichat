@@ -162,6 +162,7 @@ impl Attach {
 
     /// Shows the files of `conversation`; returns one to send again.
     pub(crate) fn show(&mut self, ui: &mut Ui, conversation: &ConversationId) -> Option<Upload> {
+        let colors = theme::colors(ui.visuals());
         for (conversation, paths) in self.picks.try_iter().collect::<Vec<_>>() {
             self.picking = false;
             for path in paths {
@@ -179,7 +180,7 @@ impl Attach {
         self.previews.update(ui.ctx(), &shown);
         if self.unpasted.as_ref() == Some(conversation) {
             let text = "The pasted image could not be saved";
-            ui.label(RichText::new(text).color(theme::WARNING));
+            ui.label(RichText::new(text).color(colors.warning));
         }
         let (mut resend, mut discard, mut remove) = (None, None, None);
         ScrollArea::vertical()
@@ -190,7 +191,7 @@ impl Attach {
                 for (index, failed) in failed.filter(|(_, f)| f.conversation == *conversation) {
                     let name = name(&failed.upload.path);
                     let text = format!("Not sent ({}): {name}", failed.error);
-                    ui.add(Label::new(RichText::new(text).color(theme::WARNING)).truncate());
+                    ui.add(Label::new(RichText::new(text).color(colors.warning)).truncate());
                     // Seen before it is sent again or thrown away.
                     if !failed.upload.caption.is_empty() {
                         let caption = format!("Caption: {}", failed.upload.caption);
@@ -208,7 +209,7 @@ impl Attach {
                 for (of, upload) in &self.sending {
                     if of == conversation {
                         let text = format!("Sending {}…", name(&upload.path));
-                        ui.label(RichText::new(text).color(theme::MUTED_TEXT));
+                        ui.label(RichText::new(text).color(colors.muted_text));
                     }
                 }
             });
@@ -219,7 +220,7 @@ impl Attach {
         if !chosen.is_empty() {
             let count = chosen.len();
             let noun = if count == 1 { "file" } else { "files" };
-            ui.label(RichText::new(format!("{count} {noun} to send")).color(theme::ACCENT));
+            ui.label(RichText::new(format!("{count} {noun} to send")).color(colors.accent));
             ScrollArea::vertical()
                 .id_salt("chosen")
                 .max_height(MAX_HEIGHT)

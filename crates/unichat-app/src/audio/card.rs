@@ -189,8 +189,9 @@ pub(crate) fn sense(
 }
 
 fn focus_ring(ui: &Ui, response: &Response, radius: u8) {
+    let colors = theme::colors(ui.visuals());
     if response.has_focus() {
-        let stroke = Stroke::new(1.5, theme::ACCENT);
+        let stroke = Stroke::new(1.5, colors.accent);
         let radius = CornerRadius::same(radius);
         ui.painter()
             .rect_stroke(response.rect, radius, stroke, StrokeKind::Outside);
@@ -205,19 +206,20 @@ pub(crate) fn paint(
     player: &Player,
     saving: Option<save::Status>,
 ) {
+    let colors = theme::colors(ui.visuals());
     let painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     let radius = CornerRadius::same(theme::CARD_RADIUS);
-    painter.rect_filled(area, radius, theme::CONTENT);
+    painter.rect_filled(area, radius, colors.content);
 
     // Play or pause.
     let center = sensed.play.rect.center();
-    painter.circle_filled(center, sensed.play.rect.width() / 2.0, theme::ACCENT);
+    painter.circle_filled(center, sensed.play.rect.width() / 2.0, colors.accent);
     let icon = match sensed.status {
         Status::Ready { playing: true, .. } => icons::PAUSE,
         _ => icons::PLAY,
     };
     let area = Rect::from_center_size(center, Vec2::splat(20.0));
-    icons::paint(&painter, area, icon, theme::ON_ACCENT);
+    icons::paint(&painter, area, icon, colors.on_accent);
     focus_ring(ui, &sensed.play, 16);
 
     // The progress, following the pointer while it is dragged.
@@ -234,9 +236,9 @@ pub(crate) fn paint(
     };
     let knob = pos2(bar.left() + bar.width() * done, bar.center().y);
     let track = [bar.left_center(), bar.right_center()];
-    painter.line_segment(track, Stroke::new(3.0, theme::OUTLINE));
-    painter.line_segment([bar.left_center(), knob], Stroke::new(3.0, theme::ACCENT));
-    painter.circle_filled(knob, 5.0, theme::ACCENT);
+    painter.line_segment(track, Stroke::new(3.0, colors.outline));
+    painter.line_segment([bar.left_center(), knob], Stroke::new(3.0, colors.accent));
+    painter.circle_filled(knob, 5.0, colors.accent);
     focus_ring(ui, &sensed.bar, theme::QUOTE_RADIUS);
 
     // What is said under it.
@@ -256,8 +258,8 @@ pub(crate) fn paint(
         }
     };
     let color = match sensed.status {
-        Status::Failed => theme::WARNING,
-        _ => theme::MUTED_TEXT,
+        Status::Failed => colors.warning,
+        _ => colors.muted_text,
     };
     let mut job = LayoutJob::simple_singleline(said, theme::regular(12.0), color);
     job.wrap = TextWrapping::truncate_at_width(bar.width());
@@ -267,8 +269,8 @@ pub(crate) fn paint(
     // The speed.
     let chip = sensed.speed.rect;
     let fill = match sensed.speed.hovered() {
-        true => theme::CONTROL_HOVERED,
-        false => theme::FIELD,
+        true => colors.control_hovered,
+        false => colors.field,
     };
     painter.rect_filled(chip, CornerRadius::same(theme::CHIP_RADIUS), fill);
     painter.text(
@@ -276,7 +278,7 @@ pub(crate) fn paint(
         Align2::CENTER_CENTER,
         speed_name(player.speed()),
         theme::semibold(12.0),
-        theme::TEXT,
+        colors.text,
     );
     focus_ring(ui, &sensed.speed, theme::CHIP_RADIUS);
 }
