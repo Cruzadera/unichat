@@ -114,6 +114,7 @@ Use a drawn icon, not an emoji or a text character. The pinned bar (`📌`) and 
 | Shared location | `location_card::LocationCard` | Draws streets when no map picture came; never fetch one |
 | Centre content in a pane | `empty::centred` | |
 | Emoji picker contents | `composer::emoji_list` | |
+| Voice note or audio in a message | `audio::card` | Round accent play (32), progress line, speed chip, the bubble's download button |
 
 The chips (`pill`) and the chat rows of the profile editor are private to `profiles.rs`. Move a helper out before you copy it.
 

@@ -21,6 +21,7 @@ tempfile = "3"
 # Reads an address as a browser does, to name the host a link card leads to.
 url = "2"
 serde = "1"
+unichat-audio.workspace = true
 unichat-core.workspace = true
 unichat-matrix.workspace = true
 unichat-store.workspace = true

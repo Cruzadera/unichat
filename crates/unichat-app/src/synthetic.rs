@@ -303,6 +303,12 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                     "photo.jpg",
                     "A caption",
                 ),
+                7 => attach(
+                    &mut message,
+                    AttachmentKind::Voice(VOICE_SECONDS),
+                    VOICE_NOTE,
+                    "",
+                ),
                 8 => message.body = "This invented message goes on. ".repeat(30),
                 11 => attach(&mut message, AttachmentKind::File, "notes.pdf", ""),
                 1 => message.reply = Some(reply_to(conversation, 2)),
@@ -429,6 +435,38 @@ impl SyntheticBackend {
         });
         Ok(())
     }
+}
+
+const VOICE_NOTE: &str = "voice-note.wav";
+const VOICE_SECONDS: u32 = 12;
+
+/// An invented voice note: soft tones that come and go, as a WAV file.
+fn voice_note() -> Vec<u8> {
+    const RATE: u32 = 16_000;
+    let samples = VOICE_SECONDS * RATE;
+    let mut bytes = Vec::new();
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + samples * 2).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16_u32.to_le_bytes());
+    // Uncompressed, one channel.
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(RATE.to_le_bytes());
+    bytes.extend((RATE * 2).to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(16_u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend((samples * 2).to_le_bytes());
+    for n in 0..samples {
+        // A syllable every third of a second, each at its own pitch.
+        let (syllable, into) = (n / (RATE / 3), n % (RATE / 3));
+        let pitch = 180.0 + f64::from(syllable * 37 % 120);
+        let swell = (f64::from(into) / f64::from(RATE / 3) * std::f64::consts::PI).sin();
+        let wave = (f64::from(n) / f64::from(RATE) * pitch * std::f64::consts::TAU).sin();
+        bytes.extend(((wave * swell * 5_000.0) as i16).to_le_bytes());
+    }
+    bytes
 }
 
 /// An invented picture: two bands of colour.
@@ -568,9 +606,14 @@ impl MessagingBackend for SyntheticBackend {
         let sink = sink
             .as_ref()
             .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        let bytes = if attachment.as_str().ends_with(VOICE_NOTE) {
+            voice_note()
+        } else {
+            picture()
+        };
         sink.emit(DomainEvent::MediaLoaded {
             attachment: attachment.clone(),
-            bytes: picture().into(),
+            bytes: bytes.into(),
         });
         Ok(())
     }
@@ -654,6 +697,13 @@ mod tests {
         assert!(all.iter().any(|m| m.outgoing) && all.iter().any(|m| !m.outgoing));
         assert!(all.iter().any(|m| m.body.len() > 500));
         assert!(all.iter().any(|m| !m.attachments.is_empty()));
+        // The voice note is a real one, as long as it says.
+        let heard = unichat_audio::decode(&voice_note()).unwrap();
+        assert!(
+            all.iter()
+                .flat_map(|m| &m.attachments)
+                .any(|a| { a.kind == AttachmentKind::Voice(heard.duration().as_secs() as u32) })
+        );
         let spans: Vec<_> = all.iter().flat_map(|m| &m.spans).collect();
         assert!(spans.iter().any(|span| span.link.is_some()));
         assert!(spans.iter().any(|span| span.style.bold));

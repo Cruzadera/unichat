@@ -11,13 +11,9 @@ use unichat_core::{
 
 use crate::{
     actions::Action,
-    bubble::{self, Clicked},
-    composer, empty,
-    files::Files,
-    icons,
-    images::Images,
-    save::Saves,
-    theme, time, typing,
+    audio,
+    bubble::{self, Clicked, Media},
+    composer, empty, icons, theme, time, typing,
 };
 
 /// How close to the top of the history the view asks for older messages.
@@ -47,6 +43,8 @@ pub(crate) struct TimelineView {
     pub(crate) viewing: Option<(Message, Attachment)>,
     /// An attachment to save.
     pub(crate) downloading: Option<(Message, Attachment)>,
+    /// What was asked of a player of audio.
+    pub(crate) listening: Option<(Message, Attachment, audio::Ask)>,
     /// With `jumps`, numbers the scroll area: a new one starts at the bottom.
     opening: u64,
     /// Times the owner asked for the latest messages again.
@@ -76,6 +74,7 @@ impl TimelineView {
             opening_file: None,
             viewing: None,
             downloading: None,
+            listening: None,
             opening,
             jumps: 0,
             anchor: None,
@@ -216,9 +215,7 @@ impl TimelineView {
         ui: &mut Ui,
         conversation: &Conversation,
         typing: bool,
-        images: &mut Images,
-        files: &Files,
-        saves: &Saves,
+        media: &mut Media<'_>,
     ) {
         if self.timeline.messages().next().is_none() {
             self.show_without_messages(ui);
@@ -234,7 +231,7 @@ impl TimelineView {
             .show(ui, |ui| {
                 let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
                 ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
-                self.show_messages(ui, conversation, images, files, saves);
+                self.show_messages(ui, conversation, media);
                 if typing && self.timeline.is_at_latest() {
                     ui.add_space(RUN_GAP);
                     typing::dots(ui);
@@ -320,14 +317,7 @@ impl TimelineView {
         });
     }
 
-    fn show_messages(
-        &mut self,
-        ui: &mut Ui,
-        conversation: &Conversation,
-        images: &mut Images,
-        files: &Files,
-        saves: &Saves,
-    ) {
+    fn show_messages(&mut self, ui: &mut Ui, conversation: &Conversation, media: &mut Media<'_>) {
         let top = ui.min_rect().top();
         let viewport_top = ui.clip_rect().top();
         match self.timeline.load() {
@@ -380,15 +370,16 @@ impl TimelineView {
                     time: &time::clock(message.sent_at, &now),
                     editable: message.can_edit(conversation.network, clock),
                 },
-                images,
-                files,
-                saves,
+                media,
             );
             match on_it {
                 Some(Clicked::Quote(id)) => clicked = Some(id),
                 Some(Clicked::Action(action)) => asked = Some((message.clone(), action)),
                 Some(Clicked::Open(attachment)) => {
                     self.opening_file = Some((message.clone(), attachment));
+                }
+                Some(Clicked::Audio(attachment, ask)) => {
+                    self.listening = Some((message.clone(), attachment, ask));
                 }
                 Some(Clicked::Download(attachment)) => {
                     self.downloading = Some((message.clone(), attachment));

@@ -22,6 +22,8 @@ Source1:        unichat-backend-%{backend_commit}.tar.gz
 BuildRequires:  cargo >= 1.98
 BuildRequires:  rust >= 1.98
 BuildRequires:  gcc
+# libopus, which decodes voice notes, is built into UniChat.
+BuildRequires:  cmake
 BuildRequires:  python3
 # An older Go than go.mod asks for fetches that one.
 BuildRequires:  golang >= 1.26
@@ -45,7 +47,9 @@ Recommends:     libxkbcommon-x11
 # Fonts, links, file dialogs and keeping the login.
 Recommends:     fontconfig
 Recommends:     xdg-utils
-# Plays the notification sounds.
+# pacat plays voice notes and audio, pw-play when it is missing, and the
+# notification sounds.
+Recommends:     pulseaudio-utils
 Recommends:     pipewire-utils
 Recommends:     sound-theme-freedesktop
 Recommends:     xdg-desktop-portal
