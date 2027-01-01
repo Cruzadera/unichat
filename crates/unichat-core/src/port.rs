@@ -48,6 +48,19 @@ pub trait MessagingBackend: Send + Sync {
     fn send_file(&self, conversation: &ConversationId, upload: &Upload)
     -> Result<(), BackendError>;
 
+    /// Queues the text that replaces the one of a message of the owner. It
+    /// comes back as a change to it; one that could not be made, as
+    /// [`DomainEvent::EditFailed`]. A network may refuse it after the change
+    /// arrived: a [`ChangeKind::Refusal`](crate::ChangeKind::Refusal) then
+    /// takes it back too.
+    fn edit_text(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError>;
+
     /// Reacts to a message. It comes back as a change to it; a failure as
     /// [`DomainEvent::ReactionFailed`].
     fn react(
@@ -214,6 +227,15 @@ pub enum DomainEvent {
         mentions: Vec<Mention>,
         /// The message it was answering.
         reply_to: Option<MessageId>,
+        error: BackendError,
+    },
+    /// A message could not be edited: it keeps its text. It is not retried.
+    EditFailed {
+        conversation_id: ConversationId,
+        message: MessageId,
+        /// The text it was to have.
+        body: String,
+        mentions: Vec<Mention>,
         error: BackendError,
     },
     FileSent {

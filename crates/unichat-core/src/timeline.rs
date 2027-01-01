@@ -53,6 +53,8 @@ pub struct Timeline {
     targets: HashMap<MessageId, MessageId>,
     /// What was taken back. Never forgotten: deleted content must not return.
     removed: HashSet<MessageId>,
+    /// The edits the network refused.
+    refused: HashSet<MessageId>,
     /// The quoted messages as they arrived, kept past their eviction.
     quoted: HashMap<MessageId, Message>,
     /// The kept messages that look different from how they arrived.
@@ -94,6 +96,7 @@ impl Timeline {
             changes: HashMap::new(),
             targets: HashMap::new(),
             removed: HashSet::new(),
+            refused: HashSet::new(),
             quoted: HashMap::new(),
             changed: HashMap::new(),
         };
@@ -237,6 +240,10 @@ impl Timeline {
             if !self.removed.insert(target.clone()) {
                 return;
             }
+        } else if change.kind == ChangeKind::Refusal {
+            if !self.refused.insert(target.clone()) {
+                return;
+            }
         } else {
             if self.targets.contains_key(&change.id) {
                 return;
@@ -252,7 +259,7 @@ impl Timeline {
             let at = changes.partition_point(|known| known.sent_at <= change.sent_at);
             changes.insert(at, change.clone());
         }
-        // A removed edit or reaction changes what it had changed.
+        // A removed or refused edit or reaction changes what it had changed.
         let changed = self.targets.get(&target).unwrap_or(&target).clone();
         self.show_again(&changed);
     }
@@ -336,6 +343,10 @@ impl Timeline {
         let kept: Vec<&Change> = changes
             .iter()
             .filter(|change| !self.removed.contains(&change.id))
+            .filter(|change| {
+                !matches!(change.kind, ChangeKind::Edit { .. })
+                    || !self.refused.contains(&change.id)
+            })
             .collect();
         Some(with(message, &kept))
     }
@@ -519,7 +530,7 @@ fn with(message: &Message, changes: &[&Change]) -> Message {
                     });
                 }
             }
-            ChangeKind::Edit { .. } | ChangeKind::Removal => {}
+            ChangeKind::Edit { .. } | ChangeKind::Removal | ChangeKind::Refusal => {}
         }
     }
     message

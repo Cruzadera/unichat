@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 use unichat_core::{
     BackendError, Change, ChangeKind, ConversationId, Member, Mention, Message, MessageId,
-    rebase_mentions,
+    mentions_in, rebase_mentions,
 };
 
 use crate::{
@@ -43,6 +43,10 @@ pub(crate) struct Composer {
     failed: Vec<Failed>,
     /// The message each conversation's next text answers.
     replies: HashMap<ConversationId, Message>,
+    /// The sent message each conversation's field is rewriting.
+    edits: HashMap<ConversationId, Editing>,
+    /// The conversation whose text was replaced: its cursor goes after it.
+    replaced: Option<ConversationId>,
     /// The last reaction of each conversation that could not be sent.
     unreacted: HashMap<ConversationId, BackendError>,
     /// The field is to be focused when drawn.
@@ -52,11 +56,19 @@ pub(crate) struct Composer {
     wrote: bool,
 }
 
+struct Editing {
+    message: Message,
+    /// What was being written before, to come back afterwards.
+    draft: Draft,
+}
+
 struct Failed {
     conversation: ConversationId,
     body: String,
     mentions: Vec<Mention>,
     reply_to: Option<MessageId>,
+    /// The message the text was to replace.
+    edit: Option<MessageId>,
     error: BackendError,
 }
 
@@ -66,6 +78,8 @@ pub(crate) struct Outgoing {
     /// The people `body` names.
     pub(crate) mentions: Vec<Mention>,
     pub(crate) reply_to: Option<MessageId>,
+    /// The message the text replaces, instead of being a new one.
+    pub(crate) edit: Option<MessageId>,
     /// Sent instead of a text, which goes as the caption of the first.
     pub(crate) files: Vec<PathBuf>,
 }
@@ -85,12 +99,56 @@ impl Composer {
             body,
             mentions,
             reply_to,
+            edit: None,
             error,
         });
     }
 
+    /// Keeps the text of an edit that was not made.
+    pub(crate) fn edit_failed(
+        &mut self,
+        conversation: ConversationId,
+        message: MessageId,
+        body: String,
+        mentions: Vec<Mention>,
+        error: BackendError,
+    ) {
+        self.failed.push(Failed {
+            conversation,
+            body,
+            mentions,
+            reply_to: None,
+            edit: Some(message),
+            error,
+        });
+    }
+
+    /// Puts the text of `message` in the field, to be rewritten.
+    pub(crate) fn edit(&mut self, message: Message) {
+        let conversation = message.conversation_id.clone();
+        self.end_edit(&conversation);
+        let text = Draft {
+            text: message.body.clone(),
+            mentions: mentions_in(&message.body, &message.spans),
+        };
+        let draft = self.drafts.insert(conversation.clone(), text);
+        let draft = draft.unwrap_or_default();
+        self.replaced = Some(conversation.clone());
+        self.edits.insert(conversation, Editing { message, draft });
+        self.focus = true;
+    }
+
+    /// Gives the field back to what was being written before an edit.
+    fn end_edit(&mut self, conversation: &ConversationId) {
+        if let Some(editing) = self.edits.remove(conversation) {
+            self.drafts.insert(conversation.clone(), editing.draft);
+            self.replaced = Some(conversation.clone());
+        }
+    }
+
     /// Answers `message` with the next text written in its conversation.
     pub(crate) fn reply_to(&mut self, message: Message) {
+        self.end_edit(&message.conversation_id);
         self.focus = true;
         self.replies
             .insert(message.conversation_id.clone(), message);
@@ -139,6 +197,15 @@ impl Composer {
         change: &Change,
         on: &MessageId,
     ) {
+        let edited = self.edits.get(conversation).map(|e| &e.message.id);
+        if change.kind == ChangeKind::Removal && edited == Some(on) {
+            self.end_edit(conversation);
+        }
+        // It may take back an edit of the quoted message.
+        let edited = self.replies.get(conversation).is_some_and(|m| m.edited);
+        if change.kind == ChangeKind::Refusal && edited {
+            self.doubt(conversation);
+        }
         let Some(message) = self.replies.get_mut(conversation).filter(|m| m.id == *on) else {
             // It may take back an edit of the quoted message.
             if change.kind == ChangeKind::Removal {
@@ -152,6 +219,7 @@ impl Composer {
             }
             ChangeKind::Edit { body, .. } if change.sender == message.sender => {
                 message.body.clone_from(body);
+                message.edited = true;
             }
             _ => {}
         }
@@ -162,12 +230,14 @@ impl Composer {
         std::mem::take(&mut self.wrote)
     }
 
-    /// Returns a text to send to `conversation`.
+    /// Returns a text to send to `conversation`. `last` is the latest message
+    /// of the owner that can be edited there.
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
         conversation: &ConversationId,
         members: &[Member],
+        last: Option<&Message>,
     ) -> Option<Outgoing> {
         let mut resend = self.show_failed(ui, conversation);
         let id = Id::unique(("composer", conversation.as_str()));
@@ -180,17 +250,45 @@ impl Composer {
                 body: upload.caption,
                 mentions: upload.mentions,
                 reply_to: upload.reply_to,
+                edit: None,
                 files: vec![upload.path],
             });
         }
         self.show_unreacted(ui, conversation);
         // Before the quote, which an Escape also closes, and the field, which
         // would take the keys of the list.
+        let offered = self.offered(conversation, members);
         let draft = self.drafts.entry(conversation.clone()).or_default();
         let mut list = std::mem::take(&mut self.mentions);
-        list.show(ui, id, conversation, members, draft);
-        self.show_reply(ui, conversation);
+        list.show(ui, id, conversation, offered, draft);
+        if self.edits.contains_key(conversation) {
+            self.show_editing(ui, conversation);
+        } else {
+            self.show_reply(ui, conversation);
+        }
+        // Up in an empty field rewrites what was last said.
+        let empty = self
+            .drafts
+            .get(conversation)
+            .is_none_or(|draft| draft.text.is_empty());
+        if let Some(last) = last
+            && empty
+            && !self.edits.contains_key(conversation)
+            && !self.files.has_chosen(conversation)
+            && ui.memory(|memory| memory.has_focus(id))
+            && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::ArrowUp))
+        {
+            self.edit(last.clone());
+        }
         let draft = self.drafts.entry(conversation.clone()).or_default();
+        if self.replaced.take_if(|of| of == conversation).is_some() {
+            let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+            let end = CCursor::new(draft.text.chars().count());
+            state.cursor.set_char_range(Some(CCursorRange::one(end)));
+            state.store(ui.ctx(), id);
+            // The picker is not to write where the other text was selected.
+            self.selection = None;
+        }
         if std::mem::take(&mut self.focus) {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
@@ -199,6 +297,7 @@ impl Composer {
         let before = draft.text.clone();
         let mut clicked = false;
         let mut picked = None;
+        let editing = self.edits.contains_key(conversation);
         // Bottom-aligned: the buttons stay by the last line as the text grows.
         // The row is as tall as the field was, which is known after drawing it.
         let field_height = id.with("height");
@@ -211,8 +310,11 @@ impl Composer {
             let row = vec2(ui.available_width(), height);
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Max), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let attach = icons::button(ui, icons::ATTACH, "Attach files", ROW_HEIGHT);
-                if attach.clicked() {
+                // An edit replaces a text: no file can go with it.
+                let attach = ui.add_enabled_ui(!editing, |ui| {
+                    icons::button(ui, icons::ATTACH, "Attach files", ROW_HEIGHT)
+                });
+                if attach.inner.clicked() {
                     self.files.pick(ui.ctx(), conversation);
                 }
                 picked = picker(ui, &mut self.search);
@@ -277,10 +379,13 @@ impl Composer {
             ui.memory_mut(|memory| memory.request_focus(id));
         }
         rebase_mentions(&mut draft.mentions, &before, &draft.text);
-        list.keep_keys(ui, id, conversation, members, draft);
+        let offered = self.offered(conversation, members);
+        let draft = self.drafts.entry(conversation.clone()).or_default();
+        list.keep_keys(ui, id, conversation, offered, draft);
         self.mentions = list;
         let text = draft.text.trim();
-        if (entered || clicked) && (!text.is_empty() || self.files.has_chosen(conversation)) {
+        let files = !editing && self.files.has_chosen(conversation);
+        if (entered || clicked) && (!text.is_empty() || files) {
             let text = text.to_owned();
             let lead = draft.text.len() - draft.text.trim_start().len();
             let mentions = std::mem::take(&mut draft.mentions)
@@ -292,15 +397,43 @@ impl Composer {
                 .collect();
             draft.text.clear();
             self.wrote = false;
+            if let Some(original) = self.edits.get(conversation).map(|e| &e.message) {
+                let same = original.body.trim() == text;
+                let edit = Some(original.id.clone());
+                self.end_edit(conversation);
+                self.focus = true;
+                if same {
+                    return resend;
+                }
+                return Some(Outgoing {
+                    body: text,
+                    mentions,
+                    reply_to: None,
+                    edit,
+                    files: Vec::new(),
+                });
+            }
             let reply_to = self.replies.remove(conversation).map(|message| message.id);
             return Some(Outgoing {
                 body: text,
                 mentions,
                 reply_to,
+                edit: None,
                 files: self.files.take(conversation),
             });
         }
         resend
+    }
+
+    /// The members to offer for an `@`: none while a message being edited
+    /// reads as it did, so that Enter closes the edit.
+    fn offered<'a>(&self, conversation: &ConversationId, members: &'a [Member]) -> &'a [Member] {
+        let text = self.drafts.get(conversation).map(|draft| &draft.text);
+        let untouched = self
+            .edits
+            .get(conversation)
+            .is_some_and(|editing| text == Some(&editing.message.body));
+        if untouched { &[] } else { members }
     }
 
     fn show_unreacted(&mut self, ui: &mut Ui, conversation: &ConversationId) {
@@ -328,36 +461,31 @@ impl Composer {
         if text.is_empty() {
             text = "Original message not loaded".into();
         }
-        let quote = format!("Replying to {who}: {text}");
-        let mut cancel = false;
-        ui.horizontal(|ui| {
-            let block = ui.vertical(|ui| {
-                ui.set_width((ui.available_width() - 40.0).max(0.0));
-                ui.indent("reply", |ui| {
-                    let who = RichText::new(who).font(theme::semibold(12.5));
-                    ui.add(Label::new(who.color(theme::ACCENT)).truncate());
-                    let text = RichText::new(text).font(theme::regular(12.5));
-                    ui.add(Label::new(text.color(theme::MUTED_TEXT)).truncate());
-                });
-            });
-            let area = block.response.rect;
-            let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
-            ui.painter()
-                .rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
-            let id = ui.scope_id().with("replying");
-            let response = ui.interact(area, id, Sense::hover());
-            name(ui, &response, Role::Label, &quote);
-            let close = ui.button("×");
-            name(ui, &close, Role::Button, "Cancel reply");
-            cancel = close.clicked();
-        });
-        // Escape closes an open menu or picker first.
-        let escape = !self.keep_reply
-            && !Popup::is_any_open(ui.ctx())
-            && ui.input(|input| input.key_pressed(Key::Escape));
-        if cancel || escape {
+        let label = format!("Replying to {who}: {text}");
+        if quoted(ui, who, &text, &label, "Cancel reply") || self.escaped(ui) {
             self.replies.remove(conversation);
         }
+    }
+
+    /// The message being rewritten, and the way to leave it as it was.
+    fn show_editing(&mut self, ui: &mut Ui, conversation: &ConversationId) {
+        let Some(editing) = self.edits.get(conversation) else {
+            return;
+        };
+        let text = editing.message.body.replace('\n', " ");
+        let label = format!("Editing: {text}");
+        if quoted(ui, "Edit message", &text, &label, "Cancel edit") || self.escaped(ui) {
+            self.end_edit(conversation);
+            self.focus = true;
+        }
+    }
+
+    /// Whether an Escape is for what is above the field: it closes an open menu
+    /// or picker first.
+    fn escaped(&self, ui: &Ui) -> bool {
+        !self.keep_reply
+            && !Popup::is_any_open(ui.ctx())
+            && ui.input(|input| input.key_pressed(Key::Escape))
     }
 
     /// Lists the texts of `conversation` that were not sent, and returns one to
@@ -371,7 +499,12 @@ impl Composer {
             .show(ui, |ui| {
                 let failed = self.failed.iter().enumerate();
                 for (index, failed) in failed.filter(|(_, f)| f.conversation == *conversation) {
-                    let text = format!("Not sent ({}): {}", failed.error, failed.body);
+                    let what = if failed.edit.is_some() {
+                        "Edit not sent"
+                    } else {
+                        "Not sent"
+                    };
+                    let text = format!("{what} ({}): {}", failed.error, failed.body);
                     ui.add(Label::new(RichText::new(text).color(theme::WARNING)).truncate());
                     ui.horizontal(|ui| {
                         if ui.button("Send again").clicked() {
@@ -392,10 +525,39 @@ impl Composer {
                 body: failed.body,
                 mentions: failed.mentions,
                 reply_to: failed.reply_to,
+                edit: failed.edit,
                 files: Vec::new(),
             }
         })
     }
+}
+
+/// A message quoted above the field, named `label`, and whether its `close`
+/// button was pressed.
+fn quoted(ui: &mut Ui, title: &str, text: &str, label: &str, close: &str) -> bool {
+    let mut closed = false;
+    ui.horizontal(|ui| {
+        let block = ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 40.0).max(0.0));
+            ui.indent("quoted", |ui| {
+                let title = RichText::new(title).font(theme::semibold(12.5));
+                ui.add(Label::new(title.color(theme::ACCENT)).truncate());
+                let text = RichText::new(text).font(theme::regular(12.5));
+                ui.add(Label::new(text.color(theme::MUTED_TEXT)).truncate());
+            });
+        });
+        let area = block.response.rect;
+        let bar = Rect::from_min_size(area.min, vec2(3.0, area.height()));
+        ui.painter()
+            .rect_filled(bar, CornerRadius::same(2), theme::ACCENT);
+        let id = ui.scope_id().with("quoted");
+        let response = ui.interact(area, id, Sense::hover());
+        name(ui, &response, Role::Label, label);
+        let button = ui.button("×");
+        name(ui, &button, Role::Button, close);
+        closed = button.clicked();
+    });
+    closed
 }
 
 /// Removes a press of Enter alone from the input, and says whether there was one.

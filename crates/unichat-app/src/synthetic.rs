@@ -288,6 +288,7 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 reply: None,
+                is_text: true,
                 edited: false,
                 deleted: false,
             };
@@ -460,6 +461,20 @@ impl MessagingBackend for SyntheticBackend {
         Ok(())
     }
 
+    fn edit_text(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError> {
+        let kind = ChangeKind::Edit {
+            body: body.into(),
+            spans: mention_spans(body, mentions),
+        };
+        self.change(conversation, message, kind)
+    }
+
     fn send_text(
         &self,
         conversation: &ConversationId,
@@ -489,6 +504,7 @@ impl MessagingBackend for SyntheticBackend {
                 to: to.clone(),
                 quote: None,
             }),
+            is_text: true,
             edited: false,
             deleted: false,
         }));

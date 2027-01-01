@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::ContactId;
+use crate::{ContactId, Span};
 
 /// The longest name searched for after an `@`, in characters.
 const QUERY_LIMIT: usize = 30;
@@ -124,4 +124,63 @@ pub fn rebase_mentions(mentions: &mut Vec<Mention>, before: &str, after: &str) {
         }
         false
     });
+}
+
+/// The people a sent text names: the links of its `spans` that lead to
+/// someone, where their names are in its `body`.
+pub fn mentions_in(body: &str, spans: &[Span]) -> Vec<Mention> {
+    let mut mentions = Vec::new();
+    let mut read = 0;
+    // What the spans say before the one looked at.
+    let mut before = String::new();
+    for span in spans {
+        let seen = before.len();
+        before.push_str(&span.text);
+        let user = span
+            .link
+            .as_deref()
+            .and_then(|link| link.strip_prefix("https://matrix.to/#/"))
+            .map(decoded)
+            .filter(|user| user.starts_with('@'));
+        let name = span.text.trim();
+        let (Some(user), false) = (user, name.is_empty()) else {
+            continue;
+        };
+        // The link may leave out the `@` the text has.
+        let bare = name.strip_prefix('@').unwrap_or(name);
+        // The name may be written before as well, also inside another word.
+        let earlier = before[..seen].matches(bare).count();
+        let Some((mut start, _)) = body.match_indices(bare).nth(earlier) else {
+            continue;
+        };
+        let end = start + bare.len();
+        if body[..start].ends_with('@') {
+            start -= 1;
+        }
+        if start < read {
+            continue;
+        }
+        read = end;
+        mentions.push(Mention {
+            user: ContactId::new(user),
+            range: start..end,
+        });
+    }
+    mentions
+}
+
+/// `address` without its percent encoding.
+fn decoded(address: &str) -> String {
+    let mut bytes = Vec::with_capacity(address.len());
+    let mut rest = address.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        let hex = after
+            .get(..2)
+            .filter(|_| first == b'%')
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(hex.unwrap_or(first));
+        rest = &after[if hex.is_some() { 2 } else { 0 }..];
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }

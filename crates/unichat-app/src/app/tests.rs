@@ -31,6 +31,17 @@ impl MessagingBackend for Recording {
         self.inner.send_file(id, upload)
     }
 
+    fn edit_text(
+        &self,
+        id: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError> {
+        self.calls.lock().unwrap().push("edit_text");
+        self.inner.edit_text(id, message, body, mentions)
+    }
+
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("start");
         self.inner.start(events)
@@ -308,6 +319,25 @@ impl MessagingBackend for Scripted {
         Ok(())
     }
 
+    fn edit_text(
+        &self,
+        id: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError> {
+        let names: String = mentions
+            .iter()
+            .map(|m| format!(" names {} {}", &body[m.range.clone()], m.user))
+            .collect();
+        let request = format!("{id}: edit {message} to {body:?}{names}");
+        self.requests.lock().unwrap().push(request);
+        if *self.refuses.lock().unwrap() {
+            return Err(BackendError::Unavailable("synthetic refusal".into()));
+        }
+        Ok(())
+    }
+
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         events.emit(DomainEvent::ConnectionChanged(ConnectionState::Connected));
         events.emit(DomainEvent::ConversationsReplaced(both_networks()));
@@ -417,6 +447,7 @@ fn message(conversation: &str, n: i64) -> Message {
         attachments: Vec::new(),
         reactions: Vec::new(),
         reply: None,
+        is_text: true,
         edited: false,
         deleted: false,
     }
@@ -3849,4 +3880,353 @@ fn control_k_in_a_narrow_window_returns_to_the_search() {
     assert!(search_is_focused(&window));
     open(&mut window, "María Sample");
     assert_eq!(written(&window), "hello");
+}
+
+// Editing
+
+/// The group's conversation, on Telegram, with two messages of others and one
+/// of the owner.
+fn editable() -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, RUST);
+    backend.answer(&mut window, "2", None, messages("2", 1..4), None);
+    (window, backend)
+}
+
+fn edit_own(window: &mut Window) {
+    on_message(window, "Message 3.", "Edit");
+}
+
+fn press_escape(window: &mut Window) {
+    window.key_press(Key::Escape);
+    window.run();
+}
+
+fn enter(window: &mut Window) {
+    window.key_press(Key::Enter);
+    window.run();
+}
+
+fn type_more(window: &mut Window, text: &str) {
+    window.get_by_label("Message").type_text(text);
+    window.run();
+}
+
+fn is_editing(window: &Window) -> bool {
+    window.query_by_label_contains("Editing:").is_some()
+}
+
+#[test]
+fn only_ones_own_messages_offer_an_edit() {
+    let (mut window, _) = editable();
+    window.get_by_label_contains("Message 1.").click_secondary();
+    window.run();
+    window.get_by_label("Reply");
+    assert!(window.query_by_label("Edit").is_none());
+    press_escape(&mut window);
+
+    window.get_by_label_contains("Message 1.").hover();
+    window.run();
+    assert!(window.query_by_label("Edit this message").is_none());
+    window.get_by_label_contains("Message 3.").hover();
+    window.run();
+    press(&mut window, "Edit this message");
+    window.get_by_label("Editing: Message 3.");
+}
+
+#[test]
+fn whatsapp_offers_no_edit_of_an_old_message() {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    let mut recent = message("1", 6);
+    recent.sent_at = Timestamp::from_millis(jiff::Timestamp::now().as_millisecond());
+    let history = vec![message("1", 3), recent];
+    backend.answer(&mut window, "1", None, history, None);
+    window.get_by_label_contains("Message 3.").click_secondary();
+    window.run();
+    window.get_by_label("Reply");
+    assert!(window.query_by_label("Edit").is_none());
+    press_escape(&mut window);
+    on_message(&mut window, "Message 6.", "Edit");
+    window.get_by_label("Editing: Message 6.");
+}
+
+#[test]
+fn an_edit_is_sent_with_enter_and_the_draft_comes_back() {
+    let (mut window, backend) = editable();
+    write(&mut window, "Half written");
+    edit_own(&mut window);
+    assert_eq!(written(&window), "Message 3.");
+    window.get_by_label("Editing: Message 3.");
+    // The writing goes on at the end of the text.
+    type_more(&mut window, " Fixed");
+    enter(&mut window);
+    assert_eq!(backend.requests(), [r#"2: edit 2-3 to "Message 3. Fixed""#]);
+    assert!(backend.sent().is_empty());
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "Half written");
+}
+
+#[test]
+fn escape_and_the_button_cancel_an_edit_and_restore_the_draft() {
+    let (mut window, backend) = editable();
+    write(&mut window, "Half written");
+    edit_own(&mut window);
+    type_more(&mut window, " Changed");
+    press_escape(&mut window);
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "Half written");
+    // The field has the focus back.
+    type_more(&mut window, " on");
+    assert_eq!(written(&window), "Half written on");
+
+    edit_own(&mut window);
+    press(&mut window, "Cancel edit");
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "Half written on");
+    assert!(backend.requests().is_empty());
+}
+
+#[test]
+fn an_edit_without_changes_or_emptied_sends_nothing() {
+    let (mut window, backend) = editable();
+    edit_own(&mut window);
+    type_more(&mut window, "  ");
+    enter(&mut window);
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "");
+
+    edit_own(&mut window);
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.run();
+    window.key_press(Key::Backspace);
+    window.run();
+    assert_eq!(written(&window), "");
+    enter(&mut window);
+    press(&mut window, "Send");
+    assert!(is_editing(&window), "an emptied text is not an edit");
+    assert!(backend.requests().is_empty() && backend.sent().is_empty());
+}
+
+#[test]
+fn up_in_an_empty_field_edits_the_last_own_message() {
+    let (mut window, backend) = scripted();
+    open(&mut window, RUST);
+    backend.answer(&mut window, "2", None, messages("2", 1..8), None);
+    write(&mut window, "Something");
+    window.key_press(Key::ArrowUp);
+    window.run();
+    assert!(!is_editing(&window));
+    window.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    window.run();
+    window.key_press(Key::Backspace);
+    window.run();
+    window.key_press(Key::ArrowUp);
+    window.run();
+    window.get_by_label("Editing: Message 6.");
+    assert_eq!(written(&window), "Message 6.");
+}
+
+#[test]
+fn a_failed_edit_keeps_the_text_to_send_again() {
+    let (mut window, backend) = editable();
+    *backend.refuses.lock().unwrap() = true;
+    edit_own(&mut window);
+    type_more(&mut window, " Fixed");
+    enter(&mut window);
+    window.get_by_label_contains("Edit not sent");
+    window.get_by_label_contains("Message 3. Fixed");
+    *backend.refuses.lock().unwrap() = false;
+    press(&mut window, "Send again");
+    let edit = r#"2: edit 2-3 to "Message 3. Fixed""#;
+    assert_eq!(backend.requests(), [edit, edit]);
+    assert!(window.query_by_label_contains("Edit not sent").is_none());
+}
+
+#[test]
+fn an_edit_refused_later_is_reported_and_the_original_stays() {
+    let (mut window, backend) = editable();
+    backend.emit(
+        &mut window,
+        DomainEvent::EditFailed {
+            conversation_id: ConversationId::new("2"),
+            message: MessageId::new("2-3"),
+            body: "Too late".into(),
+            mentions: Vec::new(),
+            error: BackendError::Rejected("the message is too old to be edited".into()),
+        },
+    );
+    window.get_by_label_contains("too old to be edited): Too late");
+    window.get_by_label_contains("You: Message 3.");
+    press(&mut window, "Discard");
+    assert!(window.query_by_label_contains("Too late").is_none());
+    assert!(backend.requests().is_empty());
+}
+
+#[test]
+fn an_edit_keeps_the_people_the_message_names() {
+    let (mut window, backend) = scripted();
+    open(&mut window, RUST);
+    let mut named = message("2", 3);
+    named.body = "Hi @Ana".into();
+    named.spans = vec![
+        Span {
+            text: "Hi ".into(),
+            ..Span::default()
+        },
+        Span {
+            text: "Ana".into(),
+            link: Some("https://matrix.to/#/@ana:synthetic.test".into()),
+            ..Span::default()
+        },
+    ];
+    backend.answer(&mut window, "2", None, vec![named], None);
+    on_message(&mut window, "Hi", "Edit");
+    type_more(&mut window, "!");
+    enter(&mut window);
+    assert_eq!(
+        backend.requests(),
+        [r#"2: edit 2-3 to "Hi @Ana!" names @Ana @ana:synthetic.test"#]
+    );
+}
+
+#[test]
+fn a_reply_waits_out_an_edit_and_a_new_one_ends_it() {
+    let (mut window, backend) = editable();
+    on_message(&mut window, "Message 1.", "Reply");
+    write(&mut window, "Sure");
+    edit_own(&mut window);
+    assert!(window.query_by_label_contains("Replying to").is_none());
+    press_escape(&mut window);
+    window.get_by_label("Replying to Sam: Message 1.");
+
+    edit_own(&mut window);
+    on_message(&mut window, "Message 2.", "Reply");
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "Sure");
+    enter(&mut window);
+    assert_eq!(backend.requests(), ["2: Sure answering 2-2"]);
+}
+
+#[test]
+fn deleting_the_message_being_edited_ends_the_edit() {
+    let (mut window, backend) = editable();
+    write(&mut window, "Half written");
+    edit_own(&mut window);
+    let removal = Change {
+        id: MessageId::new("r"),
+        target: MessageId::new("2-3"),
+        sender: ContactId::new("sam"),
+        sent_at: Timestamp::from_millis(0),
+        kind: ChangeKind::Removal,
+    };
+    backend.emit(
+        &mut window,
+        DomainEvent::MessageChanged {
+            conversation_id: ConversationId::new("2"),
+            change: removal,
+        },
+    );
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "Half written");
+}
+
+#[test]
+fn the_synthetic_window_edits_a_message_in_place() {
+    let (mut window, calls) = window(SyntheticBackend::sample_conversations());
+    open(&mut window, "Rust Study Group, Telegram");
+    write(&mut window, "Helo");
+    enter(&mut window);
+    window.key_press(Key::ArrowUp);
+    window.run();
+    window.get_by_label("Editing: Helo");
+    type_more(&mut window, " there");
+    enter(&mut window);
+    window.get_by_label_contains("You: Helo there, edited");
+    assert!(window.query_by_label_contains("You: Helo,").is_none());
+    assert!(calls.lock().unwrap().contains(&"edit_text"));
+}
+
+#[test]
+fn a_deletion_elsewhere_ends_that_edit_without_taking_the_focus() {
+    let (mut window, backend) = editable();
+    write(&mut window, "Half written");
+    edit_own(&mut window);
+    open(&mut window, MARIA);
+    window.get_by_role(Role::TextInput).focus();
+    window.run();
+    let removal = Change {
+        id: MessageId::new("r"),
+        target: MessageId::new("2-3"),
+        sender: ContactId::new("sam"),
+        sent_at: Timestamp::from_millis(0),
+        kind: ChangeKind::Removal,
+    };
+    backend.emit(
+        &mut window,
+        DomainEvent::MessageChanged {
+            conversation_id: ConversationId::new("2"),
+            change: removal,
+        },
+    );
+    assert!(window.get_by_role(Role::TextInput).is_focused());
+    open(&mut window, RUST);
+    assert!(!is_editing(&window));
+    assert_eq!(written(&window), "Half written");
+}
+
+#[test]
+fn enter_on_an_unchanged_edit_ending_in_a_typed_name_closes_it() {
+    let (mut window, backend) = scripted();
+    let mut group = both_networks().swap_remove(1);
+    group.is_group = true;
+    group.members = vec![Member {
+        id: ContactId::new("@ana"),
+        name: "Ana Example".into(),
+        phone: None,
+    }]
+    .into();
+    backend.emit(&mut window, DomainEvent::ConversationUpdated(group));
+    open(&mut window, RUST);
+    let mut last = message("2", 3);
+    last.body = "ask @Ana".into();
+    backend.answer(&mut window, "2", None, vec![last], None);
+    on_message(&mut window, "ask @Ana", "Edit");
+    enter(&mut window);
+    assert!(!is_editing(&window));
+    assert!(backend.requests().is_empty());
+
+    // Once the text changes, the list offers the members again.
+    on_message(&mut window, "ask @Ana", "Edit");
+    type_more(&mut window, " E");
+    window.get_by_label("Mention Ana Example");
+}
+
+#[test]
+fn a_failure_elsewhere_keeps_the_quote_being_answered() {
+    let (mut window, backend) = talking();
+    on_message(&mut window, "Message 1.", "Reply");
+    open(&mut window, RUST);
+    let refusal = Change {
+        id: MessageId::new("status"),
+        target: MessageId::new("a-reaction"),
+        sender: ContactId::new("bot"),
+        sent_at: Timestamp::from_millis(0),
+        kind: ChangeKind::Refusal,
+    };
+    backend.emit(
+        &mut window,
+        DomainEvent::MessageChanged {
+            conversation_id: ConversationId::new("1"),
+            change: refusal,
+        },
+    );
+    backend.emit(
+        &mut window,
+        DomainEvent::MessagesMissed(ConversationId::new("3")),
+    );
+    open(&mut window, MARIA);
+    // The newest page may not hold the original any more.
+    backend.answer(&mut window, "1", None, messages("1", 5..6), None);
+    window.get_by_label("Replying to Sam: Message 1.");
 }

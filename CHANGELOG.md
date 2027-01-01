@@ -4,6 +4,10 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- You can edit your own text messages on WhatsApp and Telegram, from their menu, the button beside them or the Up arrow in an empty field. An edit the network refuses is reported, the original text stays and yours is not lost. WhatsApp only takes edits for 15 minutes.
+
 ## [0.2.0] - 2027-01-01
 
 The Fedora package now brings UniChat's own backend, so nothing else has to be installed. The AppImage still needs a separate backend on the same computer. If you upgrade from 0.1.0, UniChat keeps using TuiMessenger until you move your accounts from Settings.

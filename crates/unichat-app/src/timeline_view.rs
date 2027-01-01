@@ -5,7 +5,9 @@ use eframe::egui::{
     RichText, Role, ScrollArea, Sense, TextFormat, Ui, WidgetInfo, text::LayoutJob, vec2,
 };
 use jiff::Zoned;
-use unichat_core::{Attachment, ConversationId, Load, Message, MessageId, Pinned, Timeline};
+use unichat_core::{
+    Attachment, Conversation, ConversationId, Load, Message, MessageId, Pinned, Timeline,
+};
 
 use crate::{
     actions::Action,
@@ -30,6 +32,7 @@ const SENDER_GAP: f32 = 10.0;
 /// What the owner asks to do with a message.
 pub(crate) enum Request {
     Reply(Box<Message>),
+    Edit(Box<Message>),
     React(Box<Message>, &'static str),
 }
 
@@ -211,7 +214,7 @@ impl TimelineView {
     pub(crate) fn show(
         &mut self,
         ui: &mut Ui,
-        name: &str,
+        conversation: &Conversation,
         typing: bool,
         images: &mut Images,
         files: &Files,
@@ -231,7 +234,7 @@ impl TimelineView {
             .show(ui, |ui| {
                 let drawn_at = ui.clip_rect().top() - ui.min_rect().top();
                 ui.set_max_width(ui.available_width() - SCROLL_BAR_ROOM);
-                self.show_messages(ui, name, images, files, saves);
+                self.show_messages(ui, conversation, images, files, saves);
                 if typing && self.timeline.is_at_latest() {
                     ui.add_space(RUN_GAP);
                     typing::dots(ui);
@@ -320,7 +323,7 @@ impl TimelineView {
     fn show_messages(
         &mut self,
         ui: &mut Ui,
-        name: &str,
+        conversation: &Conversation,
         images: &mut Images,
         files: &Files,
         saves: &Saves,
@@ -338,6 +341,7 @@ impl TimelineView {
             _ => {}
         }
         let now = Zoned::now();
+        let clock = time::now();
         let mut previous: Option<&Message> = None;
         let mut first_visible = None;
         let mut moved = None;
@@ -361,8 +365,9 @@ impl TimelineView {
             }
             let first_of_sender =
                 new_day || previous.is_none_or(|p| p.outgoing || p.sender != message.sender);
-            let sender = (!message.outgoing && first_of_sender && message.sender_name != name)
-                .then_some(message.sender_name.as_str());
+            let sender =
+                (!message.outgoing && first_of_sender && message.sender_name != conversation.name)
+                    .then_some(message.sender_name.as_str());
             let bubble::Shown {
                 rect,
                 body,
@@ -370,8 +375,11 @@ impl TimelineView {
             } = bubble::show(
                 ui,
                 message,
-                sender,
-                &time::clock(message.sent_at, &now),
+                bubble::About {
+                    sender,
+                    time: &time::clock(message.sent_at, &now),
+                    editable: message.can_edit(conversation.network, clock),
+                },
                 images,
                 files,
                 saves,
@@ -417,6 +425,9 @@ impl TimelineView {
         match asked {
             Some((message, Action::Reply)) => {
                 self.requested = Some(Request::Reply(Box::new(message)));
+            }
+            Some((message, Action::Edit)) => {
+                self.requested = Some(Request::Edit(Box::new(message)));
             }
             Some((message, Action::React(emoji))) => {
                 self.requested = Some(Request::React(Box::new(message), emoji));

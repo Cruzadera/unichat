@@ -13,17 +13,28 @@ const BESIDE: f32 = 26.0;
 
 pub(crate) enum Action {
     Reply,
+    Edit,
     React(&'static str),
     PickEmoji(Pos2),
 }
 
-/// The menu a right click on `response` opens.
-pub(crate) fn menu(response: &Response, message: &Message, action: &mut Option<Action>) {
+/// The menu a right click on `response` opens. `editable` offers to rewrite the
+/// message.
+pub(crate) fn menu(
+    response: &Response,
+    message: &Message,
+    editable: bool,
+    action: &mut Option<Action>,
+) {
     response.context_menu(|ui| {
         quick(ui, message, action);
         ui.separator();
         if ui.button("Reply").clicked() {
             *action = Some(Action::Reply);
+            ui.close();
+        }
+        if editable && ui.button("Edit").clicked() {
+            *action = Some(Action::Edit);
             ui.close();
         }
     });
@@ -65,7 +76,13 @@ fn quick(ui: &mut Ui, message: &Message, action: &mut Option<Action>) {
 }
 
 /// The buttons shown beside `bubble` while the pointer is on its row.
-pub(crate) fn beside(ui: &mut Ui, message: &Message, bubble: Rect, action: &mut Option<Action>) {
+pub(crate) fn beside(
+    ui: &mut Ui,
+    message: &Message,
+    editable: bool,
+    bubble: Rect,
+    action: &mut Option<Action>,
+) {
     let id = ui.scope_id().with(("beside", message.id.as_str()));
     let choosing = id.with("quick");
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), bubble.y_range());
@@ -94,6 +111,9 @@ pub(crate) fn beside(ui: &mut Ui, message: &Message, bubble: Rect, action: &mut 
     let react = button(ui, 0.0, "🙂", "Add reaction");
     if button(ui, 1.0, "↩️", "Reply to this message").clicked() {
         *action = Some(Action::Reply);
+    }
+    if editable && button(ui, 2.0, "✏️", "Edit this message").clicked() {
+        *action = Some(Action::Edit);
     }
     Popup::from_toggle_button_response(&react)
         .id(choosing)

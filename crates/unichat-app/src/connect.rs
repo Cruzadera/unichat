@@ -887,6 +887,15 @@ mod tests {
         fn send_file(&self, _: &ConversationId, _: &Upload) -> Result<(), BackendError> {
             Ok(())
         }
+        fn edit_text(
+            &self,
+            _: &ConversationId,
+            _: &MessageId,
+            _: &str,
+            _: &[Mention],
+        ) -> Result<(), BackendError> {
+            Ok(())
+        }
         fn react(&self, _: &ConversationId, _: &MessageId, _: &str) -> Result<(), BackendError> {
             Ok(())
         }
