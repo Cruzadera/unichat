@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::Value;
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ContactId,
-    Conversation, ConversationId, DELETED_TEXT, DomainEvent, Location, Member, Mention, Message,
-    MessageId, MessagePreview, Network, Pinned, Reply, Timestamp, mentions_in,
+    Conversation, ConversationId, DELETED_TEXT, DomainEvent, LinkPreview, Location, Member,
+    Mention, Message, MessageId, MessagePreview, Network, Pinned, Reply, Timestamp, mentions_in,
 };
 
 use crate::{
@@ -50,6 +50,9 @@ pub(crate) struct Room {
     /// From `com.beeper.mute`: when it ends, -1 for never, 0 when not muted.
     muted_until: i64,
 }
+
+/// The most characters kept of a preview's title or description.
+const PREVIEW_TEXT: usize = 300;
 
 /// The most of the owner's messages remembered in a room.
 const OWN_KEPT: usize = 200;
@@ -221,6 +224,7 @@ impl Room {
                 body,
                 spans,
                 location: None,
+                ..
             } if event.sender == owner => {
                 if self.edits.len() == OWN_KEPT {
                     self.edits.pop_front();
@@ -502,6 +506,8 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
             let kind = ChangeKind::Edit {
                 body,
                 spans: Vec::new(),
+                preview: None,
+                hidden: false,
                 location: Some(location),
             };
             (relation["event_id"].as_str()?, kind)
@@ -515,6 +521,8 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
             let kind = ChangeKind::Edit {
                 body: body.into(),
                 spans: formatted.map(html::spans).unwrap_or_default(),
+                preview: link_preview(new),
+                hidden: event.content["com.beeper.dont_render_edited"] == true,
                 location: None,
             };
             (relation["event_id"].as_str()?, kind)
@@ -527,6 +535,36 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
         sender: ContactId::new(&event.sender),
         sent_at: Timestamp::from_millis(event.origin_server_ts),
         kind,
+    })
+}
+
+/// The first of the previews a bridge attached that has something to show.
+fn link_preview(content: &Value) -> Option<LinkPreview> {
+    let previews = content["com.beeper.linkpreviews"].as_array()?;
+    previews.iter().find_map(|found| {
+        let text = |field: &str| {
+            let said = found[field].as_str().unwrap_or_default();
+            let words: Vec<&str> = said.split_whitespace().collect();
+            words
+                .join(" ")
+                .chars()
+                .take(PREVIEW_TEXT)
+                .collect::<String>()
+        };
+        let address = found["matched_url"].as_str()?.trim();
+        let (title, description) = (text("og:title"), text("og:description"));
+        // Only what the backend holds: nothing is fetched from outside.
+        let image = found["og:image"]
+            .as_str()
+            .filter(|image| image.starts_with("mxc://"))
+            .map(AttachmentId::new);
+        let shows = !title.is_empty() || !description.is_empty() || image.is_some();
+        (shows && !address.is_empty()).then(|| LinkPreview {
+            address: address.into(),
+            title,
+            description,
+            image,
+        })
     })
 }
 
@@ -714,6 +752,7 @@ fn message(
         reply,
         is_text,
         edited: false,
+        link_preview: link_preview(&event.content),
         deleted: false,
     })
 }
@@ -1028,5 +1067,82 @@ mod tests {
         );
         // A chat with one other person names nobody.
         assert_eq!(listed(3), []);
+    }
+
+    const PREVIEWS: &str = "com.beeper.linkpreviews";
+
+    fn one_message(extra: Value) -> Message {
+        let events = json!({"timeline": {"events": [text("$1", "@a", extra)]}});
+        let received =
+            Room::default().receive("!r", serde_json::from_value(events).unwrap(), "@owner");
+        received.messages.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn the_preview_the_network_attached_comes_with_the_message() {
+        let found = one_message(json!({PREVIEWS: [
+            {"matched_url": "https://example.test/bare"},
+            {"matched_url": "https://example.test/notes", "og:title": " Synthetic notes ",
+             "og:description": "What was said", "og:image": "mxc://synthetic.test/p"},
+        ]}));
+        assert_eq!(
+            found.link_preview,
+            Some(LinkPreview {
+                address: "https://example.test/notes".into(),
+                title: "Synthetic notes".into(),
+                description: "What was said".into(),
+                image: Some(AttachmentId::new("mxc://synthetic.test/p")),
+            })
+        );
+    }
+
+    #[test]
+    fn a_preview_with_nothing_to_show_is_none() {
+        for previews in [
+            json!([]),
+            json!("not a list"),
+            json!([{"matched_url": "https://example.test"}]),
+            json!([{"og:title": "No address"}]),
+            json!([{"matched_url": "https://example.test", "og:title": " ",
+                    "og:image": "https://example.test/picture.png"}]),
+        ] {
+            let found = one_message(json!({PREVIEWS: previews}));
+            assert_eq!(found.link_preview, None, "{previews}");
+        }
+        assert_eq!(one_message(json!({})).link_preview, None);
+    }
+
+    #[test]
+    fn a_preview_takes_no_picture_from_outside_and_only_so_much_text() {
+        let found = one_message(json!({PREVIEWS: [
+            {"matched_url": "https://example.test", "og:title": "é".repeat(5000),
+             "og:description": "two\nlines", "og:image": "https://example.test/picture.png"},
+        ]}));
+        let preview = found.link_preview.unwrap();
+        assert_eq!(preview.image, None);
+        assert_eq!(preview.title, "é".repeat(PREVIEW_TEXT));
+        assert_eq!(preview.description, "two lines");
+    }
+
+    #[test]
+    fn an_edit_brings_its_preview_and_may_be_hidden() {
+        let found = |hidden: Value| {
+            let mut content = json!({"msgtype": "m.text", "body": "* Hi",
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"},
+                "m.new_content": {"msgtype": "m.text", "body": "Hi", PREVIEWS: [
+                    {"matched_url": "https://example.test", "og:title": "Late"}]}});
+            content["com.beeper.dont_render_edited"] = hidden;
+            let raw = json!([{"type": "m.room.message", "event_id": "$2", "sender": "@a",
+                              "origin_server_ts": 2, "content": content}]);
+            let changes = history("!r", raw.as_array().unwrap().clone(), Vec::new(), "@owner").1;
+            match changes.into_iter().next().unwrap().kind {
+                ChangeKind::Edit {
+                    preview, hidden, ..
+                } => (preview.unwrap().title, hidden),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(found(json!(true)), ("Late".into(), true));
+        assert_eq!(found(Value::Null), ("Late".into(), false));
     }
 }

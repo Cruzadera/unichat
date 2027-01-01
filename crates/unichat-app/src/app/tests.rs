@@ -12,8 +12,9 @@ use egui_kittest::{
 };
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation, Cue,
-    EventSink, Location, Member, Mention, Message, MessageId, MessagePreview, MessagingBackend,
-    Network, PageToken, Pinned, Position, Profile, RepeatLimit, Reply, Span, Timestamp, Upload,
+    EventSink, LinkPreview, Location, Member, Mention, Message, MessageId, MessagePreview,
+    MessagingBackend, Network, PageToken, Pinned, Position, Profile, RepeatLimit, Reply, Span,
+    Timestamp, Upload,
 };
 
 use super::*;
@@ -451,6 +452,7 @@ fn message(conversation: &str, n: i64) -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        link_preview: None,
         location: None,
         deleted: false,
     }
@@ -1523,6 +1525,8 @@ fn edits_reactions_and_removals_show_on_their_message() {
     let edit = ChangeKind::Edit {
         body: "Corrected.".into(),
         spans: Vec::new(),
+        preview: None,
+        hidden: false,
         location: None,
     };
     backend.emit(&mut window, changed(1, "e", edit));
@@ -1748,6 +1752,8 @@ fn the_quote_above_the_field_never_keeps_a_removed_edit() {
     let edit = ChangeKind::Edit {
         body: "SECRET".into(),
         spans: Vec::new(),
+        preview: None,
+        hidden: false,
         location: None,
     };
     backend.emit(&mut window, changed(1, "e", edit));
@@ -2050,6 +2056,8 @@ fn what_was_read_elsewhere_or_deleted_at_once_is_not_announced() {
     let edit = ChangeKind::Edit {
         body: "Corrected".into(),
         spans: Vec::new(),
+        preview: None,
+        hidden: false,
         location: None,
     };
     for kind in [ChangeKind::Removal, edit] {
@@ -4317,4 +4325,187 @@ fn answering_a_location_says_that_it_is_one() {
     let (mut window, _) = showing(shared(cafe()));
     on_message(&mut window, "Location: Synthetic Café", "Reply");
     window.get_by_label("Replying to Sam: Location: Synthetic Café");
+}
+
+fn previewed(body: &str, address: &str) -> Message {
+    let mut message = message("1", 1);
+    message.body = body.into();
+    message.link_preview = Some(LinkPreview {
+        address: address.into(),
+        title: "Synthetic notes".into(),
+        description: "What was said on the day".into(),
+        image: Some(AttachmentId::new("mxc://preview")),
+    });
+    message
+}
+
+#[test]
+fn a_link_with_preview_data_shows_a_card_that_opens_it() {
+    let link = "https://example.test/notes";
+    let (mut window, backend) = showing(previewed(&format!("See {link}"), link));
+    let card = "Link preview: Synthetic notes, What was said on the day, example.test";
+    assert_eq!(backend.requests(), ["media mxc://preview"]);
+    let text = window.get_by_label_contains("Sam: See").rect();
+    assert!(window.get_by_label(card).rect().top() >= text.bottom());
+
+    media(&mut window, &backend, "mxc://preview", png_bytes(40, 30));
+    assert_eq!(opened_urls(&mut window, card), [link]);
+}
+
+#[test]
+fn a_message_without_preview_data_has_no_card() {
+    let mut plain = previewed(
+        "See https://example.test/notes",
+        "https://example.test/notes",
+    );
+    plain.link_preview = None;
+    let (window, backend) = showing(plain);
+    assert!(window.query_by_label_contains("Link preview").is_none());
+    assert!(backend.requests().is_empty());
+}
+
+#[test]
+fn the_card_opens_the_link_of_the_text_however_the_network_read_it() {
+    for (body, read, opened) in [
+        // Rewritten by the network, as Telegram does.
+        (
+            "https://short.example.test/x",
+            "https://example.test/watch",
+            "https://short.example.test/x",
+        ),
+        // Several links: the one the preview is of.
+        (
+            "https://a.example.test and https://www.b.example.test/",
+            "https://b.example.test",
+            "https://www.b.example.test/",
+        ),
+        // No link in the text at all, as WhatsApp reads a bare domain.
+        (
+            "Look at example.test",
+            "example.test",
+            "https://example.test",
+        ),
+    ] {
+        let (mut window, _) = showing(previewed(body, read));
+        let card = window
+            .get_by_label_contains("Link preview")
+            .accesskit_node()
+            .label()
+            .unwrap();
+        assert_eq!(opened_urls(&mut window, &card), [opened], "{body}");
+    }
+}
+
+#[test]
+fn no_card_leads_anywhere_but_to_the_web() {
+    for read in [
+        "javascript:alert(1)",
+        "file:///etc/passwd",
+        "not-in-the-text.example",
+    ] {
+        let (window, _) = showing(previewed("No link here", read));
+        assert!(
+            window.query_by_label_contains("Link preview").is_none(),
+            "{read}"
+        );
+    }
+}
+
+#[test]
+fn the_card_names_the_host_it_really_leads_to() {
+    let link = "https://www.bank.example@evil.example.test/login";
+    let (window, _) = showing(previewed(link, link));
+    let card = window
+        .get_by_label_contains("Link preview")
+        .accesskit_node()
+        .label()
+        .unwrap();
+    assert!(card.ends_with(", evil.example.test"), "{card}");
+}
+
+/// Every text painted in the last frame, and whether it was cut short.
+fn painted_texts(window: &Window) -> Vec<(String, bool)> {
+    use eframe::egui::epaint::Shape;
+    fn walk(shape: &Shape, into: &mut Vec<(String, bool)>) {
+        match shape {
+            Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, into)),
+            Shape::Text(text) => {
+                let drawn = text.galley.rows.iter().map(|row| row.text()).collect();
+                into.push((drawn, text.galley.elided));
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for clipped in &window.output().shapes {
+        walk(&clipped.shape, &mut found);
+    }
+    found
+}
+
+#[test]
+fn a_long_host_keeps_its_end_on_the_card() {
+    let padding = ["a".repeat(40), "a".repeat(40)].join(".");
+    let link = format!("https://www.bank.example.com.{padding}.evil.test/login");
+    let (window, _) = showing(previewed(&link, &link));
+    let texts = painted_texts(&window);
+    assert!(
+        texts.iter().any(|(text, elided)| !elided
+            && text.starts_with("www.bank")
+            && text.ends_with(".evil.test")),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_card_always_names_the_host() {
+    for (body, read) in [
+        ("See https:///evil.test/login", "https:///evil.test/login"),
+        (r"See https://\evil.test/login", r"https://\evil.test/login"),
+        ("See //evil.test/login", "//evil.test/login"),
+        ("No link here", "https:////evil.test/login"),
+        ("See /etc/passwd", "/etc/passwd"),
+        ("Write to mailto:a@evil.test", "mailto:a@evil.test"),
+    ] {
+        let (window, _) = showing(previewed(body, read));
+        if let Some(card) = window.query_by_label_contains("Link preview") {
+            let label = card.accesskit_node().label().unwrap();
+            assert!(label.ends_with(", evil.test"), "{read}: {label}");
+        }
+    }
+}
+
+#[test]
+fn a_bare_domain_preview_opens_that_domain_beside_another_link() {
+    let body = "Look at example.test, sources at https://other.example.test/x";
+    let (mut window, _) = showing(previewed(body, "example.test"));
+    assert_eq!(
+        opened_urls(&mut window, "Link preview"),
+        ["https://example.test"]
+    );
+}
+
+#[test]
+fn a_bare_domain_may_name_a_port() {
+    let (mut window, _) = showing(previewed("At example.test:8080/x", "example.test:8080/x"));
+    assert_eq!(
+        opened_urls(&mut window, "Link preview"),
+        ["https://example.test:8080/x"]
+    );
+}
+
+#[test]
+fn a_lookalike_host_is_spelt_out_on_the_card() {
+    let link = "https://b\u{430}nk.example/";
+    let (window, _) = showing(previewed(link, link));
+    let card = window.get_by_label_contains("Link preview");
+    let label = card.accesskit_node().label().unwrap();
+    assert!(label.ends_with(", xn--bnk-6cd.example"), "{label}");
+}
+
+#[test]
+fn an_impossibly_long_host_gets_no_card() {
+    let link = format!("https://{}evil.test/x", "a.".repeat(130));
+    let (window, _) = showing(previewed(&link, &link));
+    assert!(window.query_by_label_contains("Link preview").is_none());
 }

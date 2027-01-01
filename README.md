@@ -33,7 +33,7 @@ On other distributions there is an AppImage, which includes no backend: it needs
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, and [playing voice notes and audio](#voice-notes-and-audio).
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, and [playing voice notes and audio](#voice-notes-and-audio).
 - **Missing:** deleting from UniChat, and playing video in the window.
 - **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
@@ -74,6 +74,14 @@ Limits:
 - When the network refuses an edit, the original text comes back, and yours is kept to send again or discard.
 - An edit is sent as plain text with its mentions: bold, italics and links behind other words are lost.
 - The pinned message bar may still show the text of a refused edit.
+
+## Link previews
+
+A message with a link shows a card with the page's title, description and picture when WhatsApp or Telegram attached them to it; clicking the card opens the link, and hovering it shows the address.
+
+- UniChat visits no website to make a card, so a page you never open does not learn your IP address.
+- So a link sent from UniChat has no card. Links you receive, or send from your phone, do when the network made a preview.
+- The preview is what the network or the sender's app says about the page. Check the address before trusting it.
 
 ## Mentions
 

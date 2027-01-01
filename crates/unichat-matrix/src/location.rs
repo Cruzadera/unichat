@@ -356,6 +356,7 @@ mod tests {
             body,
             spans,
             location,
+            ..
         } = &changes[0].kind
         else {
             panic!("an edit: {:?}", changes[0].kind);

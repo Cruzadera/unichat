@@ -16,6 +16,7 @@ mod icons;
 mod images;
 mod import;
 mod instance;
+mod link_card;
 mod location_card;
 mod login;
 mod logout;
