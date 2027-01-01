@@ -33,12 +33,12 @@ On other distributions there is an AppImage, which includes no backend: it needs
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
-- **Missing:** editing and deleting from UniChat, and playing video or audio in the window.
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), pictures in the conversation with a thumbnail cache, documents and videos opened through the desktop portal, sending files, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, and seeing and disconnecting those accounts.
+- **Missing:** deleting from UniChat, and playing video or audio in the window.
 - **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
-- **Not tried yet:** sending to Telegram, and connecting an account from UniChat.
+- **Not tried yet:** sending to Telegram, editing a sent message, and connecting an account from UniChat.
 
 ## Notifications
 
@@ -51,6 +51,19 @@ Limits:
 - Only the latest 32 chats notified can still be clicked or cleared, and quitting leaves the notifications on the desktop.
 - The first notification of a chat may come without its picture, while it is downloaded.
 
+## Editing messages
+
+Your own text messages have **Edit** in their menu and a ✏️ button beside them, and the Up arrow in an empty field edits the last one. Enter sends the change and Escape leaves the message as it was, bringing back what you were writing. The message is then marked as edited on both ends.
+
+Limits:
+
+- Not tried yet against a real backend or account.
+- Only texts: the caption of a file cannot be changed.
+- WhatsApp takes edits for 15 minutes, so UniChat stops offering them then. Telegram stops at 48 hours in most chats but not all, so UniChat always offers it there.
+- When the network refuses an edit, the original text comes back, and yours is kept to send again or discard.
+- An edit is sent as plain text with its mentions: bold, italics and links behind other words are lost.
+- The pinned message bar may still show the text of a refused edit.
+
 ## Mentions
 
 Typing `@` in a group lists its members; the one chosen is sent as a Matrix mention, which the bridges turn into their own.
@@ -60,7 +73,6 @@ Limits:
 - Not tried yet against a real backend or account.
 - Phone search works on WhatsApp only, and not for people whose number WhatsApp hides. Telegram's bridge does not give phone numbers.
 - The members are those the backend knows: the Telegram bridge may list only part of a large group, and cannot mention a person it has not seen.
-- UniChat does not edit messages yet, so mentions are written only in new messages, replies and captions.
 
 ## The backend
 

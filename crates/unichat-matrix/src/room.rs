@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 use serde_json::Value;
 use unichat_core::{
-    Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation,
-    ConversationId, DELETED_TEXT, Member, Message, MessageId, MessagePreview, Network, Pinned,
-    Reply, Timestamp,
+    Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ContactId,
+    Conversation, ConversationId, DELETED_TEXT, DomainEvent, Member, Mention, Message, MessageId,
+    MessagePreview, Network, Pinned, Reply, Timestamp, mentions_in,
 };
 
 use crate::{
@@ -38,6 +38,8 @@ pub(crate) struct Room {
     joined: u64,
     /// The owner's latest messages, to tell replies to them.
     own: VecDeque<MessageId>,
+    /// The owner's latest edits, to report the one the network refuses.
+    edits: VecDeque<OwnEdit>,
     /// The network each bridge event names, by event type and state key.
     bridges: BTreeMap<(String, String), Network>,
     is_space: bool,
@@ -60,6 +62,14 @@ fn muted(until: i64) -> bool {
     until == -1 || until > now
 }
 
+struct OwnEdit {
+    id: MessageId,
+    /// The message it replaces the text of.
+    message: MessageId,
+    body: String,
+    mentions: Vec<Mention>,
+}
+
 /// The latest message, as far as the preview needs it.
 struct Latest {
     id: MessageId,
@@ -75,6 +85,8 @@ pub(crate) struct Received {
     pub(crate) messages: Vec<Message>,
     /// Edits, reactions and removals.
     pub(crate) changes: Vec<Change>,
+    /// The edits of the owner that turn out to have failed.
+    pub(crate) failed: Vec<DomainEvent>,
     /// The server sent the room from its beginning, so old messages may be
     /// among the received ones.
     pub(crate) is_whole_room: bool,
@@ -111,6 +123,7 @@ impl Room {
         let mut received = Received {
             messages: Vec::new(),
             changes: Vec::new(),
+            failed: Vec::new(),
             is_whole_room: false,
             typing: None,
         };
@@ -158,6 +171,9 @@ impl Room {
             }
             if let Some(change) = change(&event, owner, &self.members) {
                 self.follow(&change);
+                received
+                    .failed
+                    .extend(self.edit_failed(id, owner, &event, &change));
                 received.changes.push(change);
             }
         }
@@ -192,6 +208,45 @@ impl Room {
         received
     }
 
+    /// Keeps the owner's edits, and reports the one a refusal is about.
+    fn edit_failed(
+        &mut self,
+        room: &str,
+        owner: &str,
+        event: &Event,
+        change: &Change,
+    ) -> Option<DomainEvent> {
+        match &change.kind {
+            ChangeKind::Edit { body, spans } if event.sender == owner => {
+                if self.edits.len() == OWN_KEPT {
+                    self.edits.pop_front();
+                }
+                self.edits.push_back(OwnEdit {
+                    id: change.id.clone(),
+                    message: change.target.clone(),
+                    body: body.clone(),
+                    mentions: mentions_in(body, spans),
+                });
+                None
+            }
+            ChangeKind::Refusal => {
+                let at = self
+                    .edits
+                    .iter()
+                    .position(|edit| edit.id == change.target)?;
+                let edit = self.edits.remove(at)?;
+                Some(DomainEvent::EditFailed {
+                    conversation_id: ConversationId::new(room),
+                    message: edit.message,
+                    body: edit.body,
+                    mentions: edit.mentions,
+                    error: BackendError::Rejected(refusal_reason(&event.content)),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Keeps the preview of the latest message true after `change`.
     fn follow(&mut self, change: &Change) {
         let (Some(preview), Some(latest)) = (&mut self.last_message, &mut self.latest) else {
@@ -204,7 +259,10 @@ impl Room {
                 latest.edits.push((change.id.clone(), body.clone()));
             }
             ChangeKind::Removal if latest.id == change.target => latest.deleted = true,
-            ChangeKind::Removal => latest.edits.retain(|(id, _)| *id != change.target),
+            // Only an edit is listed here: a refusal takes back nothing else.
+            ChangeKind::Removal | ChangeKind::Refusal => {
+                latest.edits.retain(|(id, _)| *id != change.target)
+            }
             _ => return,
         }
         preview.text = if latest.deleted {
@@ -419,6 +477,14 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
             };
             (relation["event_id"].as_str()?, kind)
         }
+        // What the network did with a sent event, by its bridge.
+        "com.beeper.message_send_status" if relation["rel_type"] == "m.reference" => {
+            let status = event.content["status"].as_str()?;
+            if !status.starts_with("FAIL") {
+                return None;
+            }
+            (relation["event_id"].as_str()?, ChangeKind::Refusal)
+        }
         "m.room.message" if relation["rel_type"] == "m.replace" => {
             let new = &event.content["m.new_content"];
             let body = new["body"].as_str()?;
@@ -440,6 +506,15 @@ fn change(event: &Event, owner: &str, members: &BTreeMap<String, String>) -> Opt
         sent_at: Timestamp::from_millis(event.origin_server_ts),
         kind,
     })
+}
+
+/// Why a status event says something was not delivered.
+fn refusal_reason(content: &Value) -> String {
+    let said = ["message", "internal_error", "error"]
+        .iter()
+        .filter_map(|field| content[*field].as_str())
+        .find(|said| !said.is_empty());
+    said.unwrap_or("the network refused it").into()
 }
 
 /// Anyone can send any text as a reaction; only so much of it is shown.
@@ -465,6 +540,40 @@ fn network(protocol: &str) -> Network {
         "telegram" => Network::Telegram,
         _ => Network::Unknown,
     }
+}
+
+/// What the bridges put beside a text that stands for something else.
+const NOT_WRITTEN: [&str; 14] = [
+    "fi.mau.telegram.contact",
+    "fi.mau.telegram.dice",
+    "fi.mau.whatsapp.buttons_response_message",
+    "fi.mau.whatsapp.business_message_type",
+    "fi.mau.whatsapp.hydrated_template_id",
+    "fi.mau.whatsapp.interactive_response_message",
+    "fi.mau.whatsapp.invite",
+    "fi.mau.whatsapp.list_reply",
+    "fi.mau.whatsapp.non_json_rich_message",
+    "fi.mau.whatsapp.poll",
+    "fi.mau.whatsapp.rich_message",
+    "fi.mau.whatsapp.rich_response_id",
+    "fi.mau.whatsapp.template_button_reply",
+    "fi.mau.whatsapp.unsupported_message_data",
+];
+
+/// How the texts the bridges write without marking them end or go on.
+const BRIDGE_SENTENCES: [&str; 3] = [
+    "Open the Telegram app to vote.",
+    "Open the Telegram app to play.",
+    ". Open WhatsApp to see the details.",
+];
+
+/// Whether `body` is a text someone wrote, which can be written anew.
+fn is_written(content: &Value, body: &str) -> bool {
+    // A channel post's text starts with the channel's name, which is not its.
+    let named = content["com.beeper.per_message_profile"]["has_fallback"] == true;
+    !named
+        && NOT_WRITTEN.iter().all(|mark| content.get(mark).is_none())
+        && BRIDGE_SENTENCES.iter().all(|said| !body.contains(said))
 }
 
 /// `None` for anything but a new, readable message.
@@ -514,6 +623,9 @@ fn message(
         "m.file" => Some(AttachmentKind::File),
         _ => None,
     };
+    let is_text = event.kind == "m.room.message"
+        && content.msgtype == "m.text"
+        && is_written(&event.content, &content.body);
     let (body, attachments) = match (kind, content.url) {
         (Some(kind), Some(url)) => {
             // The body is a caption only when it differs from the file name.
@@ -573,6 +685,7 @@ fn message(
         attachments,
         reactions: Vec::new(),
         reply,
+        is_text,
         edited: false,
         deleted: false,
     })

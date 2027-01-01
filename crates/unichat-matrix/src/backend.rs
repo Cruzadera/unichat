@@ -115,6 +115,11 @@ enum What {
         mentions: Vec<Mention>,
         reply_to: Option<MessageId>,
     },
+    Edit {
+        message: MessageId,
+        body: String,
+        mentions: Vec<Mention>,
+    },
     Reaction {
         message: MessageId,
         emoji: String,
@@ -275,6 +280,21 @@ impl MessagingBackend for MatrixBackend {
             body: body.into(),
             mentions: mentions.to_vec(),
             reply_to: reply_to.cloned(),
+        };
+        self.send(conversation, what)
+    }
+
+    fn edit_text(
+        &self,
+        conversation: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError> {
+        let what = What::Edit {
+            message: message.clone(),
+            body: body.into(),
+            mentions: mentions.to_vec(),
         };
         self.send(conversation, what)
     }
@@ -627,6 +647,17 @@ async fn send_texts(
                 reply_to,
                 error,
             },
+            What::Edit {
+                message,
+                body,
+                mentions,
+            } => DomainEvent::EditFailed {
+                conversation_id,
+                message,
+                body,
+                mentions,
+                error,
+            },
             What::Reaction { .. } | What::Removal(_) => DomainEvent::ReactionFailed {
                 conversation_id,
                 error,
@@ -676,6 +707,24 @@ async fn deliver(client: &Client, sent: &Sent, transaction: &str) -> Result<(), 
             if let Some(to) = reply_to {
                 content["m.relates_to"] = json!({"m.in_reply_to": {"event_id": to.as_str()}});
             }
+            client
+                .send_event(room, "m.room.message", transaction, &content)
+                .await
+        }
+        What::Edit {
+            message,
+            body,
+            mentions,
+        } => {
+            let mut new = json!({"msgtype": "m.text", "body": body});
+            mention::add(&mut new, body, mentions);
+            // The outer text is for those who do not know edits.
+            let content = json!({
+                "msgtype": "m.text",
+                "body": format!("* {body}"),
+                "m.new_content": new,
+                "m.relates_to": {"rel_type": "m.replace", "event_id": message.as_str()},
+            });
             client
                 .send_event(room, "m.room.message", transaction, &content)
                 .await
@@ -833,6 +882,11 @@ impl Sync {
                     change,
                 }
             }));
+            // After the changes, so that the text is back when it is told. Those
+            // of the first sync are history: nobody is waiting for them.
+            if !is_first {
+                changes.extend(received.failed);
+            }
             // After the messages: who is still writing outlasts them.
             if let Some(names) = received.typing {
                 typing.push(DomainEvent::TypingChanged {

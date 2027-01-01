@@ -14,7 +14,7 @@ mod timeline;
 
 pub use alerts::{Cue, RepeatLimit, Throttle, cue};
 pub use conversation_list::ConversationList;
-pub use mention::{Member, Mention, matching, mention_query, rebase_mentions};
+pub use mention::{Member, Mention, matching, mention_query, mentions_in, rebase_mentions};
 pub use model::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, Contact, ContactId, Conversation,
     ConversationId, DELETED_TEXT, Message, MessageId, MessagePreview, Network, Notification,

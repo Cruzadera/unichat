@@ -4,6 +4,10 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- You can edit your own text messages on WhatsApp and Telegram, from their menu, the button beside them or the Up arrow in an empty field. An edit the network refuses is reported, the original text stays and yours is not lost. WhatsApp only takes edits for 15 minutes.
+
 ### Changed
 
 - A conversation's picture carries the WhatsApp or Telegram icon instead of the `WA` or `TG` letters.
