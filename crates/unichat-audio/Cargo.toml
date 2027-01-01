@@ -1,0 +1,18 @@
+[package]
+name = "unichat-audio"
+description = "Decoding and playing the audio of UniChat's messages, free of UI types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Both decode in safe Rust what strangers send, and link to nothing.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "flac", "id3v2", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+# Symphonia has no Opus, which voice notes are.
+opus-decoder = "0.1.1"
+
+[lints]
+workspace = true

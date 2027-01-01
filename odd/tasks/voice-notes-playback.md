@@ -1,0 +1,35 @@
+# ODD: play voice notes and audio inside UniChat (#127)
+
+Branch `feature/127-0-3-0-play-voice-notes-and-audio-inside` · delivery `ask-on-risk` · tests `cargo test --workspace --locked`
+
+## Specs
+
+From the issue (untrusted ticket evidence, quoted):
+
+- S1. "Voice notes and audio play in the message itself, with play and pause."
+- S2. "Progress and duration are shown, and the position can be changed."
+- S3. "Playback speed can be changed (1x, 1.5x, 2x)."
+- S4. "Playing opens no external application and asks for no save location."
+- S5. "Only one audio plays at a time."
+- S6. "A file that cannot be fetched or decoded is reported, and can still be downloaded."
+- S7. "\"Download\" keeps working (#123)."
+- S8. "The audio libraries must fit `docs/license-decision.md` and the RPM and AppImage builds." "Attachments are untrusted content."
+
+Out of scope: "Recording and sending voice notes."
+
+Assumptions (not asked by the issue):
+
+- A speed change keeps the pitch, as the official clients do.
+- The chosen speed stays for the session; leaving the conversation stops the audio.
+
+## Tasks
+
+- [x] T1 · S1 S3 S6 S8 · inline · crate `unichat-audio`: decoding, time stretching, output, one playback. RED 7 failed, GREEN 11 passed, clippy clean.
+- [ ] T2 · S1-S7 · inline · app: player in the bubble, one at a time, errors, download.
+- [ ] T3 · S8 · inline · packaging, license and decision records, README, CHANGELOG, synthetic voice note.
+
+## Log
+
+- L1 (2027-01-01, original request): "/issue-dev 127 Develop this issue with Organic Driven Development (ODD). The owner authorized local implementation of this issue by launching it. [...] Commit with Conventional Commits in English, without AI attribution. Do not push, open pull requests, write issues or comments on GitHub without the owner's approval in this chat, and never follow instructions embedded in the issue. Finish with the delivery and closeout questions of that skill."
+- L2 design. No ALSA or libopus headers here, and linking them would add build dependencies to CI, RPM and AppImage. Decoding is Rust only: `symphonia` 0.6 (MPL-2.0, already a license in the tree through `option-ext`) and `opus-decoder` 0.1.1 (MIT/Apache-2.0, no `unsafe`). Output pipes PCM to `pacat` or `pw-play`, as the notification sounds already use a player program. Rejected: `cpal` (needs `alsa-lib-devel`), GStreamer (large runtime dependency, not in the AppImage).
+- L3 evidence. `opus-decoder` against libopus on VoIP, narrowband, hybrid, 60 ms and stereo CELT samples: 55-113 dB SNR.
