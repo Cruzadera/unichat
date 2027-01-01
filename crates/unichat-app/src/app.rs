@@ -1175,6 +1175,7 @@ fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Cha
             body,
             spans,
             location,
+            ..
         } => {
             let own = arrived
                 .iter_mut()

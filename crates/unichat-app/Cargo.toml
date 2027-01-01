@@ -18,6 +18,8 @@ zbus = "5"
 # File managers copy files as a list, which eframe does not read.
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 tempfile = "3"
+# Reads an address as a browser does, to name the host a link card leads to.
+url = "2"
 serde = "1"
 unichat-core.workspace = true
 unichat-matrix.workspace = true

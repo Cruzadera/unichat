@@ -19,6 +19,7 @@ use crate::{
     files::{self, Files, Status},
     icons,
     images::{Images, Picture},
+    link_card::LinkCard,
     location_card::LocationCard,
     save::{self, Saves},
     theme,
@@ -87,6 +88,14 @@ pub(crate) fn show(
     let widest = (ui.available_width() * MAX_WIDTH).min(WIDEST);
     let (job, links) = layout(&content(message), widest);
     let galley = ui.painter().layout_job(job);
+    let preview = message.link_preview.as_ref();
+    let link_card = preview.filter(|_| !message.deleted).and_then(|preview| {
+        let widest = (widest - 2.0 * PADDING.x).min(PHOTO.x);
+        LinkCard::new(ui, preview, &links, &message.body, widest)
+    });
+    let link_size = link_card
+        .as_ref()
+        .map_or(Vec2::ZERO, |card| card.size() + vec2(0.0, QUOTE_GAP));
     let quote = message
         .reply
         .as_ref()
@@ -135,7 +144,7 @@ pub(crate) fn show(
     let after = galley
         .rows
         .last()
-        .filter(|_| !galley.text().is_empty())
+        .filter(|_| !galley.text().is_empty() && link_card.is_none())
         .map(|row| row.rect().right() + TIME_GAP + time_galley.size().x)
         .filter(|&after| after <= widest - 2.0 * PADDING.x);
     let footer_height = match after {
@@ -148,9 +157,11 @@ pub(crate) fn show(
         .max(after.unwrap_or(time_galley.size().x))
         .max(name_width)
         .max(quote_size.x)
-        .max(photos_width);
+        .max(photos_width)
+        .max(link_size.x);
     let attached_height = photos_height + cards_height + place_height;
-    let height = name_height + quote_size.y + attached_height + text_height + footer_height;
+    let height =
+        name_height + quote_size.y + attached_height + text_height + link_size.y + footer_height;
     let size = vec2(width, height) + 2.0 * PADDING;
     let row = vec2(ui.available_width(), size.y);
     let (row, _) = ui.allocate_exact_size(row, Sense::hover());
@@ -221,6 +232,13 @@ pub(crate) fn show(
         actions::menu(&response, message, editable, &mut action);
         actions::beside(ui, message, editable, bubble, &mut action);
     }
+    let link_card = link_card.map(|card| {
+        let at = text_at + vec2(0.0, text_height + QUOTE_GAP);
+        let area = vec2(size.x - 2.0 * PADDING.x, card.size().y);
+        let response = card.sense(ui, message, Rect::from_min_size(at, area));
+        actions::menu(&response, message, editable, &mut action);
+        (card, response)
+    });
     let areas: Vec<Rect> = (0..photos.len())
         .map(|n| {
             let down = n as f32 * (photo.y + QUOTE_GAP);
@@ -333,13 +351,16 @@ pub(crate) fn show(
         let at = response.rect.min;
         LabelSelectionState::label_text_selection(ui, &response, at, name, color, Stroke::NONE);
     }
+    let inset = if message.outgoing {
+        theme::QUOTE_OUTGOING
+    } else {
+        theme::QUOTE_INCOMING
+    };
     if let (Some(quote), Some(area)) = (quote, quote_at) {
-        let background = if message.outgoing {
-            theme::QUOTE_OUTGOING
-        } else {
-            theme::QUOTE_INCOMING
-        };
-        quote.paint(ui, area, background);
+        quote.paint(ui, area, inset);
+    }
+    if let Some((card, response)) = link_card {
+        card.paint(ui, message, &response, inset, images);
     }
     for ((attachment, area), response) in photos.iter().zip(areas).zip(pictures) {
         // A video is shown by its still picture.

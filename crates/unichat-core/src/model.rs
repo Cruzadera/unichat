@@ -132,8 +132,22 @@ pub struct Message {
     pub is_text: bool,
     /// The text is not the one first sent.
     pub edited: bool,
+    /// What the network says about the page behind a link of the text.
+    pub link_preview: Option<LinkPreview>,
     /// It was deleted: nothing of its content is kept.
     pub deleted: bool,
+}
+
+/// What the network attached to a message about a page its text links to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkPreview {
+    /// The address the network read, which may be written otherwise in the
+    /// text.
+    pub address: String,
+    pub title: String,
+    pub description: String,
+    /// A picture of the page, fetched like any other media.
+    pub image: Option<AttachmentId>,
 }
 
 /// How long WhatsApp lets a sent message be edited.
@@ -175,6 +189,9 @@ pub enum ChangeKind {
     Edit {
         body: String,
         spans: Vec<Span>,
+        preview: Option<LinkPreview>,
+        /// Nothing anyone wrote changed, as when a preview arrives late.
+        hidden: bool,
         /// The new place, when a shared location is what was edited.
         location: Option<Location>,
     },

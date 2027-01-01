@@ -4201,6 +4201,7 @@ dependencies = [
  "unichat-core",
  "unichat-matrix",
  "unichat-store",
+ "url",
  "zbus 5.19.0",
 ]
 
