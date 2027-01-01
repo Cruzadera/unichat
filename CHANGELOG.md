@@ -7,6 +7,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 ### Added
 
 - You can edit your own text messages on WhatsApp and Telegram, from their menu, the button beside them or the Up arrow in an empty field. An edit the network refuses is reported, the original text stays and yours is not lost. WhatsApp only takes edits for 15 minutes.
+- Shared locations show as a card with a pin, the place's name and address, and the map picture WhatsApp sends with them; a click opens the place in OpenStreetMap. The chat list and notifications say it is a location, not its coordinates. UniChat never fetches maps, so Telegram locations show no real map.
 
 ## [0.2.0] - 2027-01-01
 

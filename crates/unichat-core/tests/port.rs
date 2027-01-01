@@ -45,6 +45,7 @@ fn message(body: &str, outgoing: bool) -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        location: None,
         deleted: false,
     }
 }
