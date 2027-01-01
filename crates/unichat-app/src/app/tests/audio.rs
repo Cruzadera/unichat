@@ -138,7 +138,7 @@ fn only_one_audio_plays_at_a_time() {
     let (mut window, backend, speaker) = playing_voice();
     launch(&mut window, SONG);
     until(&mut window, "silent", |_| speaker.closed(0));
-    window.get_by_label(VOICE);
+    wait_for(&mut window, VOICE);
     media(&mut window, &backend, "audio", wav(20));
     wait_for(&mut window, "Pause audio song.mp3");
     until(&mut window, "sounding", |_| speaker.opened() == 2);
@@ -187,6 +187,33 @@ fn a_position_chosen_before_it_is_downloaded_is_where_it_starts() {
 }
 
 #[test]
+fn playing_from_the_very_end_starts_over() {
+    let (mut window, _, speaker) = playing_voice();
+    launch(&mut window, "Pause voice message");
+    let bar = window
+        .get_by_label_contains("Position in voice message")
+        .rect();
+    window.drag_at(bar.center());
+    window.step();
+    window.drop_at(pos2(bar.right() + 20.0, bar.center().y));
+    window.run();
+    window.get_by_label("Position in voice message, 0:30 of 0:30");
+    launch(&mut window, VOICE);
+    window.run();
+    window.get_by_label("Pause voice message");
+    window.get_by_label_contains("Position in voice message, 0:00 of");
+    until(&mut window, "sounding", |_| speaker.opened() == 2);
+}
+
+#[test]
+fn it_stops_in_settings_where_nothing_could_pause_it() {
+    let (mut window, _, speaker) = playing_voice();
+    window.get_by_label("Settings").click();
+    window.run();
+    until(&mut window, "silent", |_| speaker.closed(0));
+}
+
+#[test]
 fn the_speed_goes_round_and_applies_to_what_is_playing() {
     let (mut window, _, speaker) = playing_voice();
     let speed = |window: &mut Window, from: &str| {
@@ -197,7 +224,7 @@ fn the_speed_goes_round_and_applies_to_what_is_playing() {
     };
     speed(&mut window, "1x");
     until(&mut window, "restarted", |_| speaker.opened() == 2);
-    assert!(speaker.closed(0));
+    until(&mut window, "the first one silent", |_| speaker.closed(0));
     speed(&mut window, "1.5x");
     speed(&mut window, "2x");
     assert_eq!(window.get_all_by_label("Playback speed 1x").count(), 2);

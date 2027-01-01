@@ -4,22 +4,27 @@ use std::{
     error::Error,
     fmt,
     io::Cursor,
+    ops::RangeInclusive,
     panic::{self, AssertUnwindSafe},
+    sync::OnceLock,
     time::Duration,
 };
 
-use opus_decoder::OpusDecoder;
 use symphonia::core::{
-    codecs::audio::{AudioCodecParameters, AudioDecoderOptions, well_known::CODEC_ID_OPUS},
+    codecs::{audio::AudioDecoderOptions, registry::CodecRegistry},
     errors::Error as Damage,
-    formats::{FormatOptions, FormatReader, TrackType, probe::Hint},
+    formats::{FormatOptions, TrackType, probe::Hint},
     io::MediaSourceStream,
     meta::MetadataOptions,
 };
+use symphonia_adapter_libopus::OpusDecoder;
 
 /// The most samples kept: an hour of one channel at 48 kHz, some 350 MB. A
 /// few kilobytes of silence can claim any length.
 const LIMIT: usize = 48_000 * 60 * 60;
+
+/// The sample rates that sound comes in.
+const RATES: RangeInclusive<u32> = 4_000..=192_000;
 
 /// Samples ready to be played.
 #[derive(Debug)]
@@ -90,8 +95,32 @@ pub fn decode(bytes: &[u8]) -> Result<Audio, DecodeError> {
         .unwrap_or(Err(DecodeError::Unreadable))
 }
 
+/// The file without the ID3v2 tags in front of it: nothing here needs them,
+/// and they are not to be parsed.
+fn untagged(mut bytes: &[u8]) -> &[u8] {
+    while let [b'I', b'D', b'3', _, _, flags, a, b, c, d, ..] = *bytes {
+        let size = [a, b, c, d]
+            .iter()
+            .fold(0, |size, &byte| (size << 7) | usize::from(byte & 0x7f));
+        let footer = if flags & 0x10 == 0 { 0 } else { 10 };
+        bytes = bytes.get(10 + size + footer..).unwrap_or_default();
+    }
+    bytes
+}
+
+/// Symphonia's decoders, and libopus for Opus.
+fn codecs() -> &'static CodecRegistry {
+    static CODECS: OnceLock<CodecRegistry> = OnceLock::new();
+    CODECS.get_or_init(|| {
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_audio_decoder::<OpusDecoder>();
+        codecs
+    })
+}
+
 fn read(bytes: &[u8], limit: usize) -> Result<Audio, DecodeError> {
-    let source = Box::new(Cursor::new(bytes.to_vec()));
+    let source = Box::new(Cursor::new(untagged(bytes).to_vec()));
     let mut format = symphonia::default::get_probe()
         .probe(
             &Hint::new(),
@@ -104,77 +133,21 @@ fn read(bytes: &[u8], limit: usize) -> Result<Audio, DecodeError> {
         .default_track(TrackType::Audio)
         .ok_or(DecodeError::Unreadable)?;
     let params = track.codec_params.as_ref().and_then(|p| p.audio());
-    let params = params.ok_or(DecodeError::Unreadable)?.clone();
-    let (id, delay) = (track.id, track.delay.unwrap_or(0));
-    let audio = if params.codec == CODEC_ID_OPUS {
-        opus(format.as_mut(), id, delay as usize, &params, limit)?
-    } else {
-        other(format.as_mut(), id, &params, limit)?
-    };
-    if audio.frames() == 0 {
-        return Err(DecodeError::Unreadable);
-    }
-    Ok(audio)
-}
-
-/// The next packet of the track; `None` at the end, or where the file stops
-/// making sense: what came before is still worth hearing.
-fn packet(format: &mut dyn FormatReader, id: u32) -> Option<symphonia::core::packet::Packet> {
-    loop {
-        match format.next_packet() {
-            Ok(Some(packet)) if packet.track_id == id => return Some(packet),
-            Ok(Some(_)) => {}
-            Ok(None) | Err(_) => return None,
-        }
-    }
-}
-
-fn opus(
-    format: &mut dyn FormatReader,
-    id: u32,
-    delay: usize,
-    params: &AudioCodecParameters,
-    limit: usize,
-) -> Result<Audio, DecodeError> {
-    const RATE: u32 = 48_000;
-    /// The longest a packet can be, 120 ms.
-    const LONGEST: usize = 5_760;
-    let channels = params.channels.as_ref().map_or(1, |c| c.count());
-    // Refuses what is neither mono nor stereo.
-    let mut decoder = OpusDecoder::new(RATE, channels).map_err(|_| DecodeError::Unreadable)?;
-    let mut block = vec![0; LONGEST * channels];
-    let mut samples = Vec::new();
-    // What the encoder put in front of the sound.
-    let mut skip = delay;
-    while let Some(packet) = packet(format, id) {
-        let Ok(frames) = decoder.decode(&packet.data, &mut block, false) else {
-            continue;
-        };
-        let end = frames.saturating_sub(packet.trim_end.get() as usize);
-        let start = skip.min(end);
-        skip -= start;
-        samples.extend_from_slice(&block[start * channels..end * channels]);
-        if samples.len() > limit {
-            return Err(DecodeError::TooLong);
-        }
-    }
-    Ok(Audio::new(RATE, channels as u16, samples))
-}
-
-fn other(
-    format: &mut dyn FormatReader,
-    id: u32,
-    params: &AudioCodecParameters,
-    limit: usize,
-) -> Result<Audio, DecodeError> {
-    let mut decoder = symphonia::default::get_codecs()
+    let params = params.ok_or(DecodeError::Unreadable)?;
+    let mut decoder = codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| DecodeError::Unreadable)?;
+    let id = track.id;
     let mut samples = Vec::new();
     let mut block: Vec<i16> = Vec::new();
     // The rate and the channels of the first piece that can be read.
     let mut shape = None;
-    while let Some(packet) = packet(format, id) {
+    // Where the file stops making sense, what came before is still worth
+    // hearing.
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id != id {
+            continue;
+        }
         let decoded = match decoder.decode(&packet) {
             Ok(decoded) => decoded,
             Err(Damage::DecodeError(_) | Damage::IoError(_)) => continue,
@@ -182,7 +155,11 @@ fn other(
         };
         let spec = decoded.spec();
         let (rate, channels) = (spec.rate(), spec.channels().count());
-        if channels == 0 || *shape.get_or_insert((rate, channels)) != (rate, channels) {
+        // A file can claim any rate, and what plays it sizes its buffers by it.
+        if !RATES.contains(&rate) || channels == 0 {
+            return Err(DecodeError::Unreadable);
+        }
+        if *shape.get_or_insert((rate, channels)) != (rate, channels) {
             break;
         }
         decoded.copy_to_vec_interleaved(&mut block);
@@ -200,6 +177,9 @@ fn other(
         }
     }
     let (rate, channels) = shape.ok_or(DecodeError::Unreadable)?;
+    if samples.is_empty() {
+        return Err(DecodeError::Unreadable);
+    }
     let channels = if channels > 2 { 1 } else { channels as u16 };
     Ok(Audio::new(rate, channels, samples))
 }
@@ -221,7 +201,13 @@ pub(crate) mod tests {
     }
 
     /// A second of a 440 Hz tone each.
-    const TONES: [(&str, &[u8], u32, u16); 6] = [
+    const TONES: [(&str, &[u8], u32, u16); 7] = [
+        (
+            "opus music",
+            include_bytes!("../tests/fixtures/celt.ogg"),
+            48_000,
+            1,
+        ),
         (
             "opus",
             include_bytes!("../tests/fixtures/voice.ogg"),
@@ -269,6 +255,56 @@ pub(crate) mod tests {
             assert!((seconds - 1.0).abs() < 0.1, "{name}: {seconds} s");
             let pitch = pitch(&audio);
             assert!((pitch - 440.0).abs() < 15.0, "{name}: {pitch} Hz");
+        }
+    }
+
+    const MP3: &[u8] = include_bytes!("../tests/fixtures/tone.mp3");
+
+    fn syncsafe(n: usize) -> [u8; 4] {
+        [21, 14, 7, 0].map(|shift| ((n >> shift) & 127) as u8)
+    }
+
+    /// `body` as an ID3v2.4 tag in front of the MP3 tone.
+    fn tagged(body: &[u8]) -> Vec<u8> {
+        [&b"ID3\x04\0\0"[..], &syncsafe(body.len()), body, MP3].concat()
+    }
+
+    fn frame(id: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        [&id[..], &syncsafe(body.len()), &[0, 0], body].concat()
+    }
+
+    #[test]
+    fn chapters_nested_deep_in_a_tag_do_not_overflow_the_stack() {
+        let mut tag = frame(b"TIT2", b"\0x");
+        for _ in 0..3_000 {
+            tag = frame(b"CHAP", &[&b"a\0"[..], &[0; 16], &tag].concat());
+        }
+        let file = tagged(&tag);
+        // As small a stack as the app gives it. An abort would end the test run.
+        let read = std::thread::spawn(move || decode(&file).map(|_| ()));
+        assert_eq!(read.join().unwrap(), Ok(()));
+    }
+
+    #[test]
+    fn a_large_cover_in_front_of_the_sound_is_skipped() {
+        // Bytes that look like the start of MP3 sound are not it.
+        let cover = [0xff, 0xfb, 0x90, 0x00].repeat(600_000);
+        let audio = decode(&tagged(&frame(b"APIC", &cover))).unwrap();
+        assert!((pitch(&audio) - 440.0).abs() < 15.0);
+    }
+
+    #[test]
+    fn an_absurd_sample_rate_is_refused() {
+        let wav: &[u8] = include_bytes!("../tests/fixtures/tone.wav");
+        let at = wav.windows(4).position(|w| w == b"fmt ").unwrap() + 12;
+        for rate in [0, 1, 400_000, u32::MAX] {
+            let mut file = wav.to_vec();
+            file[at..at + 4].copy_from_slice(&rate.to_le_bytes());
+            assert_eq!(
+                decode(&file).unwrap_err(),
+                DecodeError::Unreadable,
+                "{rate}"
+            );
         }
     }
 

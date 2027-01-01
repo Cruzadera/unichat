@@ -528,6 +528,7 @@ impl UniChatApp {
 
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         if self.connect.is_open() {
+            self.player.stop();
             self.show_connect(ui);
             return;
         }
@@ -621,7 +622,7 @@ impl UniChatApp {
             ui.ctx().request_repaint();
         }
         // Nobody could pause what is no longer on screen.
-        if self.player.conversation() != self.selected.as_ref() {
+        if self.in_settings || self.player.conversation() != self.selected.as_ref() {
             self.player.stop();
         }
         // Left behind when something else opened another conversation.

@@ -47,7 +47,7 @@ Voice notes and audio files play in their message: play and pause, a progress li
 Limits:
 
 - Not tried yet with a voice note from a real account.
-- One plays at a time, and leaving the conversation stops it.
+- One plays at a time, and leaving the conversation or opening Settings stops it.
 - It needs `pacat` or `pw-play`, which the Fedora package recommends.
 - Opus, Vorbis, MP3, AAC, FLAC and WAV are read; other formats, such as AMR, can only be downloaded.
 
@@ -162,8 +162,8 @@ The [changelog](CHANGELOG.md) records what changes; [releasing](docs/releasing.m
 
 Each [release](https://github.com/Cruzadera/unichat/releases) holds an RPM for Fedora, an AppImage for other distributions (x86_64), the source of the backend in the RPM and their checksums. To build them from a checkout:
 
-- `scripts/build-rpm.sh`, into `target/rpm`, from the committed files and the pinned backend, with the backend's source next to the package; needs `rpmbuild`, `git`, `make`, the `golang` and `systemd-rpm-macros` packages and the network.
-- `scripts/build-appimage.sh`, into `target/appimage`; needs `curl`.
+- `scripts/build-rpm.sh`, into `target/rpm`, from the committed files and the pinned backend, with the backend's source next to the package; needs `rpmbuild`, `git`, `make`, `cmake`, the `golang` and `systemd-rpm-macros` packages and the network.
+- `scripts/build-appimage.sh`, into `target/appimage`; needs `curl` and `cmake`.
 
 Neither installs or publishes anything.
 
@@ -173,7 +173,7 @@ The AppImage adds its launcher entry and icon only when asked: `./UniChat-*.AppI
 
 ## Development
 
-Requires Rust 1.98 or later with `clippy` and `rustfmt` (on Fedora, `sudo dnf install cargo clippy rustfmt`).
+Requires Rust 1.98 or later with `clippy` and `rustfmt`, and CMake with a C compiler, which build `libopus` (on Fedora, `sudo dnf install cargo clippy rustfmt gcc cmake`).
 
 Interface changes follow the [style guide](STYLE_GUIDE.md).
 

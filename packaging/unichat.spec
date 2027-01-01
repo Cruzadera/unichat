@@ -22,6 +22,8 @@ Source1:        unichat-backend-%{backend_commit}.tar.gz
 BuildRequires:  cargo >= 1.98
 BuildRequires:  rust >= 1.98
 BuildRequires:  gcc
+# libopus, which decodes voice notes, is built into UniChat.
+BuildRequires:  cmake
 BuildRequires:  python3
 # An older Go than go.mod asks for fetches that one.
 BuildRequires:  golang >= 1.26

@@ -9,10 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Both decode in safe Rust what strangers send, and link to nothing.
-symphonia = { version = "0.6.1", default-features = false, features = ["aac", "flac", "id3v2", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
-# Symphonia has no Opus, which voice notes are.
-opus-decoder = "0.1.1"
+# Reads what strangers send. Not id3v2 or mkv: their tags nest without end,
+# and deep enough they overflow the stack.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+# Symphonia has no Opus, which voice notes are. libopus is built into the
+# program, with CMake.
+symphonia-adapter-libopus = "0.3.0"
 
 [lints]
 workspace = true

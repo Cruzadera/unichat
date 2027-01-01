@@ -172,7 +172,13 @@ impl Player {
                     Ask::Toggle,
                 ) => match playback.take() {
                     Some(playing) => *at = playing.position(),
-                    None => *playback = Some(play(output, ctx, audio, *at, speed)),
+                    None => {
+                        // Dragged to the end: from the start, not silence.
+                        if *at >= audio.duration() {
+                            *at = Duration::ZERO;
+                        }
+                        *playback = Some(play(output, ctx, audio, *at, speed));
+                    }
                 },
                 (
                     Stage::Ready {
