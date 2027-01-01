@@ -23,7 +23,7 @@ Assumptions (not in the issue): the default choice is "System"; Linux desktops a
 - T2 (inline; S1-S4): the Settings choice, its saved value and following the desktop. Done.
 - T3 (inline): STYLE_GUIDE, README and CHANGELOG. Done.
 
-One commit holds the three: the colour call sites and the choice share files.
+One commit, 2f32f16, holds the three: the colour call sites and the choice share files.
 
 ## Log
 
