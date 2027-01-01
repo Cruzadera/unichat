@@ -24,9 +24,9 @@ Assumptions (not asked by the issue):
 
 ## Tasks
 
-- [x] T1 · S1 S3 S6 S8 · inline · crate `unichat-audio`: decoding, time stretching, output, one playback. RED 7 failed, GREEN 11 passed, clippy clean.
-- [x] T2 · S1-S7 · inline · app: player in the bubble, one at a time, errors, download. RED 8 failed, GREEN 8 passed; suite and clippy clean; headless render checked; 2 s of silence through `pacat` ended at 2.2 s.
-- [x] T3 · S8 · inline · packaging, license and decision records, README, CHANGELOG, synthetic voice note. Suite, clippy, fmt and third-party notices pass; release binary links no new library.
+- [x] T1 · S1 S3 S6 S8 · inline · crate `unichat-audio`: decoding, time stretching, output, one playback. RED 7 failed, GREEN 11 passed, clippy clean. Commit 06a5042.
+- [x] T2 · S1-S7 · inline · app: player in the bubble, one at a time, errors, download. RED 8 failed, GREEN 8 passed; suite and clippy clean; headless render checked; 2 s of silence through `pacat` ended at 2.2 s. Commit 71c98d4.
+- [x] T3 · S8 · inline · packaging, license and decision records, README, CHANGELOG, synthetic voice note. Suite, clippy, fmt and third-party notices pass; release binary links no new library. Commit df9c30d.
 
 ## Log
 
@@ -35,3 +35,4 @@ Assumptions (not asked by the issue):
 - L3 evidence. `opus-decoder` against libopus on VoIP, narrowband, hybrid, 60 ms and stereo CELT samples: 55-113 dB SNR.
 - L4 (2027-01-01) independent verification of 37c8c27..df9c30d: S1, S6, S8 unmet. Nested ID3v2 chapters overflowed the decode thread and aborted the app; `opus-decoder` needed 12-18 s per minute of hybrid or CELT audio (only its quality had been measured). Fixed: `libopus` replaces `opus-decoder` (supersedes L2 and L3), no `id3v2` or `mkv` features, sample rates 4-192 kHz, play at the very end starts over, Settings and the connect screen stop the audio, CMake in the RPM spec and the release workflow. RED: stack overflow abort, 3 window tests. GREEN: 273 app and 14 audio tests, clippy clean; a minute of audio read in 0.11-0.17 s. Left as advisories: decoding is not cancelled, a stalled audio server keeps its player, chained Ogg plays its first link.
 - L5 (2027-01-01) recheck at f50bd67: the rest fixed, one case of the same class left: Vorbis codebooks with no total limit, 11 KB asking for about 31 GB. Fixed by adding them up before the decoder is made. RED: the 7 KB sample decoded. GREEN: 15 audio tests, 106 real Vorbis files decode, the hostile samples are refused using 4 MB.
+- L6 (2027-01-01) final recheck at f07d369: no blocker left. Fixes in f50bd67 and f07d369; the owner reviewed the release workflow change, committed as 2c4ba5d. Not tried with a real voice note; RPM and AppImage not built.
