@@ -24,7 +24,6 @@ sudo dnf install ./unichat-*.x86_64.rpm
 
 Then open **UniChat** from the application launcher. The first time, it sets up its [backend](#the-backend) and offers to connect your chats: choose a network and scan the QR code with your phone.
 
-- **Telegram** needs app keys of your own first, free at [my.telegram.org](https://my.telegram.org). Choose **Not now**, save them in **Settings → Connected accounts → Advanced options**, and then choose **Connect…** there.
 - **Coming from TuiMessenger?** Choose **Not now** and [move your accounts](#moving-from-tuimessenger) instead of connecting them again.
 - **Upgrading from 0.1.0?** UniChat keeps using TuiMessenger until you [move your accounts](#moving-from-tuimessenger).
 
@@ -71,7 +70,7 @@ The first time, with no account connected and no conversations, UniChat offers t
 
 **Settings → Connected accounts** shows how each network is and disconnects its account, after asking: UniChat logs out on the network too, and the conversations already received stay.
 
-The package carries no Telegram app keys yet, so Telegram cannot be connected from it until you add your own: create them at [my.telegram.org](https://my.telegram.org) and save them in **Settings → Connected accounts → Advanced options**. Yours are used instead of any the backend was built with. The backend reads them when it starts, so UniChat restarts its own; restart any other backend yourself. To go back, delete them from the `telegram` section of the backend's `config.yaml`, as UniChat cannot show or remove them.
+The released package carries UniChat's Telegram app keys, so Telegram needs nothing more. A package you build yourself has none unless `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` are set while building. To use your own, create them at [my.telegram.org](https://my.telegram.org) and save them in **Settings → Connected accounts → Advanced options**. Yours are used instead of any the backend was built with. The backend reads them when it starts, so UniChat restarts its own; restart any other backend yourself. To go back, delete them from the `telegram` section of the backend's `config.yaml`, as UniChat cannot show or remove them.
 
 - The service is started, not enabled: it keeps running after UniChat closes, until your desktop session ends. `systemctl --user enable unichat-backend` also starts it with the session.
 - The password is UniChat's: one chosen with `-set-password` is replaced the next time UniChat has to log in.
