@@ -49,4 +49,4 @@ Each application must use its own `api_id` (terms 2.1), and the sample key is no
 | 1.5 | Do not use Telegram data to train or deploy AI or machine learning models | Complies |
 | 3.3 | An app that shows channel content must support official sponsored messages | **Conflict**: the Telegram bridge brings broadcast channels and there is no sponsored message support |
 
-If Telegram reports a breach and it is not fixed within 10 days, API access is discontinued (terms 4.2). The two conflicts are open: they must be resolved, or the risk explicitly accepted, before a release ships UniChat's keys.
+If Telegram reports a breach and it is not fixed within 10 days, API access is discontinued (terms 4.2). The two conflicts are still open. On 2027-01-01 the owner accepted their risk, and that the keys can be extracted from the package, so releases from 0.2.0 ship UniChat's keys.

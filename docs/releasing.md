@@ -24,4 +24,4 @@ Only the RPM includes [unichat-backend](https://github.com/Cruzadera/unichat-bac
 
 The release also publishes, and its notes link, `unichat-backend-<commit>.tar.gz`, the source of that backend with the Go modules built into it, as the [license decision](license-decision.md#bundling-the-agpl-30-backend) requires. It has to stay available as long as the package is offered.
 
-No Telegram app keys are built in: the workflow sets no `TELEGRAM_API_ID` or `TELEGRAM_API_HASH`. Adding them waits for the open conflicts with Telegram's terms in [decision 0104](decisions/0104-own-backend.md#telegram-api-terms).
+On a tag, the workflow builds UniChat's Telegram app keys into the backend, from the repository secrets `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, and stops if either is missing or malformed. Other runs get no keys. Anyone can extract them from the released RPM; that risk, and the open conflicts with Telegram's terms, were accepted in [decision 0104](decisions/0104-own-backend.md#telegram-api-terms). If Telegram cuts the key, people can save their own in Settings while a release with a new one is made.

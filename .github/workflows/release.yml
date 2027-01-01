@@ -25,7 +25,23 @@ jobs:
       - run: dnf install -y git-core rpm-build cargo rust gcc python3 golang make systemd-rpm-macros
       - uses: actions/checkout@v4
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # A release must not go out without them: the backend would just ignore
+      # a missing or mistyped one.
+      - name: Check the Telegram app keys
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          echo "$TELEGRAM_API_ID" | grep -qx '[1-9][0-9]*'
+          [ "${#TELEGRAM_API_HASH}" = 32 ]
+          case "$TELEGRAM_API_ID$TELEGRAM_API_HASH" in *[!0-9a-f]*) exit 1 ;; esac
+      # Only a release gets them: the artifacts of other runs of a public
+      # repository can be downloaded too.
       - run: scripts/build-rpm.sh
+        env:
+          TELEGRAM_API_ID: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && secrets.TELEGRAM_API_HASH || '' }}
       - uses: actions/upload-artifact@v4
         with:
           name: rpm
