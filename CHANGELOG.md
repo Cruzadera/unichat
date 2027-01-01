@@ -9,6 +9,10 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 - You can edit your own text messages on WhatsApp and Telegram, from their menu, the button beside them or the Up arrow in an empty field. An edit the network refuses is reported, the original text stays and yours is not lost. WhatsApp only takes edits for 15 minutes.
 - Shared locations show as a card with a pin, the place's name and address, and the map picture WhatsApp sends with them; a click opens the place in OpenStreetMap. The chat list and notifications say it is a location, not its coordinates. UniChat never fetches maps, so Telegram locations show no real map.
 
+### Changed
+
+- A conversation's picture carries the WhatsApp or Telegram icon instead of the `WA` or `TG` letters.
+
 ## [0.2.0] - 2027-01-01
 
 The Fedora package now brings UniChat's own backend, so nothing else has to be installed. The AppImage still needs a separate backend on the same computer. If you upgrade from 0.1.0, UniChat keeps using TuiMessenger until you move your accounts from Settings.

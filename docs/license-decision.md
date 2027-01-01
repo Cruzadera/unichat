@@ -54,6 +54,15 @@ The backend as a whole stays AGPL-3.0, as TuiMessenger and the `mautrix-telegram
 - An offer of that source to anyone who interacts with a modified backend over a network (section 13). The backend is meant to listen on this computer only; keep the source link visible anyway.
 - A `License:` field in `packaging/unichat.spec` that names both licenses, with the exact AGPL identifier checked against the bundled sources.
 
+## Network icons
+
+Added on 2027-01-01 (#148). The badge on a conversation's picture shows the WhatsApp or Telegram icon, only to say which network the conversation is on. This is our reading of the terms, not legal advice.
+
+- Source: the `whatsapp` and `telegram` paths of [Simple Icons](https://simpleicons.org) 15.22.0, under CC0-1.0, which asks for no notice. `assets/networks/*.svg` sets each on a disc in the colour of its brand, and each PNG is its SVG at 72 px: `magick -background none rsvg:NAME.svg -strip PNG32:NAME.png`.
+- CC0 covers the drawing, not the trademarks, which stay with their owners. The README says UniChat is not affiliated with them.
+- Telegram: section 2.4 of the [API terms](https://core.telegram.org/api/terms) forbids using the official logo for the app, and UniChat has its own. The [press page](https://telegram.org/press) allows the logo in things such as "forward to Telegram" buttons, as long as nobody takes the app for an official one.
+- WhatsApp: Meta's [brand page](https://www.meta.com/brand/resources/whatsapp/whatsapp-brand/) asks to use only the logos of its own brand resources, without changing them. Ours are not those files. To follow that rule, download them, accepting Meta's terms, and replace `assets/networks/whatsapp.png`.
+
 ## References
 
 - [LICENSE](../LICENSE)

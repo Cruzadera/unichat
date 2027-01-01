@@ -26,7 +26,7 @@ Use these names, never raw hex values. The palette constants are private to `the
 | `ACCENT` | `#f9e2af` | Primary action, focus, links, unread |
 | `WARNING` | `#fab387` | Errors, warnings, destructive actions |
 | `MAP_PIN` | `#f38ba8` | The pin of a shared location, edged with `ON_ACCENT` |
-| `ON_ACCENT` | `#11111b` | Text and icons on `ACCENT`, `WARNING` and network badges |
+| `ON_ACCENT` | `#11111b` | Text and icons on `ACCENT` and `WARNING` |
 | `INCOMING` / `OUTGOING` | `#313244` / `#454142` | Bubbles |
 | `QUOTE_INCOMING` / `QUOTE_OUTGOING` | `#1e1e2e` / `#313244` | Quote inside a bubble |
 | `AVATAR` | `#45475a` | Initials circle, muted unread count |
@@ -39,7 +39,7 @@ Use these names, never raw hex values. The palette constants are private to `the
 | `CODE_BOX` | `#11111b` | Command to copy |
 
 - `theme::sender(name)` gives each person a stable colour.
-- `theme::network_badge(network)` gives the badge colour and text (`WA`, `TG`), or `None`.
+- `theme::network_icon(network)` gives the network's icon for the badge on a conversation's picture, or `None`. The icons keep their brand's colours, not the palette's ([license decision](docs/license-decision.md)).
 - `theme::install` also styles what egui draws by itself (menus, popups, plain buttons).
 
 **Contrast.** Text needs a ratio of at least 4.5 on its background. The test `every_text_can_be_read_on_what_it_is_drawn_on` in `theme.rs` lists the pairs. When you draw text in a new combination, add the pair there.

@@ -4,8 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{
-    Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Response, Role, ScrollArea,
-    Sense, Stroke, TextureHandle, Ui, Vec2, WidgetInfo,
+    Align2, Color32, Context, CornerRadius, FontId, Galley, Id, Painter, Pos2, Rect, Response,
+    Role, ScrollArea, Sense, Stroke, TextureFilter, TextureHandle, TextureOptions, Ui, Vec2,
+    WidgetInfo,
     epaint::RectShape,
     pos2,
     text::{LayoutJob, TextWrapping},
@@ -16,7 +17,7 @@ use unichat_core::{Conversation, ConversationId, Network};
 
 use crate::{
     icons,
-    images::{Images, Picture},
+    images::{self, Images, Picture},
     pins::Pins,
     theme, time, typing,
 };
@@ -24,6 +25,9 @@ use crate::{
 const ROW_HEIGHT: f32 = 62.0;
 const AVATAR_RADIUS: f32 = 21.0;
 const PADDING: f32 = 10.0;
+const BADGE_SIDE: f32 = 18.0;
+/// The side of the network icons in `assets/networks`.
+const ICON_PIXELS: u32 = 72;
 
 /// Draws the visible rows and returns the conversation clicked, if any.
 /// What the owner chose to do with a conversation.
@@ -264,20 +268,33 @@ pub(crate) fn paint_avatar(
             theme::TEXT,
         );
     }
-    if let Some((color, text)) = theme::network_badge(conversation.network) {
+    if let Some((name, png)) = theme::network_icon(conversation.network)
+        && let Some(icon) = network_texture(painter.ctx(), name, png)
+    {
         let corner = Vec2::splat(radius * 2.0 / 3.0);
-        let badge = Rect::from_center_size(center + corner, vec2(22.0, 14.0));
+        let badge = Rect::from_center_size(center + corner, Vec2::splat(BADGE_SIDE));
         // The ring separates the badge from the avatar.
-        painter.rect_filled(badge.expand(2.0), CornerRadius::same(9), behind);
-        painter.rect_filled(badge, CornerRadius::same(7), color);
-        painter.text(
-            badge.center(),
-            Align2::CENTER_CENTER,
-            text,
-            theme::semibold(9.0),
-            theme::ON_ACCENT,
-        );
+        painter.circle_filled(badge.center(), BADGE_SIDE / 2.0 + 2.0, behind);
+        let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        painter.image(icon.id(), badge, whole, Color32::WHITE);
     }
+}
+
+/// The texture of a network's icon, decoded the first time it is painted.
+fn network_texture(ctx: &Context, name: &'static str, png: &[u8]) -> Option<TextureHandle> {
+    let id = Id::unique(name);
+    if let Some(texture) = ctx.data(|data| data.get_temp::<TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let picture = images::decode_source(png, ICON_PIXELS)?;
+    // Mipmaps keep the shape smooth at a quarter of its size.
+    let options = TextureOptions {
+        mipmap_mode: Some(TextureFilter::Linear),
+        ..TextureOptions::LINEAR
+    };
+    let texture = ctx.load_texture(name, picture, options);
+    ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+    Some(texture)
 }
 
 fn paint_unread(painter: &Painter, right_center: Pos2, conversation: &Conversation) -> Rect {
@@ -329,7 +346,81 @@ fn initials(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui::{Context, RawInput, Shape, TextureId};
+
     use super::*;
+
+    /// What the picture of a conversation on `network` is painted with, drawn
+    /// twice: the number of shapes, the texts and the textures by name.
+    fn painted(network: Network) -> (usize, Vec<String>, Vec<(TextureId, String)>) {
+        let ctx = Context::default();
+        theme::install(&ctx);
+        let conversation = Conversation {
+            id: ConversationId::new("room"),
+            network,
+            name: "Ada Example".into(),
+            last_message: None,
+            unread_count: 0,
+            muted: false,
+            is_group: false,
+            marked_unread: false,
+            avatar: None,
+            pinned: Vec::new(),
+            members: Vec::new().into(),
+        };
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            for x in [50.0, 150.0] {
+                paint_avatar(
+                    ui.painter(),
+                    pos2(x, 50.0),
+                    AVATAR_RADIUS,
+                    &conversation,
+                    None,
+                    theme::SIDEBAR,
+                );
+            }
+        });
+        let mut texts = Vec::new();
+        let mut textures = Vec::new();
+        for clipped in &output.shapes {
+            if let Shape::Text(text) = &clipped.shape {
+                texts.push(text.galley.text().to_owned());
+            }
+            let texture = clipped.shape.texture_id();
+            if texture != TextureId::default() {
+                let manager = ctx.tex_manager();
+                let name = manager.read().meta(texture).unwrap().name.clone();
+                textures.push((texture, name));
+            }
+        }
+        // Nothing draws them here.
+        output.textures_delta.clear();
+        (output.shapes.len(), texts, textures)
+    }
+
+    #[test]
+    fn a_conversation_shows_the_icon_of_its_network() {
+        for (network, icon) in [
+            (Network::WhatsApp, "whatsapp icon"),
+            (Network::Telegram, "telegram icon"),
+        ] {
+            let (_, texts, textures) = painted(network);
+            assert_eq!(texts, ["AE", "AE"]);
+            // Loaded once, however many times it is painted.
+            assert_eq!(textures.len(), 2);
+            assert_eq!(textures[0], textures[1]);
+            assert_eq!(textures[0].1, icon);
+        }
+    }
+
+    #[test]
+    fn a_conversation_of_an_unknown_network_has_no_badge() {
+        let (shapes, texts, textures) = painted(Network::Unknown);
+        // The circle and the initials, twice.
+        assert_eq!(shapes, 4);
+        assert_eq!(texts, ["AE", "AE"]);
+        assert_eq!(textures, []);
+    }
 
     #[test]
     fn initials_skip_words_without_a_leading_letter() {
