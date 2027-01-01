@@ -38,7 +38,7 @@ pub(crate) const TEXT: Color32 = PALETTE_TEXT;
 pub(crate) const MUTED_TEXT: Color32 = SUBTEXT0;
 pub(crate) const ACCENT: Color32 = YELLOW;
 pub(crate) const WARNING: Color32 = PEACH;
-/// Text on the accent and on the network badges.
+/// Text on the accent.
 pub(crate) const ON_ACCENT: Color32 = CRUST;
 pub(crate) const INCOMING: Color32 = SURFACE0;
 /// The accent, faint over the content.
@@ -94,11 +94,18 @@ pub(crate) fn sender(name: &str) -> Color32 {
     SENDERS[hash as usize % SENDERS.len()]
 }
 
-/// The badge for a network: its colour and short text. `None` when unknown.
-pub(crate) fn network_badge(network: Network) -> Option<(Color32, &'static str)> {
+/// The icon of a network, in its brand's colours: a name and a PNG. `None`
+/// when unknown. Where they come from is in `docs/license-decision.md`.
+pub(crate) fn network_icon(network: Network) -> Option<(&'static str, &'static [u8])> {
     match network {
-        Network::WhatsApp => Some((GREEN, "WA")),
-        Network::Telegram => Some((BLUE, "TG")),
+        Network::WhatsApp => Some((
+            "whatsapp icon",
+            include_bytes!("../../../assets/networks/whatsapp.png"),
+        )),
+        Network::Telegram => Some((
+            "telegram icon",
+            include_bytes!("../../../assets/networks/telegram.png"),
+        )),
         Network::Unknown => None,
     }
 }
@@ -204,8 +211,6 @@ mod tests {
             (ACCENT, OUTGOING),
             (WARNING, CONTENT),
             (ON_ACCENT, ACCENT),
-            (ON_ACCENT, GREEN),
-            (ON_ACCENT, BLUE),
             (ON_ACCENT, WARNING),
             (ACCENT, SIDEBAR),
             (ACCENT, QUOTE_OUTGOING),
