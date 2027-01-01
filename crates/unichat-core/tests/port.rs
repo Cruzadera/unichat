@@ -43,6 +43,7 @@ fn message(body: &str, outgoing: bool) -> Message {
         attachments: vec![],
         reactions: vec![],
         reply: None,
+        is_text: true,
         edited: false,
         deleted: false,
     }
@@ -56,6 +57,16 @@ impl MessagingBackend for FakeBackend {
     }
 
     fn send_file(&self, _: &ConversationId, _: &Upload) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn edit_text(
+        &self,
+        _: &ConversationId,
+        _: &MessageId,
+        _: &str,
+        _: &[Mention],
+    ) -> Result<(), BackendError> {
         Ok(())
     }
 

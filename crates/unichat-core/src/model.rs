@@ -126,11 +126,16 @@ pub struct Message {
     pub reactions: Vec<Reaction>,
     /// The message this one answers.
     pub reply: Option<Reply>,
+    /// A plain text, the only kind whose text can be replaced.
+    pub is_text: bool,
     /// The text is not the one first sent.
     pub edited: bool,
     /// It was deleted: nothing of its content is kept.
     pub deleted: bool,
 }
+
+/// How long WhatsApp lets a sent message be edited.
+const WHATSAPP_EDIT_MILLIS: i64 = 15 * 60 * 1000;
 
 /// The text that stands for a deleted message.
 pub const DELETED_TEXT: &str = "This message was deleted";
@@ -173,9 +178,26 @@ pub enum ChangeKind {
     },
     /// Takes back a message, a reaction or an edit.
     Removal,
+    /// The network did not take the edit `target`, so it does not count. It
+    /// takes back nothing else.
+    Refusal,
 }
 
 impl Message {
+    /// Whether the owner can still edit this message of a conversation of
+    /// `network`.
+    pub fn can_edit(&self, network: Network, now: Timestamp) -> bool {
+        // The other networks' limits depend on the chat: they say so themselves.
+        let in_time = network != Network::WhatsApp
+            || now.as_millis().saturating_sub(self.sent_at.as_millis()) < WHATSAPP_EDIT_MILLIS;
+        self.outgoing
+            && self.is_text
+            && !self.deleted
+            && self.attachments.is_empty()
+            && !self.body.trim().is_empty()
+            && in_time
+    }
+
     /// The body or, when it is blank, the first attachment's file name.
     pub fn preview(&self) -> MessagePreview {
         let text = if self.body.trim().is_empty() {

@@ -31,6 +31,17 @@ impl MessagingBackend for Recording {
         self.inner.send_file(id, upload)
     }
 
+    fn edit_text(
+        &self,
+        id: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError> {
+        self.calls.lock().unwrap().push("edit_text");
+        self.inner.edit_text(id, message, body, mentions)
+    }
+
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("start");
         self.inner.start(events)
@@ -308,6 +319,25 @@ impl MessagingBackend for Scripted {
         Ok(())
     }
 
+    fn edit_text(
+        &self,
+        id: &ConversationId,
+        message: &MessageId,
+        body: &str,
+        mentions: &[Mention],
+    ) -> Result<(), BackendError> {
+        let names: String = mentions
+            .iter()
+            .map(|m| format!(" names {} {}", &body[m.range.clone()], m.user))
+            .collect();
+        let request = format!("{id}: edit {message} to {body:?}{names}");
+        self.requests.lock().unwrap().push(request);
+        if *self.refuses.lock().unwrap() {
+            return Err(BackendError::Unavailable("synthetic refusal".into()));
+        }
+        Ok(())
+    }
+
     fn start(&self, events: Arc<dyn EventSink>) -> Result<(), BackendError> {
         events.emit(DomainEvent::ConnectionChanged(ConnectionState::Connected));
         events.emit(DomainEvent::ConversationsReplaced(both_networks()));
@@ -417,6 +447,7 @@ fn message(conversation: &str, n: i64) -> Message {
         attachments: Vec::new(),
         reactions: Vec::new(),
         reply: None,
+        is_text: true,
         edited: false,
         deleted: false,
     }

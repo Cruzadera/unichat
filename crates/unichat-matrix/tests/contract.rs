@@ -1604,3 +1604,202 @@ fn a_session_knows_the_backend_it_belongs_to() {
     assert!(session.is_at(&format!("http://localhost:{port}")));
     assert!(!session.is_at("http://127.0.0.1:1"));
 }
+
+// Editing
+
+/// A message of the owner, and the edit of it the server took.
+fn own_message_and_its_edit(server: &Homeserver) {
+    let original = text("$own", USER, 300, "Helo");
+    update(server, "s2", json!({"timeline": {"events": [original]}}));
+    let mut edit = edit_of("$edit", "$own", "Hello");
+    edit["sender"] = json!(USER);
+    update(server, "s3", json!({"timeline": {"events": [edit]}}));
+}
+
+fn status_of(event: &str, status: &str, message: &str) -> Value {
+    let content = json!({"m.relates_to": {"rel_type": "m.reference", "event_id": event},
+        "status": status, "message": message});
+    related("$status", "com.beeper.message_send_status", 500, content)
+}
+
+#[test]
+fn an_edit_replaces_the_text_and_names_whom_it_names() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let mentions = [Mention {
+        user: ContactId::new("@ana:synthetic.test"),
+        range: 3..7,
+    }];
+    client
+        .backend
+        .edit_text(&room(WA), &MessageId::new("$1"), "Hi @Ana", &mentions)
+        .unwrap();
+    let html = "Hi <a href=\"https://matrix.to/#/@ana:synthetic.test\">Ana</a>";
+    assert_eq!(
+        sent_contents(&server, 1),
+        [json!({"msgtype": "m.text", "body": "* Hi @Ana",
+            "m.new_content": {"msgtype": "m.text", "body": "Hi @Ana",
+                "format": "org.matrix.custom.html", "formatted_body": html,
+                "m.mentions": {"user_ids": ["@ana:synthetic.test"]}},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": "$1"}})]
+    );
+}
+
+#[test]
+fn an_edit_the_server_refuses_is_reported_with_its_text() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    server.refuse_sends();
+    let message = MessageId::new("$1");
+    client
+        .backend
+        .edit_text(&room(WA), &message, "Corrected", &[])
+        .unwrap();
+    assert!(matches!(
+        client.next(),
+        DomainEvent::EditFailed { message: of, body, .. } if of == message && body == "Corrected"
+    ));
+}
+
+#[test]
+fn an_edit_the_network_refuses_is_taken_back_and_reported() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    own_message_and_its_edit(&server);
+    let too_old = "the message is too old to be edited";
+    let status = status_of("$edit", "FAIL_PERMANENT", too_old);
+    update(&server, "s4", json!({"timeline": {"events": [status]}}));
+
+    assert_eq!(client.next_change().id.as_str(), "$edit");
+    // The list shows the original again.
+    let preview = loop {
+        if let DomainEvent::ConversationUpdated(conversation) = client.next() {
+            break conversation.last_message.unwrap().text;
+        }
+    };
+    assert_eq!(preview, "Helo");
+    let refusal = client.next_change();
+    assert_eq!(refusal.target.as_str(), "$edit");
+    assert_eq!(refusal.kind, ChangeKind::Refusal);
+    assert_eq!(
+        client.next(),
+        DomainEvent::EditFailed {
+            conversation_id: room(WA),
+            message: MessageId::new("$own"),
+            body: "Hello".into(),
+            mentions: Vec::new(),
+            error: BackendError::Rejected(too_old.into()),
+        }
+    );
+}
+
+#[test]
+fn a_delivered_edit_and_a_failed_message_report_no_edit() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    own_message_and_its_edit(&server);
+    let events = json!([
+        status_of("$edit", "SUCCESS", ""),
+        status_of("$own", "FAIL_RETRIABLE", "not delivered"),
+        edit_of("$after", "$1", "Marker"),
+    ]);
+    update(&server, "s4", json!({"timeline": {"events": events}}));
+    assert_eq!(client.next_change().id.as_str(), "$edit");
+    // Only the failure is a change; it takes back no edit.
+    assert_eq!(client.next_change().target.as_str(), "$own");
+    loop {
+        match client.next() {
+            DomainEvent::MessageChanged { change, .. } => {
+                break assert_eq!(change.id.as_str(), "$after");
+            }
+            DomainEvent::EditFailed { .. } => panic!("no edit failed"),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn only_plain_texts_are_said_to_be_editable() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let kinds = [
+        ("$text", "m.text", None),
+        ("$notice", "m.notice", None),
+        ("$place", "m.location", None),
+        ("$wapoll", "m.text", Some("fi.mau.whatsapp.poll")),
+        ("$contact", "m.text", Some("fi.mau.telegram.contact")),
+        ("$dice", "m.text", Some("fi.mau.telegram.dice")),
+        (
+            "$buttons",
+            "m.text",
+            Some("fi.mau.whatsapp.buttons_response_message"),
+        ),
+        ("$list", "m.text", Some("fi.mau.whatsapp.list_reply")),
+        (
+            "$template",
+            "m.text",
+            Some("fi.mau.whatsapp.template_button_reply"),
+        ),
+        (
+            "$flow",
+            "m.text",
+            Some("fi.mau.whatsapp.interactive_response_message"),
+        ),
+        ("$invite", "m.text", Some("fi.mau.whatsapp.invite")),
+        (
+            "$business",
+            "m.text",
+            Some("fi.mau.whatsapp.business_message_type"),
+        ),
+        ("$rich", "m.text", Some("fi.mau.whatsapp.rich_response_id")),
+        // A mark that goes with plain texts too.
+        ("$phone", "m.text", Some("fi.mau.double_puppet_source")),
+    ];
+    // What the bridges write as text without marking it, and a channel post
+    // whose text starts with its name.
+    let unmarked = [
+        (
+            "$tgpoll",
+            "Poll: Lunch?\n1. Yes\nOpen the Telegram app to vote.",
+        ),
+        ("$game", "Game: Chess. Open the Telegram app to play."),
+        (
+            "$pay",
+            "Sent a payment. Open WhatsApp to see the details.\n\nThanks",
+        ),
+        ("$channel", "News: Hello"),
+    ];
+    let events: Vec<Value> = kinds
+        .iter()
+        .map(|(id, msgtype, marker)| {
+            let mut event = text(id, USER, 300, "Synthetic");
+            event["content"]["msgtype"] = json!(msgtype);
+            if let Some(marker) = marker {
+                event["content"][*marker] = json!({});
+            }
+            event
+        })
+        .chain(unmarked.iter().map(|(id, body)| {
+            let mut event = text(id, USER, 300, body);
+            if *id == "$channel" {
+                event["content"]["com.beeper.per_message_profile"] =
+                    json!({"displayname": "News", "has_fallback": true});
+            }
+            event
+        }))
+        .collect();
+    let count = events.len();
+    update(&server, "s2", json!({"timeline": {"events": events}}));
+    let mut texts = Vec::new();
+    for _ in 0..count {
+        let message = loop {
+            if let DomainEvent::MessageReceived(message) = client.next() {
+                break message;
+            }
+        };
+        if message.is_text {
+            texts.push(message.id.to_string());
+        }
+    }
+    assert_eq!(texts, ["$text", "$phone"]);
+}

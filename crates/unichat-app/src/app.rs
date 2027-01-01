@@ -1133,7 +1133,7 @@ fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Cha
                 message.spans.clone_from(spans);
             }
         }
-        ChangeKind::Reaction { .. } => {}
+        ChangeKind::Reaction { .. } | ChangeKind::Refusal => {}
     }
 }
 

@@ -36,6 +36,7 @@ fn message(conversation: &str, body: &str, sent_at: i64) -> Message {
         attachments: vec![],
         reactions: vec![],
         reply: None,
+        is_text: true,
         edited: false,
         deleted: false,
     }

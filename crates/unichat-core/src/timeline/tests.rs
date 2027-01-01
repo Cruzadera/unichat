@@ -20,6 +20,7 @@ fn message(n: i64) -> Message {
         attachments: Vec::new(),
         reactions: Vec::new(),
         reply: None,
+        is_text: true,
         edited: false,
         deleted: false,
     }
@@ -535,4 +536,56 @@ fn reactions_never_push_the_edit_of_a_message_out() {
         timeline.apply(&change(&format!("n{n}"), 1, 20 + n, reaction("👍")));
     }
     assert_eq!(at(&timeline, 1).body, "Redacted by its sender");
+}
+
+#[test]
+fn a_refused_edit_gives_back_the_text_it_had_replaced() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..2));
+    timeline.apply(&change("e1", 1, 5, edit("First correction")));
+    timeline.apply(&change("e2", 1, 6, edit("Second correction")));
+    timeline.apply(&change("f2", 0, 7, ChangeKind::Refusal));
+    // Its target is not an edit: nothing happens.
+    assert_eq!(at(&timeline, 1).body, "Second correction");
+    let refusal = |id: &str, of: &str| DomainEvent::MessageChanged {
+        conversation_id: room(),
+        change: Change {
+            id: MessageId::new(id),
+            target: MessageId::new(of),
+            sender: ContactId::new("bot"),
+            sent_at: Timestamp::from_millis(8),
+            kind: ChangeKind::Refusal,
+        },
+    };
+    timeline.apply(&refusal("f3", "e2"));
+    assert_eq!(at(&timeline, 1).body, "First correction");
+    timeline.apply(&refusal("f4", "e1"));
+    let message = at(&timeline, 1);
+    assert_eq!(
+        (message.body.as_str(), message.edited),
+        ("Message 1", false)
+    );
+}
+
+#[test]
+fn a_refusal_known_before_its_edit_still_counts_and_never_removes_a_message() {
+    let mut timeline = open();
+    timeline.apply(&change("f1", 2, 5, ChangeKind::Refusal));
+    timeline.apply(&loaded(None, 1..3));
+    assert!(!at(&timeline, 2).deleted, "a refusal is no removal");
+    assert_eq!(at(&timeline, 2).body, "Message 2");
+
+    let refusal = DomainEvent::MessageChanged {
+        conversation_id: room(),
+        change: Change {
+            id: MessageId::new("f"),
+            target: MessageId::new("e"),
+            sender: ContactId::new("bot"),
+            sent_at: Timestamp::from_millis(9),
+            kind: ChangeKind::Refusal,
+        },
+    };
+    timeline.apply(&refusal);
+    timeline.apply(&change("e", 1, 5, edit("Too late")));
+    assert_eq!(at(&timeline, 1).body, "Message 1");
 }
