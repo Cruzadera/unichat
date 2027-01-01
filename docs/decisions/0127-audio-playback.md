@@ -27,5 +27,6 @@ Rejected: `cpal` needs the ALSA headers to build; GStreamer is a large runtime d
 - The position shown is counted from the clock, so it can run ahead of the speakers by the latency of the audio server.
 - Building needs CMake and a C compiler.
 - AMR, WebM and other formats that are not read are reported, and can still be downloaded.
-- Files that claim a sample rate outside 4 to 192 kHz are refused.
+- Files that claim a sample rate outside 4 to 192 kHz are refused, as are Vorbis headers asking for larger codebooks than any encoder writes: a few kilobytes could ask for gigabytes.
+- Decoding runs inside UniChat, so a flaw in a decoder not found yet could still close it. Decoding in a process of its own would contain that, and is not done.
 - At most an hour of mono audio at 48 kHz is decoded, about 350 MB.

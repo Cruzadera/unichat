@@ -5,6 +5,7 @@ mod decode;
 mod output;
 mod playback;
 mod stretch;
+mod vorbis;
 
 pub use decode::{Audio, DecodeError, decode};
 pub use output::{Output, Stream, System};

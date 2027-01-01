@@ -11,13 +11,18 @@ use std::{
 };
 
 use symphonia::core::{
-    codecs::{audio::AudioDecoderOptions, registry::CodecRegistry},
+    codecs::{
+        audio::{AudioDecoderOptions, well_known::CODEC_ID_VORBIS},
+        registry::CodecRegistry,
+    },
     errors::Error as Damage,
     formats::{FormatOptions, TrackType, probe::Hint},
     io::MediaSourceStream,
     meta::MetadataOptions,
 };
 use symphonia_adapter_libopus::OpusDecoder;
+
+use crate::vorbis;
 
 /// The most samples kept: an hour of one channel at 48 kHz, some 350 MB. A
 /// few kilobytes of silence can claim any length.
@@ -134,6 +139,10 @@ fn read(bytes: &[u8], limit: usize) -> Result<Audio, DecodeError> {
         .ok_or(DecodeError::Unreadable)?;
     let params = track.codec_params.as_ref().and_then(|p| p.audio());
     let params = params.ok_or(DecodeError::Unreadable)?;
+    // Before anything is set aside for it.
+    if params.codec == CODEC_ID_VORBIS && !params.extra_data.as_deref().is_some_and(vorbis::fits) {
+        return Err(DecodeError::Unreadable);
+    }
     let mut decoder = codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|_| DecodeError::Unreadable)?;
@@ -291,6 +300,14 @@ pub(crate) mod tests {
         let cover = [0xff, 0xfb, 0x90, 0x00].repeat(600_000);
         let audio = decode(&tagged(&frame(b"APIC", &cover))).unwrap();
         assert!((pitch(&audio) - 440.0).abs() < 15.0);
+    }
+
+    /// The tone with eight codebooks of 131072 entries added to its header:
+    /// 7 KB that took more than 1 GB to get ready to decode.
+    #[test]
+    fn codebooks_that_would_take_all_the_memory_are_refused() {
+        let file = include_bytes!("../tests/fixtures/books.ogg");
+        assert_eq!(decode(file).unwrap_err(), DecodeError::Unreadable);
     }
 
     #[test]
