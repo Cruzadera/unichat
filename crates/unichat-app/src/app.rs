@@ -319,6 +319,21 @@ impl UniChatApp {
                         error.clone(),
                     );
                 }
+                DomainEvent::EditFailed {
+                    conversation_id,
+                    message,
+                    body,
+                    mentions,
+                    error,
+                } => {
+                    self.composer.edit_failed(
+                        conversation_id.clone(),
+                        message.clone(),
+                        body.clone(),
+                        mentions.clone(),
+                        error.clone(),
+                    );
+                }
                 DomainEvent::FileSent {
                     conversation_id,
                     upload,
@@ -940,6 +955,17 @@ impl UniChatApp {
                         view.is_picking() || self.profiles.is_editing() || self.preview.is_open(),
                     );
                 }
+                // The latest is not known while the newest ones are not kept.
+                let last = self
+                    .open
+                    .as_ref()
+                    .filter(|view| view.timeline.is_at_latest())
+                    .and_then(|view| {
+                        let now = crate::time::now();
+                        let messages = view.timeline.messages();
+                        let own = messages.filter(|m| m.can_edit(conversation.network, now));
+                        own.last()
+                    });
                 let bottom = ui.max_rect().bottom();
                 let composer = Panel::bottom("composer")
                     .frame(Frame::new().inner_margin(Margin {
@@ -951,7 +977,7 @@ impl UniChatApp {
                     .show_separator_line(false)
                     .show(ui, |ui| {
                         self.composer
-                            .show(ui, &conversation.id, &conversation.members)
+                            .show(ui, &conversation.id, &conversation.members, last)
                     });
                 // A panel takes a frame to learn its height; do not show one
                 // where it hangs off the window or stops short of its end.
@@ -964,10 +990,14 @@ impl UniChatApp {
                         body,
                         mentions,
                         reply_to,
+                        edit,
                         files,
                     }) = outgoing
                     {
-                        view.go_to_latest();
+                        // An edit changes a message where it is.
+                        if edit.is_none() {
+                            view.go_to_latest();
+                        }
                         let backend = &self.backend;
                         self.writing.stop(|id, typing| {
                             let _ = backend.set_typing(id, typing);
@@ -996,7 +1026,20 @@ impl UniChatApp {
                             }
                             ui.ctx().request_repaint();
                         }
-                        if files.is_empty() {
+                        if let Some(message) = edit {
+                            let sent = self.backend.edit_text(
+                                &conversation.id,
+                                &message,
+                                &body,
+                                &mentions,
+                            );
+                            if let Err(error) = sent {
+                                let id = conversation.id.clone();
+                                self.composer
+                                    .edit_failed(id, message, body, mentions, error);
+                            }
+                            ui.ctx().request_repaint();
+                        } else if files.is_empty() {
                             let sent = self.backend.send_text(
                                 &conversation.id,
                                 &body,
@@ -1026,7 +1069,7 @@ impl UniChatApp {
                         view.show_pins(ui, &conversation.pinned);
                         view.show(
                             ui,
-                            &conversation.name,
+                            conversation,
                             writing.is_some(),
                             &mut self.images,
                             &self.files,
@@ -1036,6 +1079,10 @@ impl UniChatApp {
                     match view.take_request() {
                         Some(Request::Reply(message)) => {
                             self.composer.reply_to(*message);
+                            ui.ctx().request_repaint();
+                        }
+                        Some(Request::Edit(message)) => {
+                            self.composer.edit(*message);
                             ui.ctx().request_repaint();
                         }
                         Some(Request::React(message, emoji)) => {

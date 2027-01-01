@@ -27,6 +27,11 @@ pub(crate) fn short(at: Timestamp, now: &Zoned) -> String {
     local.strftime(format).to_string()
 }
 
+/// The present, as messages are dated.
+pub(crate) fn now() -> Timestamp {
+    Timestamp::from_millis(Instant::now().as_millisecond())
+}
+
 /// The time of day, empty outside the supported range.
 pub(crate) fn clock(at: Timestamp, now: &Zoned) -> String {
     local(at, now.time_zone())

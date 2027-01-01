@@ -60,17 +60,29 @@ pub(crate) struct Shown {
     pub(crate) clicked: Option<Clicked>,
 }
 
-/// Draws the message at the side of whoever sent it; `sender` is their name,
-/// when the bubble is to say it.
+/// What a bubble says about its message besides what is in it.
+pub(crate) struct About<'a> {
+    /// Their name, when the bubble is to say it.
+    pub(crate) sender: Option<&'a str>,
+    pub(crate) time: &'a str,
+    /// The owner can still rewrite it.
+    pub(crate) editable: bool,
+}
+
+/// Draws the message at the side of whoever sent it.
 pub(crate) fn show(
     ui: &mut Ui,
     message: &Message,
-    sender: Option<&str>,
-    time: &str,
+    about: About<'_>,
     images: &mut Images,
     files: &Files,
     saves: &Saves,
 ) -> Shown {
+    let About {
+        sender,
+        time,
+        editable,
+    } = about;
     let widest = (ui.available_width() * MAX_WIDTH).min(WIDEST);
     let (job, links) = layout(&content(message), widest);
     let galley = ui.painter().layout_job(job);
@@ -157,7 +169,7 @@ pub(crate) fn show(
         if around.double_clicked() {
             action = Some(Action::Reply);
         }
-        actions::menu(&around, message, &mut action);
+        actions::menu(&around, message, editable, &mut action);
     }
     // Before the text, so that a selection runs through both in order.
     let name = name.map(|name| {
@@ -167,7 +179,7 @@ pub(crate) fn show(
         let said = name.text().to_owned();
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &said));
         if !message.deleted {
-            actions::menu(&response, message, &mut action);
+            actions::menu(&response, message, editable, &mut action);
         }
         (name, response)
     });
@@ -199,8 +211,8 @@ pub(crate) fn show(
         area
     });
     if !message.deleted {
-        actions::menu(&response, message, &mut action);
-        actions::beside(ui, message, bubble, &mut action);
+        actions::menu(&response, message, editable, &mut action);
+        actions::beside(ui, message, editable, bubble, &mut action);
     }
     let areas: Vec<Rect> = (0..photos.len())
         .map(|n| {
@@ -229,7 +241,7 @@ pub(crate) fn show(
             let response = ui
                 .interact(*area, id, Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            actions::menu(&response, message, &mut action);
+            actions::menu(&response, message, editable, &mut action);
             if response.clicked() {
                 view = Some((*attachment).clone());
             }
