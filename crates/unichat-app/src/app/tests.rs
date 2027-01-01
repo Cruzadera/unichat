@@ -12,8 +12,8 @@ use egui_kittest::{
 };
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, Change, ChangeKind, ContactId, Conversation, Cue,
-    EventSink, Member, Mention, Message, MessageId, MessagePreview, MessagingBackend, Network,
-    PageToken, Pinned, Profile, RepeatLimit, Reply, Span, Timestamp, Upload,
+    EventSink, Location, Member, Mention, Message, MessageId, MessagePreview, MessagingBackend,
+    Network, PageToken, Pinned, Position, Profile, RepeatLimit, Reply, Span, Timestamp, Upload,
 };
 
 use super::*;
@@ -449,6 +449,7 @@ fn message(conversation: &str, n: i64) -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        location: None,
         deleted: false,
     }
 }
@@ -1520,6 +1521,7 @@ fn edits_reactions_and_removals_show_on_their_message() {
     let edit = ChangeKind::Edit {
         body: "Corrected.".into(),
         spans: Vec::new(),
+        location: None,
     };
     backend.emit(&mut window, changed(1, "e", edit));
     window.get_by_label_contains("Corrected., edited");
@@ -1744,6 +1746,7 @@ fn the_quote_above_the_field_never_keeps_a_removed_edit() {
     let edit = ChangeKind::Edit {
         body: "SECRET".into(),
         spans: Vec::new(),
+        location: None,
     };
     backend.emit(&mut window, changed(1, "e", edit));
     on_message(&mut window, "SECRET", "Reply");
@@ -2045,6 +2048,7 @@ fn what_was_read_elsewhere_or_deleted_at_once_is_not_announced() {
     let edit = ChangeKind::Edit {
         body: "Corrected".into(),
         spans: Vec::new(),
+        location: None,
     };
     for kind in [ChangeKind::Removal, edit] {
         let sink = backend.sink.lock().unwrap().clone().unwrap();
@@ -4229,4 +4233,86 @@ fn a_failure_elsewhere_keeps_the_quote_being_answered() {
     // The newest page may not hold the original any more.
     backend.answer(&mut window, "1", None, messages("1", 5..6), None);
     window.get_by_label("Replying to Sam: Message 1.");
+}
+
+/// Message 1 of a conversation, sharing a place.
+fn shared(location: Location) -> Message {
+    let mut message = message("1", 1);
+    message.body = String::new();
+    message.is_text = false;
+    message.location = Some(location);
+    message
+}
+
+fn cafe() -> Location {
+    Location {
+        position: Position::new(40.4168, -3.7038),
+        name: "Synthetic Café".into(),
+        address: "1 Example Street".into(),
+        ..Location::default()
+    }
+}
+
+fn showing(message: Message) -> (Window, Scripted) {
+    let (mut window, backend) = scripted();
+    open(&mut window, MARIA);
+    backend.answer(&mut window, "1", None, vec![message], None);
+    (window, backend)
+}
+
+#[test]
+fn a_location_is_a_card_that_opens_the_map() {
+    let (mut window, _) = showing(shared(cafe()));
+    window.get_by_label_contains("Sam: Location: Synthetic Café");
+    assert!(window.query_by_label_contains("40.41").is_none());
+    let urls = opened_urls(
+        &mut window,
+        "Open location in map: Synthetic Café, 1 Example Street",
+    );
+    assert_eq!(
+        urls,
+        ["https://www.openstreetmap.org/?mlat=40.416800&mlon=-3.703800#map=16/40.416800/-3.703800"]
+    );
+}
+
+#[test]
+fn a_location_without_a_name_or_a_position_is_still_readable() {
+    let bare = Location {
+        position: Position::new(40.4168, -3.7038),
+        ..Location::default()
+    };
+    let (window, _) = showing(shared(bare));
+    window.get_by_label("Open location in map: Location");
+
+    let (window, _) = showing(shared(Location::default()));
+    window.get_by_label("Location, position not available");
+    assert!(window.query_by_label_contains("Open location").is_none());
+
+    let live = Location {
+        live: true,
+        position: Position::new(40.4168, -3.7038),
+        ..Location::default()
+    };
+    let mut message = shared(live);
+    message.body = "On my way".into();
+    let (window, _) = showing(message);
+    window.get_by_label("Open location in map: Live location, last position received");
+    window.get_by_label_contains("Sam: On my way");
+}
+
+#[test]
+fn a_locations_map_picture_comes_from_the_backend() {
+    let mut location = cafe();
+    location.preview = Some(AttachmentId::new("mxc://synthetic.test/map"));
+    let (mut window, backend) = showing(shared(location));
+    window.run();
+    let asked = backend.requests.lock().unwrap().clone();
+    assert_eq!(asked, ["media mxc://synthetic.test/map"]);
+}
+
+#[test]
+fn answering_a_location_says_that_it_is_one() {
+    let (mut window, _) = showing(shared(cafe()));
+    on_message(&mut window, "Location: Synthetic Café", "Reply");
+    window.get_by_label("Replying to Sam: Location: Synthetic Café");
 }

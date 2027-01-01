@@ -25,6 +25,7 @@ Use these names, never raw hex values. The palette constants are private to `the
 | `MUTED_TEXT` | `#a6adc8` | Hints, times, secondary lines |
 | `ACCENT` | `#f9e2af` | Primary action, focus, links, unread |
 | `WARNING` | `#fab387` | Errors, warnings, destructive actions |
+| `MAP_PIN` | `#f38ba8` | The pin of a shared location, edged with `ON_ACCENT` |
 | `ON_ACCENT` | `#11111b` | Text and icons on `ACCENT` and `WARNING` |
 | `INCOMING` / `OUTGOING` | `#313244` / `#454142` | Bubbles |
 | `QUOTE_INCOMING` / `QUOTE_OUTGOING` | `#1e1e2e` / `#313244` | Quote inside a bubble |
@@ -110,6 +111,7 @@ Use a drawn icon, not an emoji or a text character. The pinned bar (`📌`) and 
 | Search field | `search::field` | Magnifier, hint, clear button, optional shortcut |
 | Other framed field | `search::bar` | Accent outline while focused |
 | Avatar with network badge | `sidebar::face`, `sidebar::paint_avatar` | Call `face` only for what is on screen |
+| Shared location | `location_card::LocationCard` | Draws streets when no map picture came; never fetch one |
 | Centre content in a pane | `empty::centred` | |
 | Emoji picker contents | `composer::emoji_list` | |
 

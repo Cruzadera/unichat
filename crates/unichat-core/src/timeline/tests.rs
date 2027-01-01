@@ -22,6 +22,7 @@ fn message(n: i64) -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        location: None,
         deleted: false,
     }
 }
@@ -368,6 +369,7 @@ fn edit(body: &str) -> ChangeKind {
     ChangeKind::Edit {
         body: body.into(),
         spans: Vec::new(),
+        location: None,
     }
 }
 
@@ -588,4 +590,46 @@ fn a_refusal_known_before_its_edit_still_counts_and_never_removes_a_message() {
     timeline.apply(&refusal);
     timeline.apply(&change("e", 1, 5, edit("Too late")));
     assert_eq!(at(&timeline, 1).body, "Message 1");
+}
+
+fn place(latitude: f64) -> crate::Location {
+    crate::Location {
+        position: crate::Position::new(latitude, 2.0),
+        live: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_location_moves_with_its_edits_and_leaves_nothing_when_deleted() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 0..0));
+    let mut shared = message(1);
+    shared.body = String::new();
+    shared.is_text = false;
+    shared.location = Some(place(40.0));
+    timeline.apply(&DomainEvent::MessageReceived(shared));
+    let mut answer = message(2);
+    answer.reply = Some(Reply {
+        to: MessageId::new("1"),
+        quote: None,
+    });
+    timeline.apply(&DomainEvent::MessageReceived(answer));
+    let quoted = |timeline: &Timeline| at(timeline, 2).reply.unwrap().quote.unwrap().text;
+    assert_eq!(quoted(&timeline), "Live location");
+
+    let moved = ChangeKind::Edit {
+        body: String::new(),
+        spans: Vec::new(),
+        location: Some(place(41.0)),
+    };
+    timeline.apply(&change("e", 1, 10, moved));
+    let shown = at(&timeline, 1);
+    assert_eq!(shown.location, Some(place(41.0)));
+    // It is elsewhere; nobody rewrote a text.
+    assert!(!shown.edited);
+
+    timeline.apply(&change("r", 1, 20, ChangeKind::Removal));
+    assert_eq!(at(&timeline, 1).location, None);
+    assert_eq!(quoted(&timeline), DELETED_TEXT);
 }
