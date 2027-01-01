@@ -22,7 +22,7 @@ jobs:
     container: fedora:44
     timeout-minutes: 45
     steps:
-      - run: dnf install -y git-core rpm-build cargo rust gcc python3 golang make systemd-rpm-macros
+      - run: dnf install -y git-core rpm-build cargo rust gcc cmake python3 golang make systemd-rpm-macros
       - uses: actions/checkout@v4
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       # A release must not go out without them: the backend would just ignore

@@ -1,0 +1,20 @@
+[package]
+name = "unichat-audio"
+description = "Decoding and playing the audio of UniChat's messages, free of UI types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Reads what strangers send. Not id3v2 or mkv: their tags nest without end,
+# and deep enough they overflow the stack.
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+# Symphonia has no Opus, which voice notes are. libopus is built into the
+# program, with CMake.
+symphonia-adapter-libopus = "0.3.0"
+
+[lints]
+workspace = true

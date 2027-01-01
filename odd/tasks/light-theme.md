@@ -35,4 +35,4 @@ One commit, 2f32f16, holds the three: the colour call sites and the choice share
 - Two app tests now open the log-out question as a screen reader does: the new card pushed its button below their window.
 - Risk: none (a new optional `theme` key in settings.conf, written only once changed; shared drawing code checked by the dark comparison). As with the earlier newer keys, an older UniChat would take a file with `theme=` for a damaged one.
 - Not tried: the real window on a light desktop.
-- Next: owner's decision on push and pull request.
+- 2027-01-01 the owner chose "Push, PR y merge". `main` had gained voice notes (#127) and link previews (#144): merged, and their cards use the palette. 295 app tests, `fmt` and `clippy -D warnings` (Rust 1.98) pass; a dark timeline with both cards is identical pixel for pixel to `main`, and the light one was checked by eye.

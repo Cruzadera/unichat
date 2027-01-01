@@ -497,6 +497,7 @@ fn deleted(message: &Message) -> Message {
         reactions: Vec::new(),
         reply: None,
         edited: false,
+        link_preview: None,
         location: None,
         deleted: true,
         ..message.clone()
@@ -511,14 +512,17 @@ fn with(message: &Message, changes: &[&Change]) -> Message {
             ChangeKind::Edit {
                 body,
                 spans,
+                preview,
+                hidden,
                 location,
             } if change.sender == message.sender => {
                 message.body = body.clone();
                 message.spans = spans.clone();
+                message.link_preview = preview.clone();
                 // A new place is not a rewritten text.
                 match location {
                     Some(location) => message.location = Some(location.clone()),
-                    None => message.edited = true,
+                    None => message.edited |= !hidden,
                 }
             }
             ChangeKind::Reaction {

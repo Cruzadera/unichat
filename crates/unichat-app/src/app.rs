@@ -28,6 +28,8 @@ use unichat_store::Thumbnails;
 
 use crate::{
     accounts::Account,
+    audio::Player,
+    bubble::Media,
     composer::{Composer, Outgoing},
     connect::Connect,
     empty,
@@ -77,6 +79,7 @@ pub(crate) struct UniChatApp {
     pins: Pins,
     images: Images,
     pub(crate) files: Files,
+    pub(crate) player: Player,
     pub(crate) preview: Preview,
     pub(crate) saves: Saves,
     pub(crate) notifier: Arc<dyn Notifier>,
@@ -148,6 +151,7 @@ impl UniChatApp {
             pins: Pins::load(settings.pins_path()),
             images: Images::default(),
             files: Files::default(),
+            player: Player::default(),
             preview: Preview::default(),
             saves: Saves::load(settings.save_folder_path()),
             notifier: Arc::new(Silent),
@@ -192,6 +196,7 @@ impl UniChatApp {
                 self.files.forget(conversation_id, &change.target);
                 self.preview.forget(conversation_id, &change.target);
                 self.saves.forget(conversation_id, &change.target);
+                self.player.forget(conversation_id, &change.target);
             }
             DomainEvent::HistoryLoaded {
                 conversation_id,
@@ -203,6 +208,7 @@ impl UniChatApp {
                     self.files.forget(conversation_id, &message.id);
                     self.preview.forget(conversation_id, &message.id);
                     self.saves.forget(conversation_id, &message.id);
+                    self.player.forget(conversation_id, &message.id);
                 }
             }
             _ => {}
@@ -371,12 +377,14 @@ impl UniChatApp {
                     self.files.loaded(&self.ctx, attachment, bytes);
                     self.preview.loaded(&self.ctx, attachment, bytes);
                     self.saves.loaded(&self.ctx, attachment, bytes);
+                    self.player.loaded(&self.ctx, attachment, bytes);
                     self.images.loaded(&self.ctx, attachment, bytes.clone());
                 }
                 DomainEvent::MediaFailed { attachment, .. } => {
                     self.files.failed(attachment);
                     self.preview.failed(attachment);
                     self.saves.failed(attachment);
+                    self.player.failed(attachment);
                     self.images.failed(attachment);
                 }
                 DomainEvent::ConversationRemoved(id) => {
@@ -526,6 +534,7 @@ impl UniChatApp {
     pub(crate) fn show(&mut self, ui: &mut Ui) {
         let colors = theme::colors(ui.visuals());
         if self.connect.is_open() {
+            self.player.stop();
             self.show_connect(ui);
             return;
         }
@@ -540,6 +549,7 @@ impl UniChatApp {
         self.images.begin_frame(ui.ctx());
         self.take_dropped(ui.ctx());
         self.files.begin_frame();
+        self.player.begin_frame(ui.ctx());
         for attachment in self.saves.begin_frame(ui.ctx()) {
             if self.backend.load_media(&attachment).is_err() {
                 self.saves.failed(&attachment);
@@ -606,6 +616,20 @@ impl UniChatApp {
             let name = &attachment.file_name;
             self.saves
                 .ask(ui.ctx(), &message, &attachment.id, name, None);
+        }
+        if let Some(view) = &mut self.open
+            && let Some((message, attachment, ask)) = view.listening.take()
+        {
+            if self.player.ask(ui.ctx(), &message, &attachment, ask)
+                && self.backend.load_media(&attachment.id).is_err()
+            {
+                self.player.failed(&attachment.id);
+            }
+            ui.ctx().request_repaint();
+        }
+        // Nobody could pause what is no longer on screen.
+        if self.in_settings || self.player.conversation() != self.selected.as_ref() {
+            self.player.stop();
         }
         // Left behind when something else opened another conversation.
         if self.preview.conversation() != self.selected.as_ref() {
@@ -1080,9 +1104,12 @@ impl UniChatApp {
                             ui,
                             conversation,
                             writing.is_some(),
-                            &mut self.images,
-                            &self.files,
-                            &self.saves,
+                            &mut Media {
+                                images: &mut self.images,
+                                files: &self.files,
+                                saves: &self.saves,
+                                player: &self.player,
+                            },
                         );
                     });
                     match view.take_request() {
@@ -1185,6 +1212,7 @@ fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Cha
             body,
             spans,
             location,
+            ..
         } => {
             let own = arrived
                 .iter_mut()
