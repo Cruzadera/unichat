@@ -4,6 +4,7 @@ mod accounts;
 mod actions;
 mod app;
 mod attach;
+mod audio;
 mod bubble;
 mod composer;
 mod connect;

@@ -4387,6 +4387,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "unichat-audio",
  "unichat-core",
  "unichat-matrix",
  "unichat-store",

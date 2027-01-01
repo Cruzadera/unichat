@@ -16,6 +16,7 @@ use unichat_store::safe_name;
 
 use crate::{
     actions::{self, Action},
+    audio::{self, Player},
     files::{self, Files, Status},
     icons,
     images::{Images, Picture},
@@ -48,6 +49,8 @@ pub(crate) enum Clicked {
     View(Attachment),
     /// An attachment to save.
     Download(Attachment),
+    /// What a player of audio was asked.
+    Audio(Attachment, audio::Ask),
 }
 
 /// A message as drawn.
@@ -69,15 +72,27 @@ pub(crate) struct About<'a> {
     pub(crate) editable: bool,
 }
 
+/// What holds and fetches what messages carry.
+pub(crate) struct Media<'a> {
+    pub(crate) images: &'a mut Images,
+    pub(crate) files: &'a Files,
+    pub(crate) saves: &'a Saves,
+    pub(crate) player: &'a Player,
+}
+
 /// Draws the message at the side of whoever sent it.
 pub(crate) fn show(
     ui: &mut Ui,
     message: &Message,
     about: About<'_>,
-    images: &mut Images,
-    files: &Files,
-    saves: &Saves,
+    media: &mut Media<'_>,
 ) -> Shown {
+    let Media {
+        images,
+        files,
+        saves,
+        player,
+    } = media;
     let About {
         sender,
         time,
@@ -222,10 +237,20 @@ pub(crate) fn show(
         .collect();
     let mut open = None;
     let mut card_areas = Vec::new();
+    let mut players = Vec::new();
+    let mut heard = None;
     for (n, attachment) in cards.iter().enumerate() {
         let down = n as f32 * (card.y + QUOTE_GAP);
         let area = Rect::from_min_size(cards_at + vec2(0.0, down), card);
-        if sense_card(ui, message, attachment, area, files, saves) {
+        if audio::is_audio(attachment.kind) {
+            let (about, saving) = (detail(attachment), saves.status(&attachment.id));
+            let (sensed, ask) =
+                audio::card::sense(ui, message, attachment, area, &about, player, saving);
+            if let Some(ask) = ask {
+                heard = Some(((*attachment).clone(), ask));
+            }
+            players.push((*attachment, area, sensed));
+        } else if sense_card(ui, message, attachment, area, files, saves) {
             open = Some((*attachment).clone());
         }
         card_areas.push((*attachment, area));
@@ -288,6 +313,7 @@ pub(crate) fn show(
         .or(open.map(Clicked::Open))
         .or(view.map(Clicked::View))
         .or(download.map(Clicked::Download))
+        .or(heard.map(|(attachment, ask)| Clicked::Audio(attachment, ask)))
         .or(action.map(Clicked::Action));
     let shown = Shown {
         rect: drawn,
@@ -347,7 +373,14 @@ pub(crate) fn show(
         paint_play(ui, area, status);
         paint_saving(ui, area, saving);
     }
+    for (attachment, area, sensed) in &players {
+        let saving = saves.status(&attachment.id);
+        audio::card::paint(ui, attachment, *area, sensed, player, saving);
+    }
     for (attachment, area) in card_areas {
+        if audio::is_audio(attachment.kind) {
+            continue;
+        }
         let (opening, saving) = (files.status(&attachment.id), saves.status(&attachment.id));
         paint_card(ui, attachment, area, opening, saving);
     }
@@ -416,10 +449,7 @@ const fn kind_name(kind: AttachmentKind) -> &'static str {
 
 /// The kind of an attachment and, when known, its size.
 fn detail(attachment: &Attachment) -> String {
-    let mut kind = kind_name(attachment.kind).to_owned();
-    if let AttachmentKind::Voice(seconds) = attachment.kind {
-        kind = format!("{kind} · {}:{:02}", seconds / 60, seconds % 60);
-    }
+    let kind = kind_name(attachment.kind).to_owned();
     match attachment.size_bytes {
         None => kind,
         Some(bytes) if bytes < 1024 => format!("{kind} · {bytes} B"),

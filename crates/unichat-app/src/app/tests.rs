@@ -19,6 +19,8 @@ use unichat_core::{
 use super::*;
 use crate::{settings::Settings, synthetic::SyntheticBackend, time};
 
+mod audio;
+
 /// Counts what the interface asks of the backend.
 struct Recording {
     inner: SyntheticBackend,
@@ -3336,7 +3338,7 @@ fn a_download_that_fails_says_so_and_leaves_no_partial_file() {
     let (mut window, backend) = with_every_kind();
     choosing(&mut window, Some(target));
     let failed = |window: &Window| {
-        let label = "Open song.mp3, Audio · 2 KB, download failed";
+        let label = "Play audio song.mp3, Audio · 2 KB, download failed";
         window.query_by_label(label).is_some()
     };
     launch(&mut window, "Download song.mp3");

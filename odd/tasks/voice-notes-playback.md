@@ -25,7 +25,7 @@ Assumptions (not asked by the issue):
 ## Tasks
 
 - [x] T1 · S1 S3 S6 S8 · inline · crate `unichat-audio`: decoding, time stretching, output, one playback. RED 7 failed, GREEN 11 passed, clippy clean.
-- [ ] T2 · S1-S7 · inline · app: player in the bubble, one at a time, errors, download.
+- [x] T2 · S1-S7 · inline · app: player in the bubble, one at a time, errors, download. RED 8 failed, GREEN 8 passed; suite and clippy clean; headless render checked; 2 s of silence through `pacat` ended at 2.2 s.
 - [ ] T3 · S8 · inline · packaging, license and decision records, README, CHANGELOG, synthetic voice note.
 
 ## Log

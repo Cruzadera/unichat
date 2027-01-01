@@ -54,6 +54,13 @@ pub(crate) const SEND: Icon = &[Part::Closed(&[
     (11.0, 14.0),
 ])];
 
+pub(crate) const PLAY: Icon = &[Part::Closed(&[(7.0, 4.0), (20.0, 12.0), (7.0, 20.0)])];
+
+pub(crate) const PAUSE: Icon = &[
+    Part::Line(&[(8.0, 5.0), (8.0, 19.0)]),
+    Part::Line(&[(16.0, 5.0), (16.0, 19.0)]),
+];
+
 pub(crate) const FILE: Icon = &[
     Part::Closed(&[
         (6.0, 3.0),

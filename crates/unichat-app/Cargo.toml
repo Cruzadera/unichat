@@ -19,6 +19,7 @@ zbus = "5"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 tempfile = "3"
 serde = "1"
+unichat-audio.workspace = true
 unichat-core.workspace = true
 unichat-matrix.workspace = true
 unichat-store.workspace = true
