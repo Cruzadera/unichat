@@ -38,6 +38,7 @@ fn message(conversation: &str, body: &str, sent_at: i64) -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        link_preview: None,
         deleted: false,
     }
 }

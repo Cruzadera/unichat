@@ -497,6 +497,7 @@ fn deleted(message: &Message) -> Message {
         reactions: Vec::new(),
         reply: None,
         edited: false,
+        link_preview: None,
         deleted: true,
         ..message.clone()
     }
@@ -507,10 +508,16 @@ fn with(message: &Message, changes: &[&Change]) -> Message {
     let mut message = message.clone();
     for change in changes {
         match &change.kind {
-            ChangeKind::Edit { body, spans } if change.sender == message.sender => {
+            ChangeKind::Edit {
+                body,
+                spans,
+                preview,
+                hidden,
+            } if change.sender == message.sender => {
                 message.body = body.clone();
                 message.spans = spans.clone();
-                message.edited = true;
+                message.link_preview = preview.clone();
+                message.edited |= !hidden;
             }
             ChangeKind::Reaction {
                 emoji,

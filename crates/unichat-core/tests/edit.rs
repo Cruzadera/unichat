@@ -21,6 +21,7 @@ fn own() -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        link_preview: None,
         deleted: false,
     }
 }

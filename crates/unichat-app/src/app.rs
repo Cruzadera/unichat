@@ -1171,7 +1171,7 @@ fn amend(arrived: &mut Vec<Message>, conversation: &ConversationId, change: &Cha
     let target = |m: &Message| m.conversation_id == *conversation && m.id == change.target;
     match &change.kind {
         ChangeKind::Removal => arrived.retain(|m| !target(m)),
-        ChangeKind::Edit { body, spans } => {
+        ChangeKind::Edit { body, spans, .. } => {
             let own = arrived
                 .iter_mut()
                 .find(|m| target(m) && m.sender == change.sender);

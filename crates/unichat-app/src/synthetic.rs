@@ -7,9 +7,9 @@ use std::sync::{
 
 use unichat_core::{
     Attachment, AttachmentId, AttachmentKind, BackendError, Change, ChangeKind, ConnectionState,
-    ContactId, Conversation, ConversationId, DomainEvent, EventSink, Member, Mention, Message,
-    MessageId, MessagePreview, MessagingBackend, Network, PageToken, Pinned, Reaction, Reply, Span,
-    SpanStyle, Timestamp, Upload,
+    ContactId, Conversation, ConversationId, DomainEvent, EventSink, LinkPreview, Member, Mention,
+    Message, MessageId, MessagePreview, MessagingBackend, Network, PageToken, Pinned, Reaction,
+    Reply, Span, SpanStyle, Timestamp, Upload,
 };
 
 const OWNER: &str = "synthetic-owner";
@@ -290,6 +290,7 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                 reply: None,
                 is_text: true,
                 edited: false,
+                link_preview: None,
                 deleted: false,
             };
             match age {
@@ -306,6 +307,7 @@ fn history(conversation: &Conversation) -> Vec<Message> {
                 1 => message.reply = Some(reply_to(conversation, 2)),
                 2 => message.edited = true,
                 4 => message.reactions = reactions(&conversation.name),
+                9 => message.link_preview = Some(notes_preview()),
                 _ => {}
             }
             message
@@ -359,6 +361,16 @@ fn attach(message: &mut Message, kind: AttachmentKind, file_name: &str, caption:
         size_bytes: Some(2048),
         preview: None,
     });
+}
+
+/// What a network would attach about the invented page.
+fn notes_preview() -> LinkPreview {
+    LinkPreview {
+        address: "https://example.test/notes".into(),
+        title: "Notes for tomorrow".into(),
+        description: "An invented page, to show the card a link gets.".into(),
+        image: Some(AttachmentId::new("synthetic-preview.png")),
+    }
 }
 
 fn now() -> Timestamp {
@@ -471,6 +483,8 @@ impl MessagingBackend for SyntheticBackend {
         let kind = ChangeKind::Edit {
             body: body.into(),
             spans: mention_spans(body, mentions),
+            preview: None,
+            hidden: false,
         };
         self.change(conversation, message, kind)
     }
@@ -506,6 +520,7 @@ impl MessagingBackend for SyntheticBackend {
             }),
             is_text: true,
             edited: false,
+            link_preview: None,
             deleted: false,
         }));
         Ok(())

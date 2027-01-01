@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Change, ChangeKind, ContactId, DELETED_TEXT, Reply, Timestamp};
+use crate::{Change, ChangeKind, ContactId, DELETED_TEXT, LinkPreview, Reply, Timestamp};
 
 fn room() -> ConversationId {
     ConversationId::new("room")
@@ -22,6 +22,7 @@ fn message(n: i64) -> Message {
         reply: None,
         is_text: true,
         edited: false,
+        link_preview: None,
         deleted: false,
     }
 }
@@ -368,6 +369,8 @@ fn edit(body: &str) -> ChangeKind {
     ChangeKind::Edit {
         body: body.into(),
         spans: Vec::new(),
+        preview: None,
+        hidden: false,
     }
 }
 
@@ -588,4 +591,68 @@ fn a_refusal_known_before_its_edit_still_counts_and_never_removes_a_message() {
     timeline.apply(&refusal);
     timeline.apply(&change("e", 1, 5, edit("Too late")));
     assert_eq!(at(&timeline, 1).body, "Message 1");
+}
+
+fn preview(title: &str) -> LinkPreview {
+    LinkPreview {
+        address: "https://example.test".into(),
+        title: title.into(),
+        description: String::new(),
+        image: None,
+    }
+}
+
+fn edit_with(body: &str, title: &str, hidden: bool) -> ChangeKind {
+    ChangeKind::Edit {
+        body: body.into(),
+        spans: Vec::new(),
+        preview: Some(preview(title)),
+        hidden,
+    }
+}
+
+#[test]
+fn a_hidden_edit_brings_the_preview_without_marking_the_message_edited() {
+    let mut timeline = open();
+    timeline.apply(&loaded(None, 1..3));
+    timeline.apply(&change("late", 1, 10, edit_with("Message 1", "Late", true)));
+    let message = at(&timeline, 1);
+    assert_eq!(message.link_preview, Some(preview("Late")));
+    assert!(!message.edited);
+
+    // A later hidden one does not undo that somebody rewrote it.
+    timeline.apply(&change("e", 1, 20, edit("Rewritten")));
+    timeline.apply(&change(
+        "later",
+        1,
+        30,
+        edit_with("Rewritten", "Later", true),
+    ));
+    assert!(at(&timeline, 1).edited);
+}
+
+#[test]
+fn an_edit_replaces_the_preview_and_a_deletion_drops_it() {
+    let mut timeline = open();
+    let mut first = message(1);
+    first.link_preview = Some(preview("First"));
+    timeline.apply(&DomainEvent::HistoryLoaded {
+        conversation_id: room(),
+        before: None,
+        older: None,
+        messages: vec![first],
+    });
+    timeline.apply(&change("e", 1, 10, edit("No link now")));
+    assert_eq!(at(&timeline, 1).link_preview, None);
+
+    timeline.apply(&change(
+        "e2",
+        1,
+        20,
+        edit_with("A link again", "Again", false),
+    ));
+    assert_eq!(at(&timeline, 1).link_preview, Some(preview("Again")));
+
+    timeline.apply(&change("x", 1, 30, ChangeKind::Removal));
+    assert_eq!(at(&timeline, 1).link_preview, None);
 }
