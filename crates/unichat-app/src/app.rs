@@ -51,6 +51,7 @@ use crate::{
     theme,
     timeline_view::{Request, TimelineView},
     typing::{self, Writing},
+    video::Videos,
 };
 
 /// The least width the conversation is given.
@@ -81,6 +82,7 @@ pub(crate) struct UniChatApp {
     pub(crate) files: Files,
     pub(crate) player: Player,
     pub(crate) preview: Preview,
+    pub(crate) video: Videos,
     pub(crate) saves: Saves,
     pub(crate) notifier: Arc<dyn Notifier>,
     throttle: Throttle,
@@ -153,6 +155,7 @@ impl UniChatApp {
             files: Files::default(),
             player: Player::default(),
             preview: Preview::default(),
+            video: Videos::default(),
             saves: Saves::load(settings.save_folder_path()),
             notifier: Arc::new(Silent),
             throttle: Throttle::default(),
@@ -195,6 +198,7 @@ impl UniChatApp {
                 self.images.forget(conversation_id, &change.target);
                 self.files.forget(conversation_id, &change.target);
                 self.preview.forget(conversation_id, &change.target);
+                self.video.forget(conversation_id, &change.target);
                 self.saves.forget(conversation_id, &change.target);
                 self.player.forget(conversation_id, &change.target);
             }
@@ -207,6 +211,7 @@ impl UniChatApp {
                     self.images.forget(conversation_id, &message.id);
                     self.files.forget(conversation_id, &message.id);
                     self.preview.forget(conversation_id, &message.id);
+                    self.video.forget(conversation_id, &message.id);
                     self.saves.forget(conversation_id, &message.id);
                     self.player.forget(conversation_id, &message.id);
                 }
@@ -376,6 +381,8 @@ impl UniChatApp {
                 DomainEvent::MediaLoaded { attachment, bytes } => {
                     self.files.loaded(&self.ctx, attachment, bytes);
                     self.preview.loaded(&self.ctx, attachment, bytes);
+                    let store = self.files.store.as_ref();
+                    self.video.loaded(&self.ctx, attachment, bytes, store);
                     self.saves.loaded(&self.ctx, attachment, bytes);
                     self.player.loaded(&self.ctx, attachment, bytes);
                     self.images.loaded(&self.ctx, attachment, bytes.clone());
@@ -383,6 +390,7 @@ impl UniChatApp {
                 DomainEvent::MediaFailed { attachment, .. } => {
                     self.files.failed(attachment);
                     self.preview.failed(attachment);
+                    self.video.failed(attachment);
                     self.saves.failed(attachment);
                     self.player.failed(attachment);
                     self.images.failed(attachment);
@@ -535,6 +543,8 @@ impl UniChatApp {
         let colors = theme::colors(ui.visuals());
         if self.connect.is_open() {
             self.player.stop();
+            self.video.close();
+            self.video.show(ui.ctx(), &mut self.saves);
             self.show_connect(ui);
             return;
         }
@@ -611,6 +621,19 @@ impl UniChatApp {
             }
         }
         if let Some(view) = &mut self.open
+            && let Some((message, attachment)) = view.watching.take()
+        {
+            // One sound at a time.
+            self.player.stop();
+            let store = self.files.store.as_ref();
+            if self.video.open(ui.ctx(), &message, &attachment, store)
+                && self.backend.load_media(&attachment.id).is_err()
+            {
+                self.video.failed(&attachment.id);
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some(view) = &mut self.open
             && let Some((message, attachment)) = view.downloading.take()
         {
             let name = &attachment.file_name;
@@ -636,6 +659,11 @@ impl UniChatApp {
             self.preview.close();
         }
         self.preview.show(ui.ctx(), &mut self.saves);
+        // Nor anyone could stop a video behind Settings or another chat.
+        if self.in_settings || self.video.conversation() != self.selected.as_ref() {
+            self.video.close();
+        }
+        self.video.show(ui.ctx(), &mut self.saves);
         self.profiles
             .show_editor(ui.ctx(), &self.conversations, &mut self.images);
         // The history draws again once it has found its place.
@@ -985,7 +1013,10 @@ impl UniChatApp {
                         self.composer.refresh(message);
                     }
                     self.composer.keep_reply_on_escape(
-                        view.is_picking() || self.profiles.is_editing() || self.preview.is_open(),
+                        view.is_picking()
+                            || self.profiles.is_editing()
+                            || self.preview.is_open()
+                            || self.video.is_open(),
                     );
                 }
                 // The latest is not known while the newest ones are not kept.

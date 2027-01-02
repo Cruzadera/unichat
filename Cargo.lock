@@ -4399,6 +4399,7 @@ dependencies = [
  "unichat-core",
  "unichat-matrix",
  "unichat-store",
+ "unichat-video",
  "url",
  "zbus 5.19.0",
 ]
@@ -4438,6 +4439,14 @@ dependencies = [
  "sha2",
  "unichat-core",
  "yaml-rust2",
+]
+
+[[package]]
+name = "unichat-video"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "unichat-audio",
 ]
 
 [[package]]

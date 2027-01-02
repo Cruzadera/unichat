@@ -1,0 +1,19 @@
+[package]
+name = "unichat-video"
+description = "Playing the video of UniChat's messages through the system's ffmpeg, free of UI types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Where the sound goes: the same players as voice notes.
+unichat-audio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -23,7 +23,7 @@ use crate::{
     link_card::LinkCard,
     location_card::LocationCard,
     save::{self, Saves},
-    theme,
+    theme, video,
 };
 
 const PADDING: Vec2 = vec2(11.0, 7.0);
@@ -49,6 +49,8 @@ pub(crate) enum Clicked {
     Open(Attachment),
     /// An image to preview.
     View(Attachment),
+    /// A video to play.
+    Play(Attachment),
     /// An attachment to save.
     Download(Attachment),
     /// What a player of audio was asked.
@@ -262,6 +264,7 @@ pub(crate) fn show(
         })
         .collect();
     let mut open = None;
+    let mut watch = None;
     let mut card_areas = Vec::new();
     let mut players = Vec::new();
     let mut heard = None;
@@ -277,7 +280,10 @@ pub(crate) fn show(
             }
             players.push((*attachment, area, sensed));
         } else if sense_card(ui, message, attachment, area, files, saves) {
-            open = Some((*attachment).clone());
+            match video::is_played(attachment) {
+                true => watch = Some((*attachment).clone()),
+                false => open = Some((*attachment).clone()),
+            }
         }
         card_areas.push((*attachment, area));
     }
@@ -309,13 +315,13 @@ pub(crate) fn show(
                 .scope_id()
                 .with(("play", message.id.as_str(), attachment.id.as_str()));
             let play = ui.interact(*area, id, Sense::click());
-            let name = format!("Open video: {}", safe_name(&attachment.file_name));
+            let name = format!("Play video: {}", safe_name(&attachment.file_name));
             play.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
             if play.clicked() {
-                open = Some((*attachment).clone());
+                // Only a video is drawn this way.
+                watch = Some((*attachment).clone());
             }
-            let (opening, saving) = (files.status(&attachment.id), saves.status(&attachment.id));
-            videos.push((*area, opening, saving));
+            videos.push((*area, saves.status(&attachment.id)));
             pictures.push(None);
         }
     }
@@ -344,6 +350,7 @@ pub(crate) fn show(
         .map(Clicked::Quote)
         .or(open.map(Clicked::Open))
         .or(view.map(Clicked::View))
+        .or(watch.map(Clicked::Play))
         .or(download.map(Clicked::Download))
         .or(heard.map(|(attachment, ask)| Clicked::Audio(attachment, ask)))
         .or(action.map(Clicked::Action));
@@ -404,8 +411,8 @@ pub(crate) fn show(
             paint_saving(ui, area, saves.status(&attachment.id));
         }
     }
-    for (area, status, saving) in videos {
-        paint_play(ui, area, status);
+    for (area, saving) in videos {
+        paint_play(ui, area);
         paint_saving(ui, area, saving);
     }
     for (attachment, area, sensed) in &players {
@@ -520,8 +527,19 @@ fn sense_card(
         Some(save::Status::Downloading) => ", downloading",
         Some(save::Status::Failed) => ", download failed",
     };
+    let (verb, state) = match video::is_played(attachment) {
+        // It is not handed to the desktop, so nothing is said of that.
+        true => (
+            "Play video",
+            match saves.status(&attachment.id) {
+                None => "",
+                _ => state,
+            },
+        ),
+        false => ("Open", state),
+    };
     let name = format!(
-        "Open {}, {}{state}",
+        "{verb} {}, {}{state}",
         safe_name(&attachment.file_name),
         detail(attachment)
     );
@@ -604,7 +622,9 @@ fn paint_card(
     painter.rect_filled(area, radius, colors.content);
     let center = pos2(area.left() + 21.0, area.center().y);
     let icon = Rect::from_center_size(center, Vec2::splat(22.0));
-    icons::paint(&painter, icon, icons::FILE, colors.accent);
+    let played = video::is_played(attachment);
+    let kind = if played { icons::PLAY } else { icons::FILE };
+    icons::paint(&painter, icon, kind, colors.accent);
     let at = pos2(area.left() + 42.0, area.center().y);
     // Shortened in the middle: the end says what kind of file it is.
     let room = card_button(area).left() - at.x - 6.0;
@@ -623,6 +643,7 @@ fn paint_card(
         _ if !files::can_open(&attachment.file_name) => {
             "UniChat does not open this kind of file".into()
         }
+        _ if played => detail(attachment),
         Status::Idle => detail(attachment),
         Status::Downloading => "Downloading…".into(),
         Status::Failed => "Could not be opened. Click to retry.".into(),
@@ -641,7 +662,7 @@ fn paint_card(
     );
 }
 
-fn paint_play(ui: &Ui, area: Rect, status: Status) {
+fn paint_play(ui: &Ui, area: Rect) {
     let colors = theme::colors(ui.visuals());
     let painter = ui.painter();
     let center = area.center();
@@ -656,18 +677,6 @@ fn paint_play(ui: &Ui, area: Rect, status: Status) {
         colors.text,
         Stroke::NONE,
     ));
-    let note = match status {
-        Status::Idle => return,
-        Status::Downloading => "Downloading…",
-        Status::Failed => "Could not be opened. Click to retry.",
-    };
-    painter.text(
-        center + vec2(0.0, 40.0),
-        Align2::CENTER_CENTER,
-        note,
-        theme::regular(12.0),
-        colors.text,
-    );
 }
 
 /// The side of a download button.

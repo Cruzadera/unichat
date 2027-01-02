@@ -19,7 +19,7 @@ struct Sound {
 
 /// An output that keeps count instead of making noise.
 #[derive(Clone, Default)]
-struct Speaker {
+pub(super) struct Speaker {
     sounds: Arc<Mutex<Vec<Arc<Sound>>>>,
 }
 
@@ -51,11 +51,11 @@ impl Output for Speaker {
 }
 
 impl Speaker {
-    fn opened(&self) -> usize {
+    pub(super) fn opened(&self) -> usize {
         self.sounds.lock().unwrap().len()
     }
 
-    fn closed(&self, n: usize) -> bool {
+    pub(super) fn closed(&self, n: usize) -> bool {
         let sound = self.sounds.lock().unwrap()[n].clone();
         sound.closed.load(Ordering::Relaxed)
     }
