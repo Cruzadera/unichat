@@ -434,10 +434,19 @@ impl Settings {
         let colors = theme::colors(ui.visuals());
         let mut changed = false;
         card(ui, "Privacy", |ui| {
-            let mut help = vec!["Let people see when you read their messages."];
+            // As seen on real chats: WhatsApp groups show the read even with
+            // receipts off in the account; Telegram has no such setting.
+            let mut help = vec![
+                "With this on, chats read here are also marked as read on your phone.",
+                "Your privacy settings in WhatsApp and Telegram still apply.",
+                "With it on, people in groups and in Telegram chats can see that you \
+                 read their messages.",
+            ];
             if !self.send_read_receipts {
                 // The backend tells no one, not even the owner's phone.
-                help.push("While off, chats read here stay unread on your phone.");
+                help.push(
+                    "While off, chats read here stay unread on your phone and no one is told.",
+                );
             }
             let receipts = &mut self.send_read_receipts;
             changed |= switch(ui, "Send read receipts", &help, receipts).changed();

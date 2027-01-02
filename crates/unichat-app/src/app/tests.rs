@@ -1292,6 +1292,26 @@ fn turning_read_receipts_off_marks_privately_and_is_remembered() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[test]
+fn settings_explain_read_receipts_on_each_network() {
+    let (mut window, _) = scripted();
+    press(&mut window, "Settings");
+    let on = [
+        "With this on, chats read here are also marked as read on your phone.",
+        "Your privacy settings in WhatsApp and Telegram still apply.",
+        "With it on, people in groups and in Telegram chats can see that you read their messages.",
+    ];
+    let off = "While off, chats read here stay unread on your phone and no one is told.";
+    for line in on {
+        window.get_by_label(line);
+    }
+    assert!(window.query_by_label(off).is_none());
+    press(&mut window, "Send read receipts");
+    for line in on.into_iter().chain([off]) {
+        window.get_by_label(line);
+    }
+}
+
 /// María with only the mark, as a server or the phone reports it.
 fn marias_marked() -> DomainEvent {
     let mut conversation = conversation(1, Network::WhatsApp, "María Sample", 1);
@@ -2466,6 +2486,7 @@ impl crate::startup::LoginEntry for Entry {
 fn starting_at_login_is_off_until_asked_and_shows_the_chosen_profile() {
     let (mut window, _) = scripted();
     let entry = Arc::new(Entry::default());
+    window.set_size(vec2(900.0, 800.0));
     window.state_mut().offer_startup(entry.clone());
     window.get_by_label("Settings").click();
     window.run();
@@ -3566,7 +3587,7 @@ fn the_search_shows_its_shortcut_while_empty_and_a_clear_button_otherwise() {
 fn profiles_are_edited_and_added_from_settings_too() {
     let directory = scratch("settings-profiles");
     let mut window = kept_in(&directory);
-    window.set_size(vec2(900.0, 720.0));
+    window.set_size(vec2(900.0, 800.0));
     new_profile(&mut window, "Work", &["Telegram"]);
     press(&mut window, "Settings");
     window.get_by_label("Profiles");
