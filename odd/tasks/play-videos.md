@@ -23,7 +23,7 @@ Assumptions (not asked by the issue):
 
 ## Tasks
 
-- [x] T1 · S1 S2 S4 S5 S7 · inline · crate `unichat-video`: probe, frames, sound, seek, volume through the system's ffmpeg; CI installs ffmpeg (waits for the owner's review of `ci.yml`). RED 9 failed, GREEN 9 passed; clippy and fmt clean. Commit 18cd885.
+- [x] T1 · S1 S2 S4 S5 S7 · inline · crate `unichat-video`: probe, frames, sound, seek, volume through the system's ffmpeg; CI installs ffmpeg. RED 9 failed, GREEN 9 passed; clippy and fmt clean. Commit 18cd885.
 - [x] T2 · S1-S6 · inline · app: the video viewer, its controls, full screen, errors, download. RED 7 failed, GREEN 7 passed; workspace suite, clippy and fmt clean; headless render checked, wide and narrow. Commit 6a50c2e; fixes 0e3e971, b74748b.
 - [x] T3 · S7 · inline · packaging (RPM recommends ffmpeg), decision 0128, license note, README, CHANGELOG. Stock Fedora 45 `ffmpeg-free` in a container read 90 of 90 pictures of H.264 baseline and High with B-frames; no HEVC decoder there. Commit 37d96fb.
 
@@ -35,3 +35,4 @@ Assumptions (not asked by the issue):
 - L4 (2027-01-02) independent verification of f36a6e4..37d96fb: S2 unmet (a video whose length the header does not say could not be played again nor sought); S1, S3-S7 met, real window, RPM, AppImage and CI unproven. Fixed with it: pictures falling behind after the window stops drawing, sound starting early when it starts late, stale picture past the last one, an odd shape making a huge picture on the way, pause before the first picture, missing ffmpeg reported as unplayable, no limit on waiting. RED: 5 crate and 2 window tests. GREEN: 15 video and 304 app tests, workspace suite, clippy and fmt clean. Left as a limit: a cut file ends silently (ffmpeg exits 0).
 - L5 (2027-01-02) recheck at 0e3e971: the rest fixed and S2 met, one blocker brought by the late-sound fix: ffmpeg built the silence in memory, 3.2 GB for a 22 KB file. `aresample` removed; the offset is read by `probe()` and the silence written in fixed blocks. RED: 856 MB with a twenty minute offset. GREEN: 16 video tests under 500 MB, sound and pictures late; suite, clippy and fmt clean. Advisory left: with sound more than 5 s longer than the pictures, seeking past them decodes the whole video again.
 - L6 (2027-01-02) final recheck at b74748b: no blocker left. Also left as a limit: silence in the middle of a sound track is skipped. Not tried with a real account, in a real window, nor as RPM or AppImage. Next: the owner's review of `ci.yml`, then delivery.
+- L7 (2027-01-02, owner's decision): "Aprobado, commitéalo" for the `ci.yml` change. Next: delivery.
