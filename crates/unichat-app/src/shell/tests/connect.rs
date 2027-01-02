@@ -250,16 +250,6 @@ fn a_connected_account_shows_no_welcome() {
     window.get_by_role_and_label(Role::Button, "Connect WhatsApp");
 }
 
-#[test]
-fn a_tuimessenger_owner_is_pointed_to_the_move_instead() {
-    let beside = Beside::new("welcomed");
-    let empty = json!({"next_batch": "empty"});
-    beside.packaged.server.set_first_sync(empty);
-    let mut window = beside.open();
-    wait_for(&mut window, "Welcome to UniChat");
-    wait_for(&mut window, "Settings → TuiMessenger");
-}
-
 fn settle(window: &mut Window) {
     for _ in 0..40 {
         window.step();

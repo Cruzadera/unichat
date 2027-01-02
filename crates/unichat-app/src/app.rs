@@ -1,8 +1,6 @@
 //! The conversations of an open account. It talks to messaging networks only
 //! through [`MessagingBackend`].
 
-use std::path::PathBuf;
-
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -36,7 +34,6 @@ use crate::{
     files::Files,
     header, icons,
     images::Images,
-    import::Import,
     instance,
     logout::Logout,
     notify::{Alert, Notifier, Silent},
@@ -97,12 +94,7 @@ pub(crate) struct UniChatApp {
     selected: Option<ConversationId>,
     log_out_requested: bool,
     logout: Logout,
-    /// TuiMessenger's data can be moved to UniChat's backend.
-    can_migrate: bool,
-    migrate_requested: bool,
     settings: Settings,
-    /// The offer to import profiles; `None` where there is nothing to read.
-    import: Option<Import>,
     /// The settings page is shown instead of a conversation.
     in_settings: bool,
     /// Who else is writing, by conversation.
@@ -124,7 +116,6 @@ impl UniChatApp {
             has_session,
             notice,
             own_backend,
-            can_migrate,
             down,
         } = account;
         let (sender, events) = mpsc::channel();
@@ -137,7 +128,6 @@ impl UniChatApp {
             }
         }))?;
         Ok(Self {
-            import: None,
             user,
             has_session,
             notice,
@@ -167,8 +157,6 @@ impl UniChatApp {
             selected: None,
             log_out_requested: false,
             logout: Logout::default(),
-            can_migrate,
-            migrate_requested: false,
             settings,
             in_settings: false,
             typing: HashMap::new(),
@@ -249,10 +237,6 @@ impl UniChatApp {
             .count()
     }
 
-    pub(crate) fn offer_import(&mut self, source: PathBuf) {
-        self.import = Some(Import::new(source, self.can_migrate));
-    }
-
     pub(crate) fn offer_startup(&mut self, entry: Arc<dyn LoginEntry>) {
         self.settings.startup = Some(Startup::load(entry, self.settings.startup_path()));
     }
@@ -266,10 +250,6 @@ impl UniChatApp {
 
     pub(crate) fn wants_to_log_out(&self) -> bool {
         self.log_out_requested
-    }
-
-    pub(crate) fn wants_to_migrate(&self) -> bool {
-        self.migrate_requested
     }
 
     /// Set once when the own backend is to be restarted; the outcome goes to
@@ -597,12 +577,6 @@ impl UniChatApp {
         if !self.in_settings {
             self.logout.close();
             self.connect.leave_settings(ui.ctx());
-            if let Some(import) = &mut self.import {
-                import.close();
-            }
-        }
-        if let Some(import) = &mut self.import {
-            self.migrate_requested |= import.confirm(ui.ctx());
         }
         self.log_out_requested |= self.logout.confirm(ui.ctx(), self.own_backend);
         if let Some(view) = &mut self.open
@@ -701,7 +675,7 @@ impl UniChatApp {
             if let Some(warning) = connection_warning(self.connection) {
                 show_banner(ui, warning);
             }
-            self.connect.show(ui, &*self.backend, self.can_migrate);
+            self.connect.show(ui, &*self.backend);
         });
     }
 
@@ -846,11 +820,6 @@ impl UniChatApp {
             self.notifier.preview(sound);
         }
         self.profiles.show_list(ui);
-        if let Some(import) = &mut self.import {
-            import.show(ui, |imported| {
-                (self.profiles.add(imported.profiles), imported.left_out)
-            });
-        }
         self.logout.show(ui, &self.user, self.has_session);
     }
 

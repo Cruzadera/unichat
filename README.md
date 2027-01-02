@@ -24,18 +24,15 @@ sudo dnf install ./unichat-*.x86_64.rpm
 
 Then open **UniChat** from the application launcher. The first time, it sets up its [backend](#the-backend) and offers to connect your chats: choose a network and scan the QR code with your phone.
 
-- **Coming from TuiMessenger?** Choose **Not now** and [move your accounts](#moving-from-tuimessenger) instead of connecting them again.
-- **Upgrading from 0.1.0?** UniChat keeps using TuiMessenger until you [move your accounts](#moving-from-tuimessenger).
-
 On other distributions there is an AppImage, which includes no backend: it needs a separate one running on the same computer.
 
 ## Status
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, profiles imported from TuiMessenger, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, [playing voice notes and audio](#voice-notes-and-audio), [playing videos](#videos), and a [light and a dark theme](#themes).
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, [playing voice notes and audio](#voice-notes-and-audio), [playing videos](#videos), and a [light and a dark theme](#themes).
 - **Missing:** deleting from UniChat.
-- **Tried with invented data:** installing and upgrading the Fedora package, starting its backend, and moving a TuiMessenger installation.
+- **Tried with invented data:** installing and upgrading the Fedora package and starting its backend.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
 - **Also tried:** sending text, replies, reactions and files to a WhatsApp chat.
 - **Not tried yet:** sending to Telegram, editing a sent message, playing a received voice note or video, and connecting an account from UniChat.
@@ -124,7 +121,7 @@ Limits:
 
 ## The backend
 
-With the Fedora package, opening UniChat is enough. The package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram and runs next to TuiMessenger without sharing data, port or service. The first time, UniChat makes up a password for it, keeps it in your keyring, starts its systemd user service and logs in. Each time it opens after that, it starts the service if needed and restarts one older than the installed program. It warns when the backend does not start or is not compatible.
+With the Fedora package, opening UniChat is enough. The package includes [unichat-backend](https://github.com/Cruzadera/unichat-backend), which serves WhatsApp and Telegram. The first time, UniChat makes up a password for it, keeps it in your keyring, starts its systemd user service and logs in. Each time it opens after that, it starts the service if needed and restarts one older than the installed program. It warns when the backend does not start or is not compatible.
 
 The first time, with no account connected and no conversations, UniChat offers to connect one; later, **Settings → Connected accounts → Connect…** does. Choose Telegram or WhatsApp and scan the QR code with your phone (in Telegram, **Settings → Devices**; in WhatsApp, **Linked devices**), or use your phone number and a code instead. UniChat turns the network on, asks for the Telegram two-step verification password if the account has one, and shows a new code when one expires. Connecting has been tried against a fake server only, not with a real account.
 
@@ -136,42 +133,6 @@ The released package carries UniChat's Telegram app keys, so Telegram needs noth
 - The password is UniChat's: one chosen with `-set-password` is replaced the next time UniChat has to log in.
 - After logging out from Settings, or when a session of another backend ends, UniChat stays on the login screen until you choose **Connect to UniChat's backend** or log in to another one.
 - The AppImage and a build from a checkout include no backend: log in with the address, user and password of yours.
-
-### Moving from TuiMessenger
-
-With the package and a TuiMessenger on the same computer, **Settings → TuiMessenger → Move accounts…** takes its WhatsApp and Telegram accounts to UniChat's backend, only after you confirm. Close TuiMessenger's window first; its service may be running. Accounts of other networks, such as Slack or Instagram, do not move.
-
-UniChat stops TuiMessenger's service, copies its data folder and compares every byte, turns the service off, renames the old folder to `tuimessenger.before-unichat-<time>` and only then starts its backend on the copy. If any step fails, TuiMessenger is left as it was, and a copy that UniChat's backend was already given is kept in `unichat-backend.failed-<time>`. What UniChat's backend had before a move is kept in `unichat-backend.replaced-<time>`. All these folders are in `~/.local/share` unless TuiMessenger's service names another one. While the backup is there, the move is not offered again. Past chats of other networks may still be listed, without new messages.
-
-Those folders hold your chat sessions. Never run two backends on the same session, not even on a copy: WhatsApp or Telegram can end it.
-
-To go back to TuiMessenger, or to recover from a move cut short (a power failure, for instance), look first for `~/.local/share/tuimessenger.before-unichat-<time>`.
-
-**If there is no such folder**, your data never left `tuimessenger`: do not move it. Delete `unichat-backend.incoming` if it is there, and run `systemctl --user enable --now tuimessenger`.
-
-**If there is one**, quit UniChat and take its copy out of use before bringing the backup back. Skip the `mv` of a folder that is not there:
-
-```sh
-systemctl --user disable --now unichat-backend
-systemctl --user stop tuimessenger
-mv ~/.local/share/unichat-backend ~/.local/share/unichat-backend.unused
-# TuiMessenger makes an empty one when it is opened after the move.
-mv ~/.local/share/tuimessenger ~/.local/share/tuimessenger.empty
-mv ~/.local/share/tuimessenger.before-unichat-<time> ~/.local/share/tuimessenger
-systemctl --user enable --now tuimessenger
-```
-
-Delete `unichat-backend.incoming` if it is there. Messages sent since the move may not decrypt in the old data, and a network may ask you to link it again.
-
-With TuiMessenger as the backend instead: by default TuiMessenger runs it inside its terminal interface, so closing that stops it. To keep it running in the background, starting with your login, use TuiMessenger's own service:
-
-```sh
-tuimessenger service install    # a systemd user unit
-tuimessenger service status
-tuimessenger service uninstall  # back to running inside the terminal interface
-```
-
-Opening TuiMessenger then attaches to the running service instead of starting a second backend.
 
 While UniChat is not connected, a warning above the list says whether it is connecting, cannot reach the backend and is retrying, or is signed out. If the backend is the one from the package, UniChat cannot reach it and there are no conversations to show, it also says how to start it, with a button that copies the command.
 
@@ -185,7 +146,7 @@ Only one copy runs: launching again asks the running window to show itself. Wayl
 
 In a window narrower than 640 points, the list, a conversation or Settings is shown alone, with a button back to the conversations. Settings closes with its close button or Esc.
 
-A profile shows every chat of its networks plus the chats listed in it, which can be searched while choosing them. Profiles are created and edited from the chips above the list (right-click a chip) or from Settings. Settings can import the profiles of TuiMessenger's `tuimessenger.yaml`: the file is only read, profiles with a name already taken are left alone, and networks UniChat does not have are reported.
+A profile shows every chat of its networks plus the chats listed in it, which can be searched while choosing them. Profiles are created and edited from the chips above the list (right-click a chip) or from Settings.
 
 ## Running from a checkout
 

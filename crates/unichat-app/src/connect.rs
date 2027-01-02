@@ -435,9 +435,8 @@ impl Connect {
         self.connected.close(ctx);
     }
 
-    /// Draws the screen over the whole window; `can_migrate` when TuiMessenger
-    /// has accounts that could be moved instead.
-    pub(crate) fn show(&mut self, ui: &mut Ui, backend: &dyn MessagingBackend, can_migrate: bool) {
+    /// Draws the screen over the whole window.
+    pub(crate) fn show(&mut self, ui: &mut Ui, backend: &dyn MessagingBackend) {
         let colors = theme::colors(ui.visuals());
         let mut asked = None;
         if !Popup::is_any_open(ui.ctx())
@@ -463,7 +462,7 @@ impl Connect {
                         ui.set_width(width - 2.0 * f32::from(MARGIN) - 2.0);
                         ui.vertical_centered(|ui| {
                             ui.spacing_mut().item_spacing.y = 12.0;
-                            if let Some(wanted) = self.show_page(ui, can_migrate) {
+                            if let Some(wanted) = self.show_page(ui) {
                                 asked = Some(wanted);
                             }
                         });
@@ -499,10 +498,10 @@ impl Connect {
         ui.ctx().request_repaint();
     }
 
-    fn show_page(&mut self, ui: &mut Ui, can_migrate: bool) -> Option<Asked> {
+    fn show_page(&mut self, ui: &mut Ui) -> Option<Asked> {
         match &mut self.page {
             None => None,
-            Some(Page::Choose) => self.show_choice(ui, can_migrate),
+            Some(Page::Choose) => self.show_choice(ui),
             Some(Page::Preparing { network, .. }) => {
                 heading(ui, &format!("Connect {}", title(network)));
                 muted(ui, "Preparing…");
@@ -544,7 +543,7 @@ impl Connect {
         }
     }
 
-    fn show_choice(&self, ui: &mut Ui, can_migrate: bool) -> Option<Asked> {
+    fn show_choice(&self, ui: &mut Ui) -> Option<Asked> {
         let mut asked = None;
         let new = self.is_new();
         heading(
@@ -586,14 +585,6 @@ impl Connect {
                     flow: BY_QR.into(),
                 });
             }
-        }
-        // A move replaces what was connected here before it.
-        if new && can_migrate {
-            muted(
-                ui,
-                "Already using TuiMessenger? Move its accounts instead, \
-                 from Settings → TuiMessenger.",
-            );
         }
         // Telegram's terms ask apps to say so in their introduction.
         small(

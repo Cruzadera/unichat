@@ -230,29 +230,6 @@ impl ProfileBar {
         saved.is_ok()
     }
 
-    /// Adds the profiles whose name is not taken, and says how many. What is
-    /// there is never replaced, nor the one in use changed.
-    pub(crate) fn add(&mut self, new: Vec<Profile>) -> Result<usize, String> {
-        if self.damaged {
-            return Err("the profiles file cannot be read".into());
-        }
-        let mut profiles = self.profiles.clone();
-        for profile in new {
-            let taken = profile.name == ALL || profiles.list.iter().any(|p| p.name == profile.name);
-            if !taken {
-                profiles.list.push(profile);
-            }
-        }
-        let added = profiles.list.len() - self.profiles.list.len();
-        if added > 0 {
-            if !self.save(&profiles) {
-                return Err("the profiles could not be saved".into());
-            }
-            self.profiles = profiles;
-        }
-        Ok(added)
-    }
-
     /// A rename or a deletion since the last call.
     pub(crate) fn take_renamed(&mut self) -> Option<(String, Option<String>)> {
         self.renamed.take()

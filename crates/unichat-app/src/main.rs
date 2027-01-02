@@ -15,14 +15,12 @@ mod files;
 mod header;
 mod icons;
 mod images;
-mod import;
 mod instance;
 mod link_card;
 mod location_card;
 mod login;
 mod logout;
 mod mention_list;
-mod migrate;
 mod notify;
 mod own_backend;
 mod pins;
@@ -62,10 +60,7 @@ fn main() -> ExitCode {
     let (title, accounts): (_, Arc<dyn Accounts>) = match arguments.as_slice() {
         _ if real => {
             let accounts = MatrixAccounts::new(SystemSecretStore);
-            let mut accounts = accounts.managing(own_backend::OwnBackend::system());
-            if let Some(migration) = migrate::Migration::system() {
-                accounts = accounts.moving_from(migration);
-            }
+            let accounts = accounts.managing(own_backend::OwnBackend::system());
             ("UniChat", Arc::new(accounts))
         }
         [only] if only == "--synthetic" => {
@@ -91,9 +86,7 @@ fn main() -> ExitCode {
         instance::Launch::Leave => return ExitCode::SUCCESS,
     };
     let start = real.then(|| Arc::new(startup::Desktop::new()) as Arc<dyn startup::LoginEntry>);
-    // Invented conversations never read the owner's files.
-    let import = real.then(import::source).flatten();
-    match run(title, accounts, cache, window, (start, at_login), import) {
+    match run(title, accounts, cache, window, (start, at_login)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("UniChat could not open its window: {error}");
@@ -118,7 +111,6 @@ fn run(
     cache: Option<PathBuf>,
     window: instance::Window,
     startup: (Option<Arc<dyn startup::LoginEntry>>, bool),
-    import: Option<PathBuf>,
 ) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -146,7 +138,6 @@ fn run(
                     .with_tray(Some(tray::Desktop::spawn(&cc.egui_ctx)))
                     .caching_in(cache)
                     .starting_with(startup.0, startup.1)
-                    .importing_from(import)
                     .following(appearance::DesktopTheme::watch(&cc.egui_ctx)),
             ))
         }),
