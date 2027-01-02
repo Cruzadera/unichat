@@ -15,6 +15,8 @@ pub struct Info {
     /// Zero when the file does not say.
     pub duration: Duration,
     pub sound: bool,
+    /// How long after the file starts its sound does.
+    pub sound_after: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +44,9 @@ impl Programs {
             return Err(ProbeError::Missing);
         }
         let mut command = reading(&self.ffprobe);
-        command.args(["-show_entries", "stream=codec_type:format=duration"]);
-        command.args(["-of", "default=noprint_wrappers=1"]);
+        command.args(["-show_entries", "stream=codec_type,start_time"]);
+        command.args(["-show_entries", "format=start_time,duration"]);
+        command.args(["-of", "flat"]);
         command.arg(input(path));
         let mut info = parse(&answer(command)?).ok_or(ProbeError::Unreadable)?;
         if info.duration.is_zero() {
@@ -107,16 +110,28 @@ fn answer(mut command: Command) -> Result<String, ProbeError> {
     }
 }
 
-/// `None` when there is no picture in it.
+/// `None` when there is no picture in it. A line says a key and its value, as
+/// in `streams.stream.1.codec_type="audio"`.
 fn parse(said: &str) -> Option<Info> {
-    let has = |kind: &str| said.lines().any(|line| line == kind);
-    let seconds = said
-        .lines()
-        .find_map(|line| line.strip_prefix("duration="))
-        .and_then(|seconds| seconds.parse::<f64>().ok())
-        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-    has("codec_type=video").then(|| Info {
-        duration: seconds.unwrap_or_default(),
-        sound: has("codec_type=audio"),
+    let value = |key: &str| {
+        let mut lines = said.lines();
+        let value = lines.find_map(|line| line.strip_prefix(key)?.strip_prefix('='))?;
+        value.trim_matches('"').parse::<f64>().ok()
+    };
+    // The first stream of a kind, which is the one played.
+    let stream = |kind: &str| {
+        let ending = format!(".codec_type=\"{kind}\"");
+        said.lines()
+            .find_map(|line| line.strip_suffix(ending.as_str()))
+    };
+    let seconds = |seconds: f64| Duration::try_from_secs_f64(seconds).unwrap_or_default();
+    stream("video")?;
+    let sound = stream("audio");
+    let after = sound.and_then(|sound| value(&format!("{sound}.start_time")));
+    let after = after.zip(value("format.start_time"));
+    Some(Info {
+        duration: value("format.duration").map_or(Duration::ZERO, seconds),
+        sound: sound.is_some(),
+        sound_after: after.map_or(Duration::ZERO, |(sound, file)| seconds(sound - file)),
     })
 }

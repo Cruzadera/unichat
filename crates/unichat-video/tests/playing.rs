@@ -411,3 +411,54 @@ fn without_ffmpeg_it_is_said_to_be_missing() {
     };
     assert_eq!(missing.probe(&video), Err(ProbeError::Missing));
 }
+
+#[test]
+fn a_start_far_away_takes_no_memory_to_wait_for() {
+    let directory = TempDir::new().unwrap();
+    // A few kilobytes that claim twenty minutes before the sound, or the
+    // pictures.
+    let pattern = "-f lavfi -i testsrc=size=160x120:rate=10:duration=1";
+    let tone = "-f lavfi -i sine=duration=1";
+    let codecs = "-c:v mpeg4 -c:a aac";
+    let late = [
+        format!("{pattern} -itsoffset 1200 {tone} {codecs}"),
+        format!("-itsoffset 1200 {pattern} {tone} {codecs}"),
+    ];
+    // Runs ffmpeg as itself, saying which process it is.
+    let program = directory.path().join("ffmpeg");
+    let pids = directory.path().join("pids");
+    let script = format!(
+        "#!/bin/sh\necho $$ >>{}\nexec ffmpeg \"$@\"\n",
+        pids.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    for (number, arguments) in late.iter().enumerate() {
+        let mut source = source(made(directory.path(), &format!("{number}.mkv"), arguments));
+        source.programs.ffmpeg.clone_from(&program);
+        let _ = fs::remove_file(&pids);
+        let mut playback = Playback::play(
+            &source,
+            Duration::ZERO,
+            Volume::default(),
+            Arc::new(Speaker::default()),
+            || {},
+        );
+        let mut peak = 0;
+        let started = Instant::now();
+        while started.elapsed() < 3 * SECOND {
+            playback.poll();
+            for pid in fs::read_to_string(&pids).unwrap_or_default().lines() {
+                let status = fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
+                let kilobytes = status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("VmHWM:"))
+                    .and_then(|rest| rest.split_whitespace().next()?.parse::<u64>().ok());
+                peak = peak.max(kilobytes.unwrap_or_default());
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!((1..500_000).contains(&peak), "{number}: {peak} kB");
+        assert_ne!(playback.state(), State::Failed);
+    }
+}

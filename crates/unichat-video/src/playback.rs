@@ -181,13 +181,15 @@ impl Playback {
         }
         let mut command = decoding(source, from);
         command.args(["-map", "0:a:0", "-vn", "-sn", "-dn"]);
-        // Silence first, for a sound that starts after the pictures.
-        command.args(["-af", "aresample=first_pts=0", "-f", "s16le", "-ar"]);
+        command.args(["-f", "s16le", "-ar"]);
         command.arg(SAMPLE_RATE.to_string());
         command.arg("-ac").arg(CHANNELS.to_string()).arg("pipe:1");
         let shared = playback.shared.clone();
+        // What is still to go by before the sound starts.
+        let quiet = source.info.sound_after.saturating_sub(from);
         thread::spawn(move || {
-            if sound(&shared, command, output.as_ref(), &volume).is_err() && !shared.stopped() {
+            let heard = sound(&shared, command, quiet, output.as_ref(), &volume);
+            if heard.is_err() && !shared.stopped() {
                 shared.silent.store(true, Ordering::Relaxed);
             }
             shared.sound_over.store(true, Ordering::Release);
@@ -450,12 +452,13 @@ fn read_picture(input: &mut impl BufRead) -> io::Result<Option<Frame>> {
 fn sound(
     shared: &Shared,
     command: Command,
+    quiet: Duration,
     output: &dyn Output,
     volume: &Volume,
 ) -> io::Result<()> {
     let (child, decoded) = shared.spawn(command)?;
     // Its output is closed by the end of this, so that it ends too.
-    let heard = hear(shared, decoded, output, volume);
+    let heard = hear(shared, decoded, quiet, output, volume);
     let succeeded = shared.succeeded(child);
     heard?;
     match succeeded {
@@ -467,6 +470,7 @@ fn sound(
 fn hear(
     shared: &Shared,
     mut decoded: impl Read,
+    quiet: Duration,
     output: &dyn Output,
     volume: &Volume,
 ) -> io::Result<()> {
@@ -483,12 +487,22 @@ fn hear(
     let mut stream = output.open(SAMPLE_RATE, CHANNELS)?;
     let mut block = Vec::with_capacity(BLOCK);
     let mut written = Duration::ZERO;
+    // The silence before it, in blocks as the rest: however long the file says
+    // it is, it takes no more memory. Two bytes to a sample of each channel.
+    let frames = quiet.as_secs_f64() * f64::from(SAMPLE_RATE);
+    let mut silence = (frames as u64).saturating_mul(u64::from(CHANNELS) * 2);
     loop {
         block.clear();
-        decoded
-            .by_ref()
-            .take(BLOCK as u64)
-            .read_to_end(&mut block)?;
+        if silence > 0 {
+            let size = silence.min(BLOCK as u64);
+            block.resize(size as usize, 0);
+            silence -= size;
+        } else {
+            decoded
+                .by_ref()
+                .take(BLOCK as u64)
+                .read_to_end(&mut block)?;
+        }
         if block.is_empty() {
             break;
         }
