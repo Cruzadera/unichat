@@ -220,9 +220,9 @@ fn it_plays_from_a_position_and_shows_the_picture_of_one_without_moving() {
     let seen = watch(&mut still);
     assert_eq!(seen.pictures, 1);
     assert_eq!(still.position(), SECOND);
-    // Past the last picture there is nothing to show, and nothing wrong.
+    // Past the last picture it is the one shown, and nothing is wrong.
     let mut past = Playback::still(&source, 10 * SECOND, || {});
-    assert_eq!(watch(&mut past).pictures, 0);
+    assert_eq!(watch(&mut past).pictures, 1);
     assert_eq!(past.state(), State::Ended);
 }
 
@@ -300,4 +300,114 @@ fn dropping_it_ends_the_programs_it_started() {
     for pid in started().lines() {
         until(|| !Path::new("/proc").join(pid).exists());
     }
+}
+
+/// Runs ffmpeg with `arguments`, writing `name` in `directory`.
+fn made(directory: &Path, name: &str, arguments: &str) -> PathBuf {
+    let path = directory.join(name);
+    let mut command = Command::new("ffmpeg");
+    command
+        .args(["-v", "error"])
+        .args(arguments.split_whitespace());
+    assert!(command.arg(&path).status().unwrap().success());
+    path
+}
+
+fn played(source: &Source) -> (Seen, usize) {
+    let speaker = Speaker::default();
+    let mut playback = Playback::play(
+        source,
+        Duration::ZERO,
+        Volume::default(),
+        Arc::new(speaker.clone()),
+        || {},
+    );
+    let seen = watch(&mut playback);
+    let heard = speaker.heard.lock().unwrap().len();
+    (seen, heard)
+}
+
+#[test]
+fn a_length_the_header_does_not_say_is_measured() {
+    let directory = TempDir::new().unwrap();
+    // Written to a pipe, as a recorder does: it cannot go back to say it.
+    let webm = Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=size=160x120:rate=10:duration=2")
+        .args(["-c:v", "libvpx", "-f", "webm", "pipe:1"])
+        .output()
+        .unwrap()
+        .stdout;
+    let path = directory.path().join("piped.webm");
+    fs::write(&path, webm).unwrap();
+    let info = Programs::default().probe(&path).unwrap();
+    assert!((info.duration.as_secs_f32() - 2.0).abs() < 0.2, "{info:?}");
+}
+
+#[test]
+fn sound_or_pictures_that_start_late_are_not_played_early() {
+    let directory = TempDir::new().unwrap();
+    let pattern = "-f lavfi -i testsrc=size=160x120:rate=10:duration=3";
+    let tone = "-f lavfi -i sine=duration=1";
+    let codecs = "-c:v mpeg4 -c:a aac";
+    let late_sound = format!("{pattern} -itsoffset 2 {tone} {codecs}");
+    let (_, heard) = played(&source(made(directory.path(), "s.mp4", &late_sound)));
+    // Three seconds: two of silence before the tone.
+    assert!((270_000..=300_000).contains(&heard), "{heard}");
+
+    let pattern = "-f lavfi -i testsrc=size=160x120:rate=10:duration=1";
+    let tone = "-f lavfi -i sine=duration=3";
+    let late_pictures = format!("-itsoffset 2 {pattern} {tone} {codecs}");
+    let (seen, _) = played(&source(made(directory.path(), "p.mp4", &late_pictures)));
+    assert!((75..=92).contains(&seen.pictures), "{}", seen.pictures);
+}
+
+#[test]
+fn a_position_past_the_last_picture_shows_the_last_one() {
+    let directory = TempDir::new().unwrap();
+    let longer_sound = "-f lavfi -i testsrc=size=160x120:rate=10:duration=2 \
+                        -f lavfi -i sine=duration=5 -c:v mpeg4 -c:a aac";
+    let source = source(made(directory.path(), "a.mp4", longer_sound));
+    let mut still = Playback::still(&source, Duration::from_millis(4_900), || {});
+    assert_eq!(watch(&mut still).pictures, 1);
+    assert_eq!(still.state(), State::Ended);
+}
+
+#[test]
+fn pictures_nobody_took_in_time_are_left_behind() {
+    let directory = TempDir::new().unwrap();
+    let source = source(clip(directory.path(), "1280x720", 2, false));
+    let mut playback = Playback::play(
+        &source,
+        Duration::ZERO,
+        Volume::default(),
+        Arc::new(Speaker::default()),
+        || {},
+    );
+    until(|| playback.poll().is_some());
+    // As a window that is not drawn for a while.
+    thread::sleep(3 * SECOND);
+    let seen = watch(&mut playback);
+    // What was waiting and the last one, not all that went by.
+    assert!(seen.pictures <= 5, "{}", seen.pictures);
+}
+
+#[test]
+fn an_odd_shape_is_fitted_without_a_larger_picture_on_the_way() {
+    let directory = TempDir::new().unwrap();
+    let wide = "-f lavfi -i testsrc=size=640x480:rate=10:duration=1 -vf setsar=30 -c:v mpeg4";
+    let source = source(made(directory.path(), "wide.mp4", wide));
+    let mut still = Playback::still(&source, Duration::ZERO, || {});
+    assert_eq!(watch(&mut still).size, (1280, 32));
+}
+
+#[test]
+fn without_ffmpeg_it_is_said_to_be_missing() {
+    let directory = TempDir::new().unwrap();
+    let video = clip(directory.path(), "160x120", 1, false);
+    let missing = Programs {
+        ffmpeg: "/nonexistent/ffmpeg".into(),
+        ..Programs::default()
+    };
+    assert_eq!(missing.probe(&video), Err(ProbeError::Missing));
 }

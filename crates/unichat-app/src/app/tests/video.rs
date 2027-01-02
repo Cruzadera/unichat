@@ -261,3 +261,33 @@ fn it_takes_the_place_of_a_voice_note_and_goes_with_its_message() {
     shown.window.step();
     assert!(!shown.has("Video a.mp4") && !shown.has("Close"));
 }
+
+#[test]
+fn a_video_of_unknown_length_can_be_played_again() {
+    let mut shown = with_videos();
+    shown.click(STILL);
+    shown.loaded("clip", clip(3));
+    shown.wait("Video a.mp4");
+    // As a file whose length neither its header nor its packets say.
+    shown.window.state_mut().video.forget_length();
+    shown.wait("Play video");
+    shown.click("Play video");
+    for _ in 0..150 {
+        thread::sleep(std::time::Duration::from_millis(10));
+        shown.window.step();
+    }
+    assert!(shown.has("Pause video"));
+}
+
+#[test]
+fn pausing_before_the_first_picture_still_shows_it() {
+    let mut shown = with_videos();
+    shown.click(STILL);
+    shown.loaded("clip", clip(30));
+    // Paused as soon as there is a player, before any picture.
+    shown.wait("Pause video");
+    assert!(!shown.has("Video a.mp4"), "the picture came first");
+    shown.press(Key::Space);
+    shown.wait("Video a.mp4");
+    assert!(shown.has("Play video"));
+}

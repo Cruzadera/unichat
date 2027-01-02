@@ -27,5 +27,9 @@ Rejected: GStreamer linked into UniChat gives clock and seeking done, but adds `
 - The codecs are the system's. Fedora's `ffmpeg-free` reads H.264 through OpenH264, VP8, VP9, AV1 and MPEG-4, and no HEVC: such a video is reported.
 - The position is counted from the clock. A machine that cannot decode in time would let the pictures fall behind the sound.
 - Each resume or seek takes the time ffmpeg needs to start.
+- A cut or damaged file stops where its data ends, with no message: ffmpeg ends without an error, and being stricter would refuse videos that play.
+- A length the header does not say is measured by going through the file without decoding it.
+- A few bytes can claim an 8K picture, for which ffmpeg takes about 1 GB while it reads it.
+- A video with no picture after 20 seconds is reported.
 - `ffmpeg` runs as the user, without a sandbox.
 - The tests need `ffmpeg`.

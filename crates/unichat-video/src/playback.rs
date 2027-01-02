@@ -8,7 +8,7 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc::{Receiver, SyncSender, TryRecvError, sync_channel},
+        mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -36,6 +36,10 @@ const BLOCK: usize = 9_600;
 const AHEAD: Duration = Duration::from_millis(200);
 /// How often it looks whether it is still wanted.
 const TICK: Duration = Duration::from_millis(5);
+/// The longest the first picture is waited for.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// How far before a position past the last picture it is looked for.
+const BACK: Duration = Duration::from_secs(5);
 
 /// A video that was probed.
 #[derive(Clone, Debug)]
@@ -84,7 +88,8 @@ pub enum State {
 }
 
 enum Decoded {
-    Picture(Frame),
+    /// A picture, and how many go before it from where it started.
+    Picture(u32, Frame),
     Failed,
 }
 
@@ -149,9 +154,9 @@ pub struct Playback {
     shared: Arc<Shared>,
     pictures: Receiver<Decoded>,
     /// Read, and not due yet.
-    next: Option<Frame>,
-    /// How many have been shown.
-    shown: u32,
+    next: Option<(u32, Frame)>,
+    /// When it was started.
+    asked: Instant,
     from: Duration,
     duration: Duration,
     /// `false` for the one picture of a position.
@@ -176,7 +181,8 @@ impl Playback {
         }
         let mut command = decoding(source, from);
         command.args(["-map", "0:a:0", "-vn", "-sn", "-dn"]);
-        command.args(["-f", "s16le", "-ar"]);
+        // Silence first, for a sound that starts after the pictures.
+        command.args(["-af", "aresample=first_pts=0", "-f", "s16le", "-ar"]);
         command.arg(SAMPLE_RATE.to_string());
         command.arg("-ac").arg(CHANNELS.to_string()).arg("pipe:1");
         let shared = playback.shared.clone();
@@ -202,24 +208,11 @@ impl Playback {
         moving: bool,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        let mut command = decoding(source, from);
-        command.args(["-map", "0:V:0", "-an", "-sn", "-dn"]);
-        // Square pixels, no larger than `SIDE`, at a steady rate.
-        command.arg("-vf").arg(format!(
-            "scale=w='if(gt(sar,0),iw*sar,iw)':h=ih,\
-             scale=w='min({SIDE},iw)':h='min({SIDE},ih)':force_original_aspect_ratio=decrease,\
-             fps={RATE},format=rgb24"
-        ));
-        if !moving {
-            command.args(["-frames:v", "1"]);
-        }
-        // Each picture says its size, which turning a video changes.
-        command.args(["-f", "image2pipe", "-c:v", "ppm", "pipe:1"]);
         let shared = Arc::new(Shared::default());
         let (sender, pictures) = sync_channel(WAITING);
-        let reader = shared.clone();
+        let (reader, read) = (shared.clone(), source.clone());
         thread::spawn(move || {
-            read_pictures(&reader, command, &sender, from, &wake);
+            read_pictures(&reader, &read, from, moving, &sender, &wake);
             drop(sender);
             wake();
         });
@@ -227,7 +220,7 @@ impl Playback {
             shared,
             pictures,
             next: None,
-            shown: 0,
+            asked: Instant::now(),
             from,
             duration: source.info.duration,
             moving,
@@ -246,7 +239,7 @@ impl Playback {
         loop {
             if self.next.is_none() {
                 match self.pictures.try_recv() {
-                    Ok(Decoded::Picture(picture)) => self.next = Some(picture),
+                    Ok(Decoded::Picture(index, picture)) => self.next = Some((index, picture)),
                     Ok(Decoded::Failed) => {
                         self.state = State::Failed;
                         return None;
@@ -258,15 +251,17 @@ impl Playback {
                     }
                 }
             }
-            let due = self.from + FRAME * self.shown;
-            if self.moving && due > now {
+            let early = |&(index, _): &(u32, Frame)| self.from + FRAME * index > now;
+            if self.moving && self.next.as_ref().is_some_and(early) {
                 break;
             }
-            newest = self.next.take();
-            self.shown += 1;
+            newest = self.next.take().map(|(_, picture)| picture);
         }
         if newest.is_some() {
             self.state = State::Playing;
+        } else if self.state == State::Loading && self.asked.elapsed() > PATIENCE {
+            self.state = State::Failed;
+            return None;
         }
         // The sound may go on after the last picture.
         if over && self.shared.sound_over.load(Ordering::Acquire) {
@@ -325,39 +320,103 @@ fn decoding(source: &Source, from: Duration) -> Command {
     command
 }
 
-fn read_pictures(
-    shared: &Shared,
-    command: Command,
-    sender: &SyncSender<Decoded>,
-    from: Duration,
-    wake: &impl Fn(),
-) {
+/// An ffmpeg that gives the pictures from `from` on, or only the first.
+fn showing(source: &Source, from: Duration, one: bool) -> Command {
+    let mut command = decoding(source, from);
+    command.args(["-map", "0:V:0", "-an", "-sn", "-dn"]);
+    // Square pixels, no side longer than `SIDE`, at a steady rate. In one
+    // step: an odd shape would make a huge picture on the way.
+    let shape = "if(gt(sar,0),sar,1)";
+    let fit = format!("min(1,min({SIDE}/(iw*{shape}),{SIDE}/ih))");
+    command.arg("-vf").arg(format!(
+        "scale=w='max(1,round(iw*{shape}*{fit}))':h='max(1,round(ih*{fit}))',\
+         fps={RATE}:start_time=0,format=rgb24"
+    ));
+    if one {
+        command.args(["-frames:v", "1"]);
+    }
+    // Each picture says its size, which turning a video changes.
+    command.args(["-f", "image2pipe", "-c:v", "ppm", "pipe:1"]);
+    command
+}
+
+/// Runs `command`, handing over its pictures until `take` wants no more; `false`
+/// when it failed.
+fn each_picture(shared: &Shared, command: Command, mut take: impl FnMut(Frame) -> bool) -> bool {
     let Ok((child, output)) = shared.spawn(command) else {
-        let _ = sender.send(Decoded::Failed);
-        return;
+        return false;
     };
     let mut output = BufReader::new(output);
-    let mut count = 0_u32;
     while let Ok(Some(picture)) = read_picture(&mut output) {
-        shared.started.get_or_init(Instant::now);
-        if sender.send(Decoded::Picture(picture)).is_err() {
+        if !take(picture) {
             break;
         }
+    }
+    drop(output);
+    shared.succeeded(child)
+}
+
+fn read_pictures(
+    shared: &Shared,
+    source: &Source,
+    from: Duration,
+    moving: bool,
+    sender: &SyncSender<Decoded>,
+    wake: &impl Fn(),
+) {
+    let mut count = 0_u32;
+    // The latest one left behind.
+    let mut left = None;
+    let succeeded = each_picture(shared, showing(source, from, !moving), |picture| {
+        let started = *shared.started.get_or_init(Instant::now);
+        let mut message = Decoded::Picture(count, picture);
+        left = loop {
+            match sender.try_send(message) {
+                Ok(()) => break None,
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(back)) => {
+                    if shared.stopped() {
+                        return false;
+                    }
+                    // Nobody takes them: one whose time has gone is left
+                    // behind, so that ffmpeg keeps up with the clock.
+                    if started.elapsed() > FRAME * (count + 1) {
+                        break Some(back);
+                    }
+                    message = back;
+                    thread::sleep(TICK);
+                }
+            }
+        };
         if count == 0 {
             wake();
         }
         count += 1;
+        true
+    });
+    if let Some(last) = left {
+        // It is where the video stays.
+        let _ = sender.send(last);
     }
-    drop(output);
-    let succeeded = shared.succeeded(child);
     if count > 0 {
         return;
     }
-    // None at all: it could not be decoded, unless `from` is past the last one.
     if !succeeded || from.is_zero() {
         let _ = sender.send(Decoded::Failed);
-    } else {
-        shared.started.get_or_init(Instant::now);
+        return;
+    }
+    // Nothing from there on, as when the sound goes on longer: the last picture.
+    shared.started.get_or_init(Instant::now);
+    for earlier in [from.saturating_sub(BACK), Duration::ZERO] {
+        let mut last = None;
+        each_picture(shared, showing(source, earlier, false), |picture| {
+            last = Some(picture);
+            true
+        });
+        if let Some(picture) = last {
+            let _ = sender.send(Decoded::Picture(0, picture));
+            return;
+        }
     }
 }
 

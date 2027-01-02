@@ -244,6 +244,13 @@ impl Videos {
         self.volume.get()
     }
 
+    #[cfg(test)]
+    pub(crate) fn forget_length(&mut self) {
+        if let Some(Stage::Ready(ready)) = self.shown.as_mut().map(|shown| &mut shown.stage) {
+            ready.source.info.duration = Duration::ZERO;
+        }
+    }
+
     /// Draws the viewer over everything else; call it after the rest.
     pub(crate) fn show(&mut self, ctx: &Context, saves: &mut Saves) {
         if self.shown.is_none() {
@@ -354,7 +361,8 @@ impl Videos {
             State::Failed => shown.stage = Stage::Failed(Problem::CannotPlay),
             State::Ended => {
                 if ready.playing {
-                    ready.at = playback.position();
+                    // Zero for a length nobody knows: played again from the start.
+                    ready.at = ready.source.info.duration;
                     ready.playing = false;
                 }
                 ready.playback = None;
@@ -403,7 +411,11 @@ impl Videos {
         if ready.playing {
             ready.at = ready.position();
             ready.playing = false;
-            ready.playback = None;
+            // Without a picture yet, one is read to have something to show.
+            ready.playback = ready
+                .texture
+                .is_none()
+                .then(|| still(ctx, &ready.source, ready.at));
         } else {
             // At the end: from the start, not nothing.
             let duration = ready.source.info.duration;
@@ -429,12 +441,7 @@ impl Videos {
         ready.playback = Some(if ready.playing {
             play(ctx, &ready.source, ready.at, &self.volume, &self.output)
         } else {
-            let ctx = ctx.clone();
-            // A little before the end, there is still a picture.
-            let last = duration.saturating_sub(FRAME * 2);
-            Playback::still(&ready.source, ready.at.min(last), move || {
-                ctx.request_repaint();
-            })
+            still(ctx, &ready.source, ready.at)
         });
         ctx.request_repaint();
     }
@@ -468,6 +475,12 @@ fn play(
     Playback::play(source, from, volume.clone(), output.clone(), move || {
         ctx.request_repaint();
     })
+}
+
+/// Reads the picture of a position, to show it while paused.
+fn still(ctx: &Context, source: &Source, at: Duration) -> Playback {
+    let ctx = ctx.clone();
+    Playback::still(source, at, move || ctx.request_repaint())
 }
 
 /// What is asked of the viewer.
