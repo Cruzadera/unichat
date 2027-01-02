@@ -16,6 +16,7 @@ unichat-audio = { path = "crates/unichat-audio" }
 unichat-core = { path = "crates/unichat-core" }
 unichat-matrix = { path = "crates/unichat-matrix" }
 unichat-store = { path = "crates/unichat-store" }
+unichat-video = { path = "crates/unichat-video" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

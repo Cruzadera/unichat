@@ -4441,6 +4441,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "unichat-video"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
+ "unichat-audio",
+]
+
+[[package]]
 name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
