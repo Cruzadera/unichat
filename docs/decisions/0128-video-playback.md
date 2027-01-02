@@ -29,6 +29,7 @@ Rejected: GStreamer linked into UniChat gives clock and seeking done, but adds `
 - Each resume or seek takes the time ffmpeg needs to start.
 - A cut or damaged file stops where its data ends, with no message: ffmpeg ends without an error, and being stricter would refuse videos that play.
 - A length the header does not say is measured by going through the file without decoding it.
+- Silence in the middle of a sound track is skipped, so what follows it is heard early.
 - A few bytes can claim an 8K picture, for which ffmpeg takes about 1 GB while it reads it.
 - A video with no picture after 20 seconds is reported.
 - `ffmpeg` runs as the user, without a sandbox.
