@@ -2114,3 +2114,110 @@ fn a_forward_the_network_refuses_is_reported() {
         }
     );
 }
+
+/// `content` as the Telegram bridge writes a channel post: it starts with the
+/// channel's name.
+fn channel_post(mut content: Value) -> Value {
+    content["format"] = json!("org.matrix.custom.html");
+    content["com.beeper.per_message_profile"] =
+        json!({"id": "1", "displayname": "News", "has_fallback": true});
+    content
+}
+
+const NAMED: &str = "<strong data-mx-profile-fallback>News: </strong>";
+
+/// What an edited message that now shows `body` is forwarded as.
+fn edited(content: Value, body: &str) -> Value {
+    let mut message = shown("$f", body);
+    message.edited = true;
+    forwarded("m.room.message", content, message)
+}
+
+#[test]
+fn a_channel_post_is_forwarded_without_the_name_its_bridge_put_first() {
+    let text = channel_post(json!({"msgtype": "m.text", "body": "News: Hello",
+        "formatted_body": format!("{NAMED}Hello")}));
+    let sent = forwarded("m.room.message", text.clone(), shown("$f", "News: Hello"));
+    assert_eq!(
+        (&sent["body"], &sent["formatted_body"]),
+        (&json!("Hello"), &json!("Hello"))
+    );
+    assert!(!sent.to_string().contains("News"), "{sent}");
+    assert_eq!(edited(text, "News: Bye")["body"], "Bye");
+
+    let photo = channel_post(json!({"msgtype": "m.image", "body": "News: ",
+        "filename": "image.jpg", "url": "mxc://synthetic.test/a", "formatted_body": NAMED}));
+    let sent = forwarded("m.room.message", photo, shown("$f", ""));
+    assert_eq!(sent["body"], "image.jpg");
+    assert!(!sent.to_string().contains("News"), "{sent}");
+
+    // One the channel had itself forwarded: the bridge wraps the name too.
+    let passed_on = channel_post(json!({"msgtype": "m.text",
+        "body": "Forwarded message from Sam\n\n> News: Hi",
+        "formatted_body": format!("Forwarded message from <b>Sam</b><br><blockquote data-telegram-forward>{NAMED}Hi</blockquote>")}));
+    let sent = forwarded("m.room.message", passed_on, shown("$f", ""));
+    assert_eq!(
+        (&sent["body"], &sent["formatted_body"]),
+        (&json!("Hi"), &json!("Hi"))
+    );
+}
+
+#[test]
+fn what_a_telegram_message_quotes_stays_in_its_conversation() {
+    let reply = |body: &str, formatted: &str| {
+        json!({"msgtype": "m.text", "body": body, "format": "org.matrix.custom.html",
+               "formatted_body": formatted})
+    };
+    let cases = [
+        // Part of a message of the same chat, with a quote of its own.
+        reply(
+            "I agree",
+            "<blockquote data-telegram-partial-reply>Private <blockquote>words</blockquote></blockquote>I agree",
+        ),
+        // A message of another chat.
+        reply(
+            "In reply to Private\n\nI agree",
+            "<blockquote>In reply to <b>Private</b></blockquote>I agree",
+        ),
+        reply(
+            "In reply to Private\n\nI agree",
+            "<blockquote data-telegram-partial-reply>In reply to Private:<br>words</blockquote>I agree",
+        ),
+        reply(
+            "In reply to a story by Private\n\nI agree",
+            "<blockquote>In reply to a story by Private</blockquote>I agree",
+        ),
+    ];
+    for content in cases {
+        let body = content["body"].as_str().unwrap().to_owned();
+        let sent = forwarded("m.room.message", content, shown("$f", &body));
+        assert_eq!(
+            (&sent["body"], &sent["formatted_body"]),
+            (&json!("I agree"), &json!("I agree"))
+        );
+    }
+
+    let text = reply(
+        "In reply to Private\n\nNo",
+        "<blockquote>In reply to Private</blockquote>No",
+    );
+    assert_eq!(
+        edited(text, "In reply to Private\n\nNever")["body"],
+        "Never"
+    );
+
+    let photo = json!({"msgtype": "m.image", "body": "In reply to Private", "filename": "a.jpg",
+        "url": "mxc://synthetic.test/a", "format": "org.matrix.custom.html",
+        "formatted_body": "<blockquote>In reply to Private</blockquote>"});
+    let sent = forwarded("m.room.message", photo, shown("$f", ""));
+    assert_eq!(sent["body"], "a.jpg");
+    assert_eq!(sent["formatted_body"], Value::Null);
+
+    // A quote someone wrote.
+    let written = reply(
+        "> In reply to all of you",
+        "<blockquote>In reply to all of you</blockquote>",
+    );
+    let sent = forwarded("m.room.message", written.clone(), shown("$f", ""));
+    assert_eq!(sent["formatted_body"], written["formatted_body"]);
+}

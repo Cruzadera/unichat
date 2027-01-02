@@ -21,7 +21,7 @@ Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --loc
 ## Tasks
 
 - T1 (S3, S4, S5, S7, S9; inline): core port, Matrix adapter, fake homeserver, contract tests. Status: done, `ecfb71f`; 7 contract tests red, then green.
-- T2 (S1, S2, S6, S7, S8; inline): "Forward" action, picker, failure notice, app tests, README and CHANGELOG. Status: done; 8 app tests red, then green.
+- T2 (S1, S2, S6, S7, S8; inline): "Forward" action, picker, failure notice, app tests, README and CHANGELOG. Status: done, `5ab05b4`; 8 app tests red, then green. Verification fixes (L7) are in the commit after it.
 
 Both inline: T2 builds on the port of T1, so they are not independent units.
 
@@ -33,3 +33,4 @@ Both inline: T2 builds on the port of T1, so they are not independent units.
 - L4: the backend answers a send before the network takes it; a refusal arrives as `com.beeper.message_send_status` and is reported for forwards too.
 - L5 (2027-01-02, T1+T2): `cargo test --workspace --locked` passes; `cargo fmt` and `cargo clippy -D warnings` pass in a `rust:1.98` container (not installed on the host). Dialog, notice and menu checked in a rendered screenshot of synthetic data, wide and narrow. One video test failed once under load and passed on rerun.
 - L6: not verified against a real backend, bridge or account. Limits are in the README: Telegram protected chats are not detected.
+- L7 (2027-01-02): independent verification found two leaks (S3, S5): the channel name and what the Telegram bridge quotes travelled with the copy. Both fixed in `forward.rs`, with 2 contract tests red then green; recheck passed. Also corrected in the README: WhatsApp view-once files, if one ever arrives, are not detectable; Telegram polls arrive as text and are forwardable. Risk: none of the high-risk list (new trait method and event are internal to the workspace).

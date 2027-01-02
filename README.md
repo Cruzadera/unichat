@@ -96,7 +96,9 @@ Limits:
 - WhatsApp shows it as forwarded. Telegram shows it as a new message: its bridge has no way to say otherwise.
 - Files are not uploaded to the backend again, but the network may recompress a photo or a video, as with any you send.
 - An edited message goes with its current text, without bold, italics or links behind other words.
-- One message at a time. Polls and messages to be seen once cannot be forwarded.
+- The copy is what the message says: what it answered or quoted from Telegram stays behind, and so does the name put before a channel's post.
+- One message at a time. WhatsApp polls cannot be forwarded; Telegram polls arrive as text and are forwarded as text.
+- Telegram's messages to be seen once never reach UniChat. WhatsApp normally keeps its own on the phone, but if the file of one did arrive, UniChat could not tell and would let you forward it.
 - A Telegram chat that forbids forwarding is not detected, so its messages can still be forwarded from UniChat.
 - Not tried yet against a real backend or account.
 
