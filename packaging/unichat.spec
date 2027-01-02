@@ -52,6 +52,9 @@ Recommends:     xdg-utils
 Recommends:     pulseaudio-utils
 Recommends:     pipewire-utils
 Recommends:     sound-theme-freedesktop
+# Videos are read by ffmpeg, whichever package has it.
+Recommends:     /usr/bin/ffmpeg
+Recommends:     /usr/bin/ffprobe
 Recommends:     xdg-desktop-portal
 Recommends:     gnome-keyring
 

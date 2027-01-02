@@ -25,7 +25,7 @@ Assumptions (not asked by the issue):
 
 - [x] T1 · S1 S2 S4 S5 S7 · inline · crate `unichat-video`: probe, frames, sound, seek, volume through the system's ffmpeg; CI installs ffmpeg (waits for the owner's review of `ci.yml`). RED 9 failed, GREEN 9 passed; clippy and fmt clean.
 - [x] T2 · S1-S6 · inline · app: the video viewer, its controls, full screen, errors, download. RED 7 failed, GREEN 7 passed; workspace suite, clippy and fmt clean; headless render checked, wide and narrow.
-- [ ] T3 · S7 · inline · packaging, decision and license records, README, CHANGELOG.
+- [x] T3 · S7 · inline · packaging (RPM recommends ffmpeg), decision 0128, license note, README, CHANGELOG. Stock Fedora 45 `ffmpeg-free` in a container read 90 of 90 pictures of H.264 baseline and High with B-frames; no HEVC decoder there.
 
 ## Log
 

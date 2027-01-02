@@ -48,6 +48,10 @@ The MPL-2.0 is a copyleft of each file: UniChat stays MIT, and the license text 
 
 `libopus`, BSD-3-Clause, is compiled into UniChat from the sources in the `opusic-sys` crate; its notice goes in the same file.
 
+## Playing videos with ffmpeg
+
+Added on 2027-01-02 (#128), for [decision 0128](decisions/0128-video-playback.md). UniChat runs the `ffmpeg` and `ffprobe` that the system has, as separate programs, and talks to them through their arguments and pipes. It does not link FFmpeg, include it or distribute it: the RPM only recommends it, and the AppImage takes the host's. So FFmpeg's terms, and the patent terms of the codecs it carries, stay with whoever installs it. This is our reading, not legal advice.
+
 ## Bundling the AGPL-3.0 backend
 
 Added on 2026-12-28 (#104), for [decision 0104](decisions/0104-own-backend.md). It replaces the TuiMessenger boundary above where they differ: from 0.2.0 the package includes the backend, built from its own repository. This is our reading of the license text, not legal advice.
