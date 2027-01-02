@@ -56,6 +56,20 @@ pub(crate) const SEND: Icon = &[Part::Closed(&[
 
 pub(crate) const PLAY: Icon = &[Part::Closed(&[(7.0, 4.0), (20.0, 12.0), (7.0, 20.0)])];
 
+pub(crate) const FULL_SCREEN: Icon = &[
+    Part::Line(&[(4.0, 9.0), (4.0, 4.0), (9.0, 4.0)]),
+    Part::Line(&[(15.0, 4.0), (20.0, 4.0), (20.0, 9.0)]),
+    Part::Line(&[(20.0, 15.0), (20.0, 20.0), (15.0, 20.0)]),
+    Part::Line(&[(9.0, 20.0), (4.0, 20.0), (4.0, 15.0)]),
+];
+
+pub(crate) const LEAVE_FULL_SCREEN: Icon = &[
+    Part::Line(&[(9.0, 4.0), (9.0, 9.0), (4.0, 9.0)]),
+    Part::Line(&[(20.0, 9.0), (15.0, 9.0), (15.0, 4.0)]),
+    Part::Line(&[(15.0, 20.0), (15.0, 15.0), (20.0, 15.0)]),
+    Part::Line(&[(4.0, 15.0), (9.0, 15.0), (9.0, 20.0)]),
+];
+
 pub(crate) const PAUSE: Icon = &[
     Part::Line(&[(8.0, 5.0), (8.0, 19.0)]),
     Part::Line(&[(16.0, 5.0), (16.0, 19.0)]),

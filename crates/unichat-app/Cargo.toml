@@ -25,6 +25,7 @@ unichat-audio.workspace = true
 unichat-core.workspace = true
 unichat-matrix.workspace = true
 unichat-store.workspace = true
+unichat-video.workspace = true
 # glow avoids the larger wgpu dependency.
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "x11"] }
 # Every fastframe crate must come from the same release tag.

@@ -39,6 +39,8 @@ pub(crate) struct TimelineView {
     pub(crate) timeline: Timeline,
     /// The attachment clicked, for the application to open.
     pub(crate) opening_file: Option<(Message, Attachment)>,
+    /// The video clicked, for the application to play.
+    pub(crate) watching: Option<(Message, Attachment)>,
     /// The image clicked, for the application to preview.
     pub(crate) viewing: Option<(Message, Attachment)>,
     /// An attachment to save.
@@ -72,6 +74,7 @@ impl TimelineView {
         Self {
             timeline: Timeline::new(conversation),
             opening_file: None,
+            watching: None,
             viewing: None,
             downloading: None,
             listening: None,
@@ -385,6 +388,9 @@ impl TimelineView {
                 }
                 Some(Clicked::Download(attachment)) => {
                     self.downloading = Some((message.clone(), attachment));
+                }
+                Some(Clicked::Play(attachment)) => {
+                    self.watching = Some((message.clone(), attachment));
                 }
                 Some(Clicked::View(attachment)) => {
                     self.viewing = Some((message.clone(), attachment));

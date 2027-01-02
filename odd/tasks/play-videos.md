@@ -24,7 +24,7 @@ Assumptions (not asked by the issue):
 ## Tasks
 
 - [x] T1 · S1 S2 S4 S5 S7 · inline · crate `unichat-video`: probe, frames, sound, seek, volume through the system's ffmpeg; CI installs ffmpeg (waits for the owner's review of `ci.yml`). RED 9 failed, GREEN 9 passed; clippy and fmt clean.
-- [ ] T2 · S1-S6 · inline · app: the video viewer, its controls, full screen, errors, download.
+- [x] T2 · S1-S6 · inline · app: the video viewer, its controls, full screen, errors, download. RED 7 failed, GREEN 7 passed; workspace suite, clippy and fmt clean; headless render checked, wide and narrow.
 - [ ] T3 · S7 · inline · packaging, decision and license records, README, CHANGELOG.
 
 ## Log

@@ -41,6 +41,7 @@ mod time;
 mod timeline_view;
 mod tray;
 mod typing;
+mod video;
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
 

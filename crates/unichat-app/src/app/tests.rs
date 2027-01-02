@@ -21,6 +21,7 @@ use super::*;
 use crate::{settings::Settings, synthetic::SyntheticBackend, time};
 
 mod audio;
+mod video;
 
 /// Counts what the interface asks of the backend.
 struct Recording {
@@ -2304,7 +2305,7 @@ fn file(id: &str, kind: AttachmentKind, name: &str, preview: Option<&str>) -> At
 }
 
 #[test]
-fn a_document_or_video_is_downloaded_once_and_handed_to_the_desktop() {
+fn a_document_is_downloaded_once_and_handed_to_the_desktop() {
     let directory = scratch("attachments");
     let (mut window, backend) = scripted();
     let opened = Opened::default();
@@ -2316,6 +2317,7 @@ fn a_document_or_video_is_downloaded_once_and_handed_to_the_desktop() {
     history[1].attachments = vec![file("clip", AttachmentKind::Video, "a.mp4", Some("still"))];
     backend.answer(&mut window, "1", None, history, None);
     let asked = format!("{:?}", backend.requests());
+    // Only the picture of the video is asked for without being clicked.
     assert!(asked.contains("still") && !asked.contains("doc") && !asked.contains("clip"));
 
     let card = "Open notes.pdf, File · 2 KB";
@@ -2345,15 +2347,6 @@ fn a_document_or_video_is_downloaded_once_and_handed_to_the_desktop() {
     window.run();
     until(&mut window, 2);
     assert_eq!(backend.requests().len(), before);
-
-    window.get_by_label("Open video: a.mp4").click();
-    window.run();
-    let failed = DomainEvent::MediaFailed {
-        attachment: AttachmentId::new("clip"),
-        error: BackendError::Unavailable("gone".into()),
-    };
-    assert!(format!("{:?}", backend.requests()).contains("clip"));
-    backend.emit(&mut window, failed);
 
     backend.emit(&mut window, changed(1, "r", ChangeKind::Removal));
     assert!(!path.exists());
