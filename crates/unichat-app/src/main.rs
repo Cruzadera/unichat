@@ -12,6 +12,7 @@ mod connect;
 mod emoji;
 mod empty;
 mod files;
+mod forwarding;
 mod header;
 mod icons;
 mod images;

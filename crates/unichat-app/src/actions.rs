@@ -13,6 +13,7 @@ const BESIDE: f32 = 26.0;
 
 pub(crate) enum Action {
     Reply,
+    Forward,
     Edit,
     React(&'static str),
     PickEmoji(Pos2),
@@ -31,6 +32,10 @@ pub(crate) fn menu(
         ui.separator();
         if ui.button("Reply").clicked() {
             *action = Some(Action::Reply);
+            ui.close();
+        }
+        if ui.button("Forward").clicked() {
+            *action = Some(Action::Forward);
             ui.close();
         }
         if editable && ui.button("Edit").clicked() {
@@ -114,7 +119,10 @@ pub(crate) fn beside(
     if button(ui, 1.0, "↩️", "Reply to this message").clicked() {
         *action = Some(Action::Reply);
     }
-    if editable && button(ui, 2.0, "✏️", "Edit this message").clicked() {
+    if button(ui, 2.0, "➡️", "Forward this message").clicked() {
+        *action = Some(Action::Forward);
+    }
+    if editable && button(ui, 3.0, "✏️", "Edit this message").clicked() {
         *action = Some(Action::Edit);
     }
     Popup::from_toggle_button_response(&react)

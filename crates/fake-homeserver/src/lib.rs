@@ -46,6 +46,8 @@ struct Shared {
     logins: Mutex<Vec<Value>>,
     logouts: Mutex<u32>,
     sent: Mutex<Vec<(String, String, Value)>>,
+    /// The events that can be asked for one by one, by room and id.
+    events: Mutex<HashMap<(String, String), Value>>,
     refuse_sends: Mutex<bool>,
     hold_sends: Mutex<bool>,
     hold_logouts: Mutex<bool>,
@@ -80,6 +82,7 @@ impl Homeserver {
             .route("/_matrix/client/v3/logout", post(logout))
             .route("/_matrix/client/v3/sync", get(sync))
             .route("/_matrix/client/v3/rooms/{room}/messages", get(messages))
+            .route("/_matrix/client/v3/rooms/{room}/event/{event}", get(event))
             .route(
                 "/_matrix/client/v3/rooms/{room}/send/{kind}/{txn}",
                 put(send),
@@ -239,6 +242,13 @@ impl Homeserver {
             .lock()
             .unwrap()
             .insert(media.into(), bytes);
+    }
+
+    /// What the room answers when asked for the event by its id.
+    pub fn set_event(&self, room: &str, event: Value) {
+        let id = event["event_id"].as_str().unwrap_or_default().to_owned();
+        let mut events = self.shared.events.lock().unwrap();
+        events.insert((room.into(), id), event);
     }
 
     pub fn sent(&self) -> Vec<(String, String, Value)> {
@@ -425,6 +435,20 @@ fn page(shared: &Shared, room: &str, query: &HashMap<String, String>) -> Value {
         answer["end"] = json!(start.to_string());
     }
     answer
+}
+
+async fn event(
+    State(shared): State<Arc<Shared>>,
+    Path((room, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !authorized(&headers) {
+        return error(StatusCode::UNAUTHORIZED, "M_UNKNOWN_TOKEN");
+    }
+    match shared.events.lock().unwrap().get(&(room, id)) {
+        Some(event) => Json(event.clone()).into_response(),
+        None => error(StatusCode::NOT_FOUND, "M_NOT_FOUND"),
+    }
 }
 
 async fn send(

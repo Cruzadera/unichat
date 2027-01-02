@@ -857,8 +857,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use unichat_core::{
-        AttachmentId, BackendError, ConversationId, EventSink, Mention, MessageId, PageToken,
-        Upload,
+        AttachmentId, BackendError, ConversationId, EventSink, Mention, Message, MessageId,
+        PageToken, Upload,
     };
 
     use super::*;
@@ -872,6 +872,9 @@ mod tests {
 
     impl MessagingBackend for Asking {
         fn start(&self, _: Arc<dyn EventSink>) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn forward(&self, _: &Message, _: &ConversationId) -> Result<(), BackendError> {
             Ok(())
         }
         fn send_text(

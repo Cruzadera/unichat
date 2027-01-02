@@ -21,7 +21,7 @@ const ALL: &str = "All";
 const CHIP_HEIGHT: f32 = 28.0;
 const DIALOG_WIDTH: f32 = 420.0;
 /// The height of a chat in the dialog.
-const CHAT_ROW: f32 = 38.0;
+pub(crate) const CHAT_ROW: f32 = 38.0;
 
 pub(crate) struct ProfileBar {
     /// `None` keeps them for this run only.
@@ -489,7 +489,7 @@ fn name_field(ui: &mut Ui, value: &mut String) {
 
 /// The conversations that match the search, each with its checkbox. Only those
 /// on screen are drawn.
-fn chat_list(
+pub(crate) fn chat_list(
     ui: &mut Ui,
     found: &[&Conversation],
     chosen: &mut Vec<ConversationId>,

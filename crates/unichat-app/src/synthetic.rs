@@ -512,6 +512,29 @@ impl MessagingBackend for SyntheticBackend {
         Ok(())
     }
 
+    fn forward(&self, message: &Message, to: &ConversationId) -> Result<(), BackendError> {
+        let sink = self.sink.lock().unwrap_or_else(PoisonError::into_inner);
+        let sink = sink
+            .as_ref()
+            .ok_or_else(|| BackendError::Unavailable("not started".into()))?;
+        self.conversation(to)?;
+        let number = self.sent.fetch_add(1, Ordering::Relaxed);
+        sink.emit(DomainEvent::MessageReceived(Message {
+            id: MessageId::new(format!("synthetic-sent-{number}")),
+            conversation_id: to.clone(),
+            sender: ContactId::new(OWNER),
+            sender_name: "Synthetic owner".into(),
+            outgoing: true,
+            for_owner: false,
+            sent_at: now(),
+            reactions: Vec::new(),
+            reply: None,
+            edited: false,
+            ..message.clone()
+        }));
+        Ok(())
+    }
+
     fn edit_text(
         &self,
         conversation: &ConversationId,

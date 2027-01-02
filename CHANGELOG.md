@@ -6,6 +6,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 
 ### Added
 
+- Forward a message from its menu or the button beside it: choose one or more chats, searching by name, and it is sent to each, also between WhatsApp and Telegram. Files go without being saved first, WhatsApp marks the copy as forwarded, and UniChat names each chat that did not get it.
 - Videos play inside UniChat, with sound, play and pause, seeking, volume and full screen, and no other application is opened. It needs `ffmpeg`, which the Fedora package now recommends; with Fedora's own, HEVC videos cannot be played and can still be downloaded.
 - A light theme. **Theme** in Settings is **System**, **Light** or **Dark**; System, the default, follows your desktop, so on a light desktop UniChat is now light.
 - Voice notes and audio play in their message, with play and pause, a progress line you can move, and 1x, 1.5x and 2x. One plays at a time, and no other application is opened. The Fedora package now recommends `pulseaudio-utils` for it.

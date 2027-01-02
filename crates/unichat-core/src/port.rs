@@ -48,6 +48,12 @@ pub trait MessagingBackend: Send + Sync {
     fn send_file(&self, conversation: &ConversationId, upload: &Upload)
     -> Result<(), BackendError>;
 
+    /// Queues a copy of `message` for the conversation `to`, said to be
+    /// forwarded where the network can. Its attachments are not uploaded again.
+    /// The copy comes back as [`DomainEvent::MessageReceived`]; one that does
+    /// not arrive, as [`DomainEvent::ForwardFailed`].
+    fn forward(&self, message: &Message, to: &ConversationId) -> Result<(), BackendError>;
+
     /// Queues the text that replaces the one of a message of the owner. It
     /// comes back as a change to it; one that could not be made, as
     /// [`DomainEvent::EditFailed`]. A network may refuse it after the change
@@ -236,6 +242,11 @@ pub enum DomainEvent {
         /// The text it was to have.
         body: String,
         mentions: Vec<Mention>,
+        error: BackendError,
+    },
+    /// A forwarded message did not reach `conversation_id`. It is not retried.
+    ForwardFailed {
+        conversation_id: ConversationId,
         error: BackendError,
     },
     FileSent {

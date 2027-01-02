@@ -16,12 +16,13 @@ use tokio::{
 };
 use unichat_core::{
     AttachmentId, BackendError, ConnectionState, ConversationId, DomainEvent, EventSink,
-    LoginAttempt, Mention, MessageId, MessagingBackend, PageToken, Secret, Timestamp, Upload,
+    LoginAttempt, Mention, Message, MessageId, MessagingBackend, PageToken, Secret, Timestamp,
+    Upload,
 };
 
 use crate::{
     api::{ApiError, Client, SyncResponse},
-    history, mention,
+    forward, history, mention,
     provisioning::{self, Answer, Login, Request},
     room::Room,
     session::Session,
@@ -125,6 +126,13 @@ enum What {
         emoji: String,
     },
     Removal(MessageId),
+    /// A copy of a message of the conversation `from`.
+    Forward {
+        from: ConversationId,
+        message: MessageId,
+        /// The text it shows, when it was edited.
+        edited: Option<String>,
+    },
 }
 
 /// Marks and typing notices have their own queue: they keep their order and
@@ -282,6 +290,17 @@ impl MessagingBackend for MatrixBackend {
             reply_to: reply_to.cloned(),
         };
         self.send(conversation, what)
+    }
+
+    fn forward(&self, message: &Message, to: &ConversationId) -> Result<(), BackendError> {
+        // A location's text is not what it shares.
+        let edited = message.edited && message.location.is_none();
+        let what = What::Forward {
+            from: message.conversation_id.clone(),
+            message: message.id.clone(),
+            edited: edited.then(|| message.body.clone()),
+        };
+        self.send(to, what)
     }
 
     fn edit_text(
@@ -662,6 +681,10 @@ async fn send_texts(
                 conversation_id,
                 error,
             },
+            What::Forward { .. } => DomainEvent::ForwardFailed {
+                conversation_id,
+                error,
+            },
         });
     };
     // The server drops a repeated transaction, so they must differ between runs.
@@ -738,6 +761,15 @@ async fn deliver(client: &Client, sent: &Sent, transaction: &str) -> Result<(), 
                 .await
         }
         What::Removal(reaction) => client.redact(room, reaction.as_str(), transaction).await,
+        What::Forward {
+            from,
+            message,
+            edited,
+        } => {
+            let event = client.event(from.as_str(), message.as_str()).await?;
+            let (kind, content) = forward::copy(&event, edited.as_deref())?;
+            client.send_event(room, kind, transaction, &content).await
+        }
     }
 }
 
