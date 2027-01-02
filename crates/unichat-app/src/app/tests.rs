@@ -30,6 +30,11 @@ struct Recording {
 }
 
 impl MessagingBackend for Recording {
+    fn forward(&self, message: &Message, to: &ConversationId) -> Result<(), BackendError> {
+        self.calls.lock().unwrap().push("forward");
+        self.inner.forward(message, to)
+    }
+
     fn send_file(&self, id: &ConversationId, upload: &Upload) -> Result<(), BackendError> {
         self.calls.lock().unwrap().push("send_file");
         self.inner.send_file(id, upload)
@@ -309,6 +314,16 @@ struct Scripted {
 type Asked = (String, Option<String>);
 
 impl MessagingBackend for Scripted {
+    fn forward(&self, message: &Message, to: &ConversationId) -> Result<(), BackendError> {
+        let said = &message.body;
+        let request = format!("{to}: forward {} {said:?}", message.id);
+        self.requests.lock().unwrap().push(request);
+        if *self.refuses.lock().unwrap() {
+            return Err(BackendError::Rejected("refused".into()));
+        }
+        Ok(())
+    }
+
     fn send_file(&self, id: &ConversationId, upload: &Upload) -> Result<(), BackendError> {
         let request = format!(
             "{id}: file {} captioned {:?}",

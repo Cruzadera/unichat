@@ -6,6 +6,7 @@
 
 mod api;
 mod backend;
+mod forward;
 mod history;
 mod html;
 mod location;

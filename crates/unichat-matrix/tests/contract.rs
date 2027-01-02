@@ -11,7 +11,7 @@ use unichat_core::{
     AttachmentId, AttachmentKind, BackendError, Change, ChangeKind,
     ConnectionState::{Connected, Connecting, Disconnected, SignedOut},
     ContactId, Conversation, ConversationId, DELETED_TEXT, DomainEvent, Mention, Message,
-    MessageId, MessagingBackend, Network, PageToken, Secret, UPLOAD_LIMIT, Upload,
+    MessageId, MessagingBackend, Network, PageToken, Secret, Timestamp, UPLOAD_LIMIT, Upload,
 };
 use unichat_matrix::{
     LoginError, MatrixBackend, RetryDelay, ServerInfo, Session, login, logout, server_info,
@@ -1802,4 +1802,315 @@ fn only_plain_texts_are_said_to_be_editable() {
         }
     }
     assert_eq!(texts, ["$text", "$phone"]);
+}
+
+// Forwarding
+
+const FORWARDED: &str = "org.matrix.msc4553.forwarded";
+
+/// The message `id` of the WhatsApp room as the application has it.
+fn shown(id: &str, body: &str) -> Message {
+    Message {
+        id: MessageId::new(id),
+        conversation_id: room(WA),
+        sender: ContactId::new("@maria:synthetic.test"),
+        sender_name: "María Sample".into(),
+        outgoing: false,
+        for_owner: false,
+        sent_at: Timestamp::from_millis(100),
+        body: body.into(),
+        spans: Vec::new(),
+        attachments: Vec::new(),
+        location: None,
+        reactions: Vec::new(),
+        reply: None,
+        is_text: true,
+        edited: false,
+        link_preview: None,
+        deleted: false,
+    }
+}
+
+/// Puts an event `id` of type `kind` in the WhatsApp room of `server`.
+fn kept(server: &Homeserver, id: &str, kind: &str, content: Value) {
+    server.set_event(
+        WA,
+        json!({"type": kind, "event_id": id, "sender": "@maria:synthetic.test",
+               "origin_server_ts": 100, "content": content}),
+    );
+}
+
+/// What the server was sent once there are `count` sends: the room and what.
+fn sends(server: &Homeserver, count: usize) -> Vec<(String, Value)> {
+    let until = Instant::now() + PATIENCE;
+    while server.sent().len() < count {
+        assert!(Instant::now() < until, "{:?}", server.sent());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let sent = server.sent().into_iter();
+    sent.map(|(room, _, content)| (room, content)).collect()
+}
+
+/// `content` with the mark the WhatsApp bridge reads.
+fn marked(content: Value) -> Value {
+    let mut marked = content.clone();
+    marked[FORWARDED] = json!({"content": content});
+    marked
+}
+
+/// What arrives when the event `$f` of the WhatsApp room is forwarded.
+fn forwarded(kind: &str, content: Value, message: Message) -> Value {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    kept(&server, "$f", kind, content);
+    client.backend.forward(&message, &room(TG)).unwrap();
+    sends(&server, 1).remove(0).1
+}
+
+#[test]
+fn a_text_is_forwarded_to_each_chosen_conversation_without_what_tied_it_to_its_own() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let content = json!({
+        "msgtype": "m.text",
+        "body": "> <@sam:synthetic.test> Lunch?\n\nYes, *Ana*",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "<mx-reply><blockquote>Lunch?</blockquote></mx-reply>Yes, <b>Ana</b>",
+        "m.relates_to": {"m.in_reply_to": {"event_id": "$q"}},
+        "m.mentions": {"user_ids": ["@ana:synthetic.test"]},
+        "com.beeper.disappearing_timer": {"type": "after_send", "timer": 1000},
+    });
+    kept(&server, "$f", "m.room.message", content);
+
+    let message = shown("$f", "Yes, *Ana*");
+    client.backend.forward(&message, &room(TG)).unwrap();
+    client.backend.forward(&message, &room(WA)).unwrap();
+
+    let expected = marked(json!({
+        "msgtype": "m.text",
+        "body": "Yes, *Ana*",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "Yes, <b>Ana</b>",
+        "m.mentions": {},
+    }));
+    assert_eq!(
+        sends(&server, 2),
+        vec![(TG.to_owned(), expected.clone()), (WA.to_owned(), expected)]
+    );
+}
+
+#[test]
+fn an_attachment_keeps_its_file_and_details_and_is_not_uploaded_again() {
+    let voice = json!({
+        "msgtype": "m.audio",
+        "body": "Voice message.ogg",
+        "filename": "Voice message.ogg",
+        "url": "mxc://synthetic.test/voice",
+        "info": {"mimetype": "audio/ogg", "size": 5, "duration": 2000},
+        "org.matrix.msc3245.voice": {},
+        "org.matrix.msc1767.audio": {"duration": 2000, "waveform": [1, 2]},
+    });
+    let mut expected = marked(voice.clone());
+    expected["m.mentions"] = json!({});
+    expected[FORWARDED]["content"]["m.mentions"] = json!({});
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    kept(&server, "$f", "m.room.message", voice);
+
+    let message = shown("$f", "");
+    client.backend.forward(&message, &room(TG)).unwrap();
+
+    assert_eq!(sends(&server, 1), vec![(TG.to_owned(), expected)]);
+    assert_eq!(server.uploads(), Vec::new());
+}
+
+#[test]
+fn a_sticker_is_forwarded_as_a_sticker() {
+    let sticker = json!({"body": "a cat", "url": "mxc://synthetic.test/cat",
+                         "info": {"mimetype": "image/webp"}});
+
+    let sent = forwarded("m.sticker", sticker, shown("$f", ""));
+
+    assert_eq!(sent["type"], "m.sticker");
+    assert_eq!(sent["content"]["url"], "mxc://synthetic.test/cat");
+    assert_eq!(sent["content"]["body"], "a cat");
+}
+
+#[test]
+fn a_message_that_was_forwarded_goes_on_without_the_bridge_header() {
+    let original = json!({"msgtype": "m.image", "body": "Look", "filename": "a.jpg",
+                          "url": "mxc://synthetic.test/a"});
+    // As the WhatsApp bridge writes one it received.
+    let content = json!({
+        "msgtype": "m.image", "body": "↷ Forwarded message\nLook", "filename": "a.jpg",
+        "url": "mxc://synthetic.test/a", "format": "org.matrix.custom.html",
+        "formatted_body": "<strong>↷ Forwarded message</strong><br><blockquote>Look</blockquote>",
+        FORWARDED: {"content": original},
+    });
+
+    let sent = forwarded(
+        "m.room.message",
+        content,
+        shown("$f", "↷ Forwarded message\nLook"),
+    );
+
+    let mut expected = original;
+    expected["m.mentions"] = json!({});
+    assert_eq!(sent, marked(expected));
+}
+
+#[test]
+fn a_telegram_forward_goes_on_without_its_header() {
+    let text = json!({
+        "msgtype": "m.text",
+        "body": "Forwarded message from Sam\n\n> Two\n> lines",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "Forwarded message from <b>Sam</b><br><blockquote data-telegram-forward>Two<br><blockquote>lines</blockquote></blockquote>",
+    });
+    let sent = forwarded("m.room.message", text, shown("$f", ""));
+    assert_eq!(sent["body"], "Two\nlines");
+    assert_eq!(
+        sent["formatted_body"],
+        "Two<br><blockquote>lines</blockquote>"
+    );
+
+    let photo = json!({
+        "msgtype": "m.image", "body": "Forwarded message from Sam\n\n\n> ", "filename": "a.jpg",
+        "url": "mxc://synthetic.test/a", "format": "org.matrix.custom.html",
+        "formatted_body": "Forwarded message from <b>Sam</b>",
+    });
+    let sent = forwarded("m.room.message", photo, shown("$f", ""));
+    assert_eq!(sent["body"], "a.jpg");
+    assert_eq!(sent["formatted_body"], Value::Null);
+
+    // Written by someone, not added by the bridge.
+    let written = json!({"msgtype": "m.text", "body": "Forwarded message from me"});
+    let sent = forwarded("m.room.message", written, shown("$f", ""));
+    assert_eq!(sent["body"], "Forwarded message from me");
+}
+
+#[test]
+fn an_edited_message_is_forwarded_with_the_text_it_shows() {
+    let content = json!({"msgtype": "m.text", "body": "Helo", "format": "org.matrix.custom.html",
+                         "formatted_body": "<b>Helo</b>"});
+    let mut message = shown("$f", "Hello");
+    message.edited = true;
+
+    let sent = forwarded("m.room.message", content, message);
+
+    assert_eq!(
+        sent,
+        marked(json!({"msgtype": "m.text", "body": "Hello", "m.mentions": {}}))
+    );
+
+    let photo = json!({"msgtype": "m.image", "body": "a.jpg", "url": "mxc://synthetic.test/a"});
+    let mut message = shown("$f", "A caption");
+    message.edited = true;
+    let sent = forwarded("m.room.message", photo, message);
+    assert_eq!(sent["body"], "A caption");
+    assert_eq!(sent["filename"], "a.jpg");
+}
+
+#[test]
+fn a_forward_that_cannot_be_sent_is_reported_for_each_conversation() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let refused = |reason: &str, to: &str| DomainEvent::ForwardFailed {
+        conversation_id: room(to),
+        error: BackendError::Rejected(reason.into()),
+    };
+    assert_eq!(
+        client
+            .backend
+            .forward(&shown("$f", "Hi"), &room("!gone:synthetic.test")),
+        Err(BackendError::UnknownConversation(room(
+            "!gone:synthetic.test"
+        )))
+    );
+
+    // Not on the server.
+    client
+        .backend
+        .forward(&shown("$f", "Hi"), &room(TG))
+        .unwrap();
+    assert!(matches!(
+        client.next(),
+        DomainEvent::ForwardFailed { conversation_id, .. } if conversation_id == room(TG)
+    ));
+
+    let cases = [
+        (
+            "$deleted",
+            "m.room.message",
+            json!({}),
+            "the message was deleted",
+        ),
+        (
+            "$once",
+            "m.room.message",
+            json!({"msgtype": "m.image", "body": "a.jpg", "url": "mxc://synthetic.test/a",
+                   "com.beeper.view_limited": {"type": "view_once"}}),
+            "a message to be seen once cannot be forwarded",
+        ),
+        (
+            "$poll",
+            "org.matrix.msc3381.poll.start",
+            json!({"msgtype": "m.text", "body": "Lunch?"}),
+            "this kind of message cannot be forwarded",
+        ),
+    ];
+    for (id, kind, content, reason) in cases {
+        kept(&server, id, kind, content);
+        client.backend.forward(&shown(id, "Hi"), &room(TG)).unwrap();
+        assert_eq!(client.next(), refused(reason, TG));
+    }
+    assert_eq!(server.sent(), Vec::new());
+
+    server.refuse_sends();
+    kept(
+        &server,
+        "$f",
+        "m.room.message",
+        json!({"msgtype": "m.text", "body": "Hi"}),
+    );
+    client
+        .backend
+        .forward(&shown("$f", "Hi"), &room(TG))
+        .unwrap();
+    client
+        .backend
+        .forward(&shown("$f", "Hi"), &room(WA))
+        .unwrap();
+    for to in [TG, WA] {
+        assert!(matches!(
+            client.next(),
+            DomainEvent::ForwardFailed { conversation_id, .. } if conversation_id == room(to)
+        ));
+    }
+}
+
+#[test]
+fn a_forward_the_network_refuses_is_reported() {
+    let server = Homeserver::start();
+    let client = Client::connected(&server);
+    let content = marked(json!({"msgtype": "m.text", "body": "Hi"}));
+    let mut own = related("$sent", "m.room.message", 400, content);
+    own["sender"] = json!(USER);
+    update(&server, "s2", json!({"timeline": {"events": [own]}}));
+    let closed = "you cannot write in this chat";
+    let status = status_of("$sent", "FAIL_PERMANENT", closed);
+    update(&server, "s3", json!({"timeline": {"events": [status]}}));
+
+    let failed = loop {
+        if let failed @ DomainEvent::ForwardFailed { .. } = client.next() {
+            break failed;
+        }
+    };
+    assert_eq!(
+        failed,
+        DomainEvent::ForwardFailed {
+            conversation_id: room(WA),
+            error: BackendError::Rejected(closed.into()),
+        }
+    );
 }

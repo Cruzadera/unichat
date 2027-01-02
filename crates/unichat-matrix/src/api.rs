@@ -39,6 +39,8 @@ pub(crate) enum ApiError {
         message: String,
     },
     BadResponse(String),
+    /// Refused here, before anything was sent.
+    Unsendable(&'static str),
 }
 
 impl fmt::Display for ApiError {
@@ -48,6 +50,7 @@ impl fmt::Display for ApiError {
             Self::SignedOut => f.write_str("the session is no longer valid"),
             Self::Refused { code, message } => write!(f, "{message} ({code})"),
             Self::BadResponse(reason) => write!(f, "unexpected answer: {reason}"),
+            Self::Unsendable(reason) => f.write_str(reason),
         }
     }
 }
@@ -65,7 +68,10 @@ impl From<reqwest::Error> for ApiError {
 
 impl From<ApiError> for BackendError {
     fn from(error: ApiError) -> Self {
-        Self::Unavailable(error.to_string())
+        match error {
+            ApiError::Unsendable(reason) => Self::Rejected(reason.into()),
+            error => Self::Unavailable(error.to_string()),
+        }
     }
 }
 
@@ -303,6 +309,12 @@ impl Client {
         let url = self.homeserver.endpoint(&["rooms", room, "messages"]);
         let request = self.http.get(url).query(&query).timeout(HISTORY_TIMEOUT);
         call(self.authorized(request)).await
+    }
+
+    /// One event of the room, as it was first sent.
+    pub(crate) async fn event(&self, room: &str, id: &str) -> Result<Value, ApiError> {
+        let url = self.homeserver.endpoint(&["rooms", room, "event", id]);
+        call(self.authorized(self.http.get(url))).await
     }
 
     /// Sends an event of type `kind`.

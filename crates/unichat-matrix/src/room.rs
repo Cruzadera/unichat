@@ -14,7 +14,7 @@ use unichat_core::{
 
 use crate::{
     api::JoinedRoom,
-    html, location,
+    forward, html, location,
     unread::{Kind, Unread},
 };
 
@@ -40,6 +40,8 @@ pub(crate) struct Room {
     own: VecDeque<MessageId>,
     /// The owner's latest edits, to report the one the network refuses.
     edits: VecDeque<OwnEdit>,
+    /// The owner's latest forwards, for the same.
+    forwards: VecDeque<MessageId>,
     /// The network each bridge event names, by event type and state key.
     bridges: BTreeMap<(String, String), Network>,
     is_space: bool,
@@ -88,7 +90,7 @@ pub(crate) struct Received {
     pub(crate) messages: Vec<Message>,
     /// Edits, reactions and removals.
     pub(crate) changes: Vec<Change>,
-    /// The edits of the owner that turn out to have failed.
+    /// The edits and forwards of the owner that turn out to have failed.
     pub(crate) failed: Vec<DomainEvent>,
     /// The server sent the room from its beginning, so old messages may be
     /// among the received ones.
@@ -172,11 +174,20 @@ impl Room {
                 }
                 received.messages.push(message);
             }
+            if event.sender == owner && event.content[forward::FORWARDED].is_object() {
+                if self.forwards.len() == OWN_KEPT {
+                    self.forwards.pop_front();
+                }
+                self.forwards.push_back(MessageId::new(&event.event_id));
+            }
             if let Some(change) = change(&event, owner, &self.members) {
                 self.follow(&change);
                 received
                     .failed
                     .extend(self.edit_failed(id, owner, &event, &change));
+                received
+                    .failed
+                    .extend(self.forward_failed(id, &event, &change));
                 received.changes.push(change);
             }
         }
@@ -209,6 +220,24 @@ impl Room {
             self.unread.account_data(kind, &event["content"]);
         }
         received
+    }
+
+    /// Reports the forward a refusal is about.
+    fn forward_failed(
+        &mut self,
+        room: &str,
+        event: &Event,
+        change: &Change,
+    ) -> Option<DomainEvent> {
+        if change.kind != ChangeKind::Refusal {
+            return None;
+        }
+        let at = self.forwards.iter().position(|id| *id == change.target)?;
+        self.forwards.remove(at);
+        Some(DomainEvent::ForwardFailed {
+            conversation_id: ConversationId::new(room),
+            error: BackendError::Rejected(refusal_reason(&event.content)),
+        })
     }
 
     /// Keeps the owner's edits, and reports the one a refusal is about.
@@ -584,7 +613,7 @@ fn one_line(key: &str) -> String {
 }
 
 /// A reply's text without the copy of the original some senders put first.
-fn without_quote(body: String) -> String {
+pub(crate) fn without_quote(body: String) -> String {
     if !body.starts_with("> <") {
         return body;
     }

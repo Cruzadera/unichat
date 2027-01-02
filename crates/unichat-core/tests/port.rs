@@ -62,6 +62,10 @@ impl MessagingBackend for FakeBackend {
         Ok(())
     }
 
+    fn forward(&self, _: &Message, _: &ConversationId) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     fn edit_text(
         &self,
         _: &ConversationId,

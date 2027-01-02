@@ -40,6 +40,7 @@ impl ConversationList {
             DomainEvent::ConnectionChanged(_)
             | DomainEvent::SendFailed { .. }
             | DomainEvent::EditFailed { .. }
+            | DomainEvent::ForwardFailed { .. }
             | DomainEvent::ReactionFailed { .. }
             | DomainEvent::NetworksLoaded(_)
             | DomainEvent::NetworksFailed(_)
