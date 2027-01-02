@@ -93,17 +93,13 @@ impl OwnBackend {
     /// Starts the backend, or restarts one older than what is installed, and
     /// waits until it answers as one that UniChat can use.
     pub(crate) fn ensure_running(&self) -> Result<(), Trouble> {
-        self.ensure_running_within(self.patience)
-    }
-
-    fn ensure_running_within(&self, patience: Duration) -> Result<(), Trouble> {
         self.start()?;
-        let mut info = self.answer(patience)?;
+        let mut info = self.answer(self.patience)?;
         let installed = self.service.installed_version();
         if is_ours(&info) && installed.is_some() && info.version != installed {
             self.stop()?;
             self.start()?;
-            info = self.answer(patience)?;
+            info = self.answer(self.patience)?;
         }
         if is_ours(&info) && info.pinned_messages {
             return Ok(());
@@ -149,19 +145,6 @@ impl OwnBackend {
         running.map(|()| password)
     }
 
-    /// Gives a new password to a backend whose data it did not create, and logs
-    /// in. Nothing is started unless the backend took the password.
-    pub(crate) fn adopt(&self) -> Result<Session, Trouble> {
-        let password = self.keep_new_password()?;
-        self.service
-            .set_password(&password)
-            .map_err(|error| unusable("Could not set the backend's password", error))?;
-        // Data that another version wrote may take longer to open.
-        self.ensure_running_within(self.patience * 4)?;
-        login(&self.address, USER, &password)
-            .map_err(|error| unusable("Could not log in to the backend", error))
-    }
-
     /// Keeps a new password and leaves the backend stopped, ready to take it.
     fn keep_new_password(&self) -> Result<Secret, Trouble> {
         let password =
@@ -176,7 +159,7 @@ impl OwnBackend {
     }
 
     /// Stops it, and makes sure that nothing else answers in its place.
-    pub(crate) fn stop_for_good(&self) -> Result<(), Trouble> {
+    fn stop_for_good(&self) -> Result<(), Trouble> {
         self.stop()?;
         if server_info(&self.address).is_ok() {
             return Err(Trouble::Unusable(format!(

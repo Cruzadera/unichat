@@ -4,6 +4,7 @@
 - Date: 2026-12-28
 - Issue: #104 (parent: #103)
 - Supersedes: [0002](0002-tuimessenger-operating-mode.md)
+- Amended by #145: UniChat no longer moves a TuiMessenger installation or imports its profiles. It had no users to carry over.
 
 ## Context
 

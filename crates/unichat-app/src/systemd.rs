@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 /// How long a unit may take to stop.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -46,7 +46,7 @@ pub(crate) fn file_state(unit: &str) -> Option<String> {
 }
 
 /// Whether it runs, or is about to again.
-pub(crate) fn is_running(unit: &str) -> Result<bool, String> {
+fn is_running(unit: &str) -> Result<bool, String> {
     state(unit)
         .map(|state| !matches!(state.as_str(), "inactive" | "failed"))
         .map_err(|error| error.to_string())
@@ -81,37 +81,4 @@ pub(crate) fn stop(unit: &str) -> Result<(), String> {
         thread::sleep(PAUSE);
     }
     Ok(())
-}
-
-/// Has it start at login, or no longer.
-pub(crate) fn set_enabled(unit: &str, enabled: bool) -> Result<(), String> {
-    let change = || -> zbus::Result<()> {
-        if enabled {
-            call("EnableUnitFiles", &(&[unit][..], false, false))?;
-        } else {
-            call("DisableUnitFiles", &(&[unit][..], false))?;
-        }
-        call("Reload", &())?;
-        Ok(())
-    };
-    change().map_err(|error| error.to_string())
-}
-
-/// The program it runs and its arguments.
-pub(crate) fn command(unit: &str) -> Option<Vec<String>> {
-    let value = property(unit, "org.freedesktop.systemd1.Service", "ExecStart").ok()?;
-    let Value::Array(commands) = &*value else {
-        return None;
-    };
-    let Value::Structure(first) = commands.iter().next()? else {
-        return None;
-    };
-    let Value::Array(arguments) = first.fields().get(1)? else {
-        return None;
-    };
-    let arguments = arguments.iter().map(|argument| match argument {
-        Value::Str(text) => Some(text.to_string()),
-        _ => None,
-    });
-    arguments.collect()
 }
