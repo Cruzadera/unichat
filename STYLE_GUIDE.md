@@ -158,7 +158,7 @@ While drawing:
 
 - A search inside a dialog calls `search::escape` before the `Modal`, which would close on the same Esc.
 - The mention list consumes Esc, arrows, Enter and Tab before the reply and the field see them.
-- Esc cancels a reply only when no popup, emoji picker, profile editor or preview is open (`Composer::keep_reply_on_escape`).
+- Esc cancels a reply only when no popup, emoji picker, profile editor, preview or forward dialog is open (`Composer::keep_reply_on_escape`).
 - Enter sends; Shift+Enter breaks the line.
 
 For a new shortcut or Esc handler: consume the key with `consume_key`, do it before whatever else would react, and yield to open popups and modals. Painted controls must show focus; most use an `accent` outline.

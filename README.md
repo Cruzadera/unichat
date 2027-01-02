@@ -30,7 +30,7 @@ On other distributions there is an AppImage, which includes no backend: it needs
 
 UniChat is not ready for daily use: reading and writing have been tried with a real account by one person, on Fedora KDE Plasma.
 
-- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, [playing voice notes and audio](#voice-notes-and-audio), [playing videos](#videos), and a [light and a dark theme](#themes).
+- **Working against a fake server:** login, a session kept in KWallet or GNOME Keyring, a live list of WhatsApp and Telegram conversations with the icon of their network and search by name (Ctrl+K reaches it, Esc clears it and leaves), each conversation's messages, with older ones loaded on scrolling up, writing and sending text with an emoji picker, and marking conversations as read or unread as ZapFast does, with a setting for read receipts, and typing indicators both ways, with their own setting, profile pictures, replies, edits, reactions, and deleted messages as they arrive, replying and reacting from the window, [editing sent messages](#editing-messages), [forwarding](#forwarding), [link previews](#link-previews), pictures in the conversation with a thumbnail cache, documents opened through the desktop portal, sending files, [shared locations](#shared-locations) as cards, profiles that filter the list, local pinned chats, desktop notifications, mentioning group members with `@`, connecting WhatsApp and Telegram by QR code or phone number, seeing and disconnecting those accounts, [playing voice notes and audio](#voice-notes-and-audio), [playing videos](#videos), and a [light and a dark theme](#themes).
 - **Missing:** deleting from UniChat.
 - **Tried with invented data:** installing and upgrading the Fedora package and starting its backend.
 - **Tried against a real TuiMessenger backend:** login, the conversation list, history, pictures and reconnection ([record](docs/validation/0073-real-backend.md)).
@@ -88,6 +88,17 @@ Limits:
 - When the network refuses an edit, the original text comes back, and yours is kept to send again or discard.
 - An edit is sent as plain text with its mentions: bold, italics and links behind other words are lost.
 - The pinned message bar may still show the text of a refused edit.
+
+## Forwarding
+
+**Forward**, in a message's menu or beside it, lists the chats, searchable by name. The message goes to every one chosen, on WhatsApp or Telegram wherever it came from, and UniChat names each one it did not reach.
+
+- WhatsApp shows it as forwarded. Telegram shows it as a new message: its bridge has no way to say otherwise.
+- Files are not uploaded to the backend again, but the network may recompress a photo or a video, as with any you send.
+- An edited message goes with its current text, without bold, italics or links behind other words.
+- One message at a time. Polls and messages to be seen once cannot be forwarded.
+- A Telegram chat that forbids forwarding is not detected, so its messages can still be forwarded from UniChat.
+- Not tried yet against a real backend or account.
 
 ## Link previews
 

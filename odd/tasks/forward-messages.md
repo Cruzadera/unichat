@@ -20,8 +20,8 @@ Checks: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --loc
 
 ## Tasks
 
-- T1 (S3, S4, S5, S7, S9; inline): core port, Matrix adapter, fake homeserver, contract tests. Status: in progress.
-- T2 (S1, S2, S6, S7, S8; inline): "Forward" action, picker, failure notice, app tests, README and CHANGELOG. Status: pending.
+- T1 (S3, S4, S5, S7, S9; inline): core port, Matrix adapter, fake homeserver, contract tests. Status: done, `ecfb71f`; 7 contract tests red, then green.
+- T2 (S1, S2, S6, S7, S8; inline): "Forward" action, picker, failure notice, app tests, README and CHANGELOG. Status: done; 8 app tests red, then green.
 
 Both inline: T2 builds on the port of T1, so they are not independent units.
 
@@ -31,3 +31,5 @@ Both inline: T2 builds on the port of T1, so they are not independent units.
 - L2 (bridge sources, read not run): mautrix-whatsapp v0.2612.0 `ToWhatsApp` marks a message as forwarded when its content has `org.matrix.msc4553.forwarded` (`content` holds what is sent). mautrix-telegram v0.2612.0 ignores the field and sends the top-level content: it arrives as a new message.
 - L3: the copy is built from the event the backend holds (`GET /rooms/{room}/event/{id}`) and keeps its `mxc://` address, so nothing is downloaded or uploaded again. An edited message takes the text shown, without formatting: the backend has no way to read the edit back.
 - L4: the backend answers a send before the network takes it; a refusal arrives as `com.beeper.message_send_status` and is reported for forwards too.
+- L5 (2027-01-02, T1+T2): `cargo test --workspace --locked` passes; `cargo fmt` and `cargo clippy -D warnings` pass in a `rust:1.98` container (not installed on the host). Dialog, notice and menu checked in a rendered screenshot of synthetic data, wide and narrow. One video test failed once under load and passed on rerun.
+- L6: not verified against a real backend, bridge or account. Limits are in the README: Telegram protected chats are not detected.

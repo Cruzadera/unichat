@@ -21,6 +21,7 @@ use super::*;
 use crate::{settings::Settings, synthetic::SyntheticBackend, time};
 
 mod audio;
+mod forwarding;
 mod video;
 
 /// Counts what the interface asks of the backend.

@@ -32,6 +32,7 @@ use crate::{
     connect::Connect,
     empty,
     files::Files,
+    forwarding::Forwarding,
     header, icons,
     images::Images,
     instance,
@@ -75,6 +76,7 @@ pub(crate) struct UniChatApp {
     composer: Composer,
     profiles: ProfileBar,
     pins: Pins,
+    forwarding: Forwarding,
     images: Images,
     pub(crate) files: Files,
     pub(crate) player: Player,
@@ -141,6 +143,7 @@ impl UniChatApp {
             composer: Composer::default(),
             profiles: ProfileBar::load(settings.profiles_path()),
             pins: Pins::load(settings.pins_path()),
+            forwarding: Forwarding::default(),
             images: Images::default(),
             files: Files::default(),
             player: Player::default(),
@@ -183,6 +186,7 @@ impl UniChatApp {
                 conversation_id,
                 change,
             } if change.kind == ChangeKind::Removal => {
+                self.forwarding.forget(conversation_id, &change.target);
                 self.images.forget(conversation_id, &change.target);
                 self.files.forget(conversation_id, &change.target);
                 self.preview.forget(conversation_id, &change.target);
@@ -196,6 +200,7 @@ impl UniChatApp {
                 ..
             } => {
                 for message in messages.iter().filter(|m| m.deleted) {
+                    self.forwarding.forget(conversation_id, &message.id);
                     self.images.forget(conversation_id, &message.id);
                     self.files.forget(conversation_id, &message.id);
                     self.preview.forget(conversation_id, &message.id);
@@ -343,6 +348,14 @@ impl UniChatApp {
                     upload.clone(),
                     error.clone(),
                 ),
+                DomainEvent::ForwardFailed {
+                    conversation_id,
+                    error,
+                } => {
+                    let mut chats = self.conversations.conversations().iter();
+                    let chat = chats.find(|chat| chat.id == *conversation_id);
+                    self.forwarding.failed(conversation_id, chat, error);
+                }
                 DomainEvent::ReactionFailed {
                     conversation_id,
                     error,
@@ -640,6 +653,7 @@ impl UniChatApp {
         self.video.show(ui.ctx(), &mut self.saves);
         self.profiles
             .show_editor(ui.ctx(), &self.conversations, &mut self.images);
+        self.show_forwarding(ui.ctx());
         // The history draws again once it has found its place.
         if ui.ctx().will_discard() {
             self.images.discard_wanted();
@@ -663,6 +677,36 @@ impl UniChatApp {
         self.read_what_is_seen(ui.ctx());
         self.withdraw_read();
         self.request_history(ui.ctx());
+    }
+
+    /// Asks for the chats of a message to forward, sends it to them, and
+    /// says which did not get one.
+    fn show_forwarding(&mut self, ctx: &Context) {
+        let chosen = self
+            .forwarding
+            .show(ctx, &self.conversations, &mut self.images);
+        if let Some((message, chats)) = chosen {
+            // As it is now: it may have been edited while they were chosen.
+            let shown = self.open.as_ref().and_then(|view| {
+                let mut loaded = view.timeline.messages();
+                loaded.find(|m| m.id == message.id && m.conversation_id == message.conversation_id)
+            });
+            let message = shown.unwrap_or(&message);
+            for id in &chats {
+                if let Err(error) = self.backend.forward(message, id) {
+                    let mut known = self.conversations.conversations().iter();
+                    let chat = known.find(|chat| chat.id == *id);
+                    self.forwarding.failed(id, chat, &error);
+                }
+            }
+            if self.selected.as_ref().is_some_and(|id| chats.contains(id))
+                && let Some(view) = &mut self.open
+            {
+                view.go_to_latest();
+            }
+            ctx.request_repaint();
+        }
+        self.forwarding.show_failures(ctx);
     }
 
     /// The screen to connect chat networks, which takes the whole window.
@@ -985,7 +1029,8 @@ impl UniChatApp {
                         view.is_picking()
                             || self.profiles.is_editing()
                             || self.preview.is_open()
-                            || self.video.is_open(),
+                            || self.video.is_open()
+                            || self.forwarding.is_open(),
                     );
                 }
                 // The latest is not known while the newest ones are not kept.
@@ -1115,6 +1160,10 @@ impl UniChatApp {
                     match view.take_request() {
                         Some(Request::Reply(message)) => {
                             self.composer.reply_to(*message);
+                            ui.ctx().request_repaint();
+                        }
+                        Some(Request::Forward(message)) => {
+                            self.forwarding.ask(message);
                             ui.ctx().request_repaint();
                         }
                         Some(Request::Edit(message)) => {

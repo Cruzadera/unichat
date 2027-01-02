@@ -28,6 +28,7 @@ const SENDER_GAP: f32 = 10.0;
 /// What the owner asks to do with a message.
 pub(crate) enum Request {
     Reply(Box<Message>),
+    Forward(Box<Message>),
     Edit(Box<Message>),
     React(Box<Message>, &'static str),
 }
@@ -424,6 +425,9 @@ impl TimelineView {
         match asked {
             Some((message, Action::Reply)) => {
                 self.requested = Some(Request::Reply(Box::new(message)));
+            }
+            Some((message, Action::Forward)) => {
+                self.requested = Some(Request::Forward(Box::new(message)));
             }
             Some((message, Action::Edit)) => {
                 self.requested = Some(Request::Edit(Box::new(message)));
