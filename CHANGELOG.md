@@ -16,6 +16,7 @@ What changes for someone using UniChat. The format follows [Keep a Changelog](ht
 ### Changed
 
 - A conversation's picture carries the WhatsApp or Telegram icon instead of the `WA` or `TG` letters.
+- The text under **Send read receipts** in Settings says what happens on your phone, that your privacy settings in WhatsApp and Telegram still apply, and where people can see that you read their messages.
 
 ### Removed
 
